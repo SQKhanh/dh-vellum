@@ -1,0 +1,169 @@
+use soroban_sdk::{token::TokenClient, Address, BytesN, Env};
+
+use crate::auth;
+use crate::events;
+use crate::oracle;
+use crate::storage;
+use crate::types::{ApprovalAuth, ApprovalRecord, ProposalRecord, VellumError};
+
+pub const STATUS_PENDING: u32 = 0;
+pub const STATUS_APPROVED: u32 = 1;
+pub const STATUS_EXECUTED: u32 = 2;
+pub const STATUS_CANCELLED: u32 = 3;
+
+pub fn create_proposal(
+    env: &Env,
+    lane_id: u64,
+    asset: &Address,
+    to: &Address,
+    amount: i128,
+    metadata_hash: &BytesN<32>,
+) -> Result<u64, VellumError> {
+    let sys_cfg = storage::get_config(env)?;
+    if sys_cfg.global_frozen {
+        return Err(VellumError::GlobalFrozen);
+    }
+    sys_cfg.proposer.require_auth();
+    if amount <= 0 {
+        return Err(VellumError::ZeroAmount);
+    }
+    if *asset != sys_cfg.xlm_sac && *asset != sys_cfg.usdc_sac {
+        return Err(VellumError::UnsupportedAsset);
+    }
+    if !storage::has_lane(env, lane_id) {
+        return Err(VellumError::LaneNotFound);
+    }
+
+    let snap = oracle::read_validated_oracle(env, asset)?;
+    let usd_cents = oracle::price_to_usd_cents_ceil(amount, snap.conservative_micro)?;
+
+    let mut counters = storage::get_counters(env)?;
+    let id = counters.next_proposal_id;
+    counters.next_proposal_id = id.checked_add(1).ok_or(VellumError::MathOverflow)?;
+    storage::set_counters(env, &counters);
+
+    let prop = ProposalRecord {
+        id,
+        lane_id,
+        asset: asset.clone(),
+        to: to.clone(),
+        amount,
+        proposer: sys_cfg.proposer,
+        metadata_hash: metadata_hash.clone(),
+        usd_cents_at_proposal: usd_cents,
+        created_ts: env.ledger().timestamp(),
+        executable_after_ts: 0,
+        status: STATUS_PENDING,
+    };
+    storage::set_proposal(env, &prop);
+
+    events::ProposalCreated {
+        proposal_id: id,
+        lane_id,
+        asset: asset.clone(),
+        to: to.clone(),
+        amount,
+        metadata_hash: metadata_hash.clone(),
+    }
+    .publish(env);
+    Ok(id)
+}
+
+pub fn approve_proposal(
+    env: &Env,
+    proposal_id: u64,
+    expiry_ledger: u32,
+    cfo_auth: &ApprovalAuth,
+) -> Result<u64, VellumError> {
+    let sys_cfg = storage::get_config(env)?;
+    if sys_cfg.global_frozen {
+        return Err(VellumError::GlobalFrozen);
+    }
+    let mut prop = storage::get_proposal(env, proposal_id)?;
+    if prop.status != STATUS_PENDING {
+        return Err(VellumError::InvalidProposalState);
+    }
+
+    let (signer_hash, auth_kind) = auth::verify_proposal_approval(
+        env,
+        proposal_id,
+        expiry_ledger,
+        prop.usd_cents_at_proposal,
+        cfo_auth,
+    )?;
+
+    let now_s = env.ledger().timestamp();
+    let exec_after = now_s
+        .checked_add(sys_cfg.timelock_secs)
+        .ok_or(VellumError::MathOverflow)?;
+    prop.status = STATUS_APPROVED;
+    prop.executable_after_ts = exec_after;
+    storage::set_proposal(env, &prop);
+
+    let approval = ApprovalRecord {
+        proposal_id,
+        signer_hash,
+        auth_kind,
+        approved_ts: now_s,
+    };
+    storage::set_approval(env, &approval);
+
+    events::ProposalApproved {
+        proposal_id,
+        auth_kind,
+        executable_after_ts: exec_after,
+    }
+    .publish(env);
+    Ok(exec_after)
+}
+
+pub fn execute_proposal(env: &Env, proposal_id: u64) -> Result<(), VellumError> {
+    let sys_cfg = storage::get_config(env)?;
+    if sys_cfg.global_frozen {
+        return Err(VellumError::GlobalFrozen);
+    }
+    let mut prop = storage::get_proposal(env, proposal_id)?;
+    if prop.status != STATUS_APPROVED {
+        return Err(VellumError::InvalidProposalState);
+    }
+    if env.ledger().timestamp() < prop.executable_after_ts {
+        return Err(VellumError::TimelockActive);
+    }
+    let lane = storage::get_lane_cfg(env, prop.lane_id)?;
+    if lane.frozen {
+        return Err(VellumError::LaneFrozen);
+    }
+
+    let lane_bal = storage::get_lane_balance(env, prop.lane_id, &prop.asset);
+    if lane_bal < prop.amount {
+        return Err(VellumError::InsufficientLaneBalance);
+    }
+    let total_alloc = storage::get_total_alloc(env, &prop.asset);
+    let new_bal = lane_bal
+        .checked_sub(prop.amount)
+        .ok_or(VellumError::MathOverflow)?;
+    let new_total = total_alloc
+        .checked_sub(prop.amount)
+        .ok_or(VellumError::MathOverflow)?;
+
+    prop.status = STATUS_EXECUTED;
+    storage::set_proposal(env, &prop);
+    storage::set_lane_balance(env, prop.lane_id, &prop.asset, new_bal);
+    storage::set_total_alloc(env, &prop.asset, new_total);
+
+    TokenClient::new(env, &prop.asset).transfer(
+        &env.current_contract_address(),
+        &prop.to,
+        &prop.amount,
+    );
+
+    events::ProposalExecuted {
+        proposal_id,
+        lane_id: prop.lane_id,
+        asset: prop.asset,
+        to: prop.to,
+        amount: prop.amount,
+    }
+    .publish(env);
+    Ok(())
+}

@@ -1,0 +1,15 @@
+node_modules/
+.next/
+out/
+dist/
+*.tsbuildinfo
+.vercel/
+.env
+.env.*
+!.env.example
+*keypair*.json
+*.pem
+*.key
+target/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,95 @@
+extern crate std;
+use soroban_sdk::{
+    testutils::Address as _,
+    vec, Address, BytesN, Env, String, Vec,
+};
+
+use crate::types::{LaneConfig, LaneInit, OracleCfg};
+use crate::{VaultFactory, VaultFactoryClient};
+
+const VAULT_WASM: &[u8] =
+    include_bytes!("../../vellum-vault/target/wasm32v1-none/release/vellum_vault.wasm");
+
+#[test]
+fn test_factory_deploys_isolated_vellum_vault_wasm() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let admin = Address::generate(&env);
+    let wasm_hash = env.deployer().upload_contract_wasm(VAULT_WASM);
+    let factory_id = env.register(VaultFactory, (admin.clone(), wasm_hash.clone()));
+    let factory = VaultFactoryClient::new(&env, &factory_id);
+
+    assert_eq!(factory.get_wasm_hash(), wasm_hash);
+    assert_eq!(factory.get_vault_count(), 0);
+
+    let creator1 = Address::generate(&env);
+    let creator2 = Address::generate(&env);
+    let pq_hash = BytesN::from_array(&env, &[7u8; 32]);
+    let proposer = Address::generate(&env);
+    let auditor = Address::generate(&env);
+    let xlm = Address::generate(&env);
+    let usdc = Address::generate(&env);
+    let refl = Address::generate(&env);
+    let rs = Address::generate(&env);
+
+    let ocfg = OracleCfg {
+        reflector: refl,
+        redstone: rs,
+        max_reflector_age_secs: 1800,
+        max_redstone_age_secs: 3600,
+        max_deviation_bps: 200,
+        min_usdc_micro: 98_500_000,
+        max_usdc_micro: 101_500_000,
+        strict_dual_oracle: false,
+    };
+    let lane = LaneInit {
+        config: LaneConfig {
+            lane_id: 101,
+            label: String::from_str(&env, "Engineering"),
+            delegate: Address::generate(&env),
+            single_tx_cap_usd_cents: 2500,
+            daily_cap_usd_cents: 10000,
+            max_tx_per_day: 5,
+            expires_at_ledger: 999999,
+            auto_trip: true,
+            frozen: false,
+        },
+        recipients: Vec::new(&env),
+    };
+
+    let salt = BytesN::from_array(&env, &[1u8; 32]);
+    let v1 = factory.create_vault(
+        &creator1,
+        &salt,
+        &pq_hash,
+        &None,
+        &proposer,
+        &auditor,
+        &xlm,
+        &usdc,
+        &ocfg,
+        &45,
+        &10000,
+        &vec![&env, lane.clone()],
+    );
+    let v2 = factory.create_vault(
+        &creator2,
+        &salt,
+        &pq_hash,
+        &None,
+        &proposer,
+        &auditor,
+        &xlm,
+        &usdc,
+        &ocfg,
+        &45,
+        &10000,
+        &vec![&env, lane],
+    );
+
+    assert_ne!(v1, v2);
+    assert_eq!(factory.get_vault_count(), 2);
+    assert_eq!(factory.get_vault_at(&0), v1);
+    assert_eq!(factory.get_vault_at(&1), v2);
+}

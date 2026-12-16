@@ -1,0 +1,192 @@
+use soroban_sdk::{token::TokenClient, Address, ContractExecutable, Env, Vec};
+
+use crate::events;
+use crate::fast_path;
+use crate::oracle;
+use crate::proposals::STATUS_CANCELLED;
+use crate::proposals::STATUS_EXECUTED;
+use crate::storage;
+use crate::types::{GovernanceAction, LaneConfig, VellumError};
+
+pub fn init_lane_internal(
+    env: &Env,
+    cfg: &LaneConfig,
+    recipients: &Vec<Address>,
+) -> Result<(), VellumError> {
+    fast_path::validate_lane_cfg(cfg)?;
+    if storage::has_lane(env, cfg.lane_id) {
+        return Err(VellumError::LaneAlreadyExists);
+    }
+
+    let mut counters = storage::get_counters(env)?;
+    let idx = counters.lane_count;
+    counters.lane_count = idx.checked_add(1).ok_or(VellumError::MathOverflow)?;
+    storage::set_counters(env, &counters);
+
+    storage::set_lane_cfg(env, cfg);
+    storage::set_lane_index(env, idx, cfg.lane_id);
+
+    for r in recipients.iter() {
+        storage::set_allowed_recipient(env, cfg.lane_id, &r, true);
+    }
+
+    events::LaneCreated {
+        lane_id: cfg.lane_id,
+        delegate: cfg.delegate.clone(),
+        single_tx_cap_usd_cents: cfg.single_tx_cap_usd_cents,
+        daily_cap_usd_cents: cfg.daily_cap_usd_cents,
+    }
+    .publish(env);
+    Ok(())
+}
+
+pub fn apply_governance_action(
+    env: &Env,
+    nonce: u64,
+    action: GovernanceAction,
+) -> Result<(), VellumError> {
+    let action_code: u32 = match action {
+        GovernanceAction::CreateLane(cfg, recipients) => {
+            init_lane_internal(env, &cfg, &recipients)?;
+            1
+        }
+        GovernanceAction::UpdateLanePolicy(cfg) => {
+            fast_path::validate_lane_cfg(&cfg)?;
+            if !storage::has_lane(env, cfg.lane_id) {
+                return Err(VellumError::LaneNotFound);
+            }
+            storage::set_lane_cfg(env, &cfg);
+            2
+        }
+        GovernanceAction::RotateDelegate(lane_id, new_delegate) => {
+            let mut cfg = storage::get_lane_cfg(env, lane_id)?;
+            cfg.delegate = new_delegate;
+            storage::set_lane_cfg(env, &cfg);
+            3
+        }
+        GovernanceAction::SetAllowedRecipient(lane_id, addr, allowed) => {
+            if !storage::has_lane(env, lane_id) {
+                return Err(VellumError::LaneNotFound);
+            }
+            storage::set_allowed_recipient(env, lane_id, &addr, allowed);
+            4
+        }
+        GovernanceAction::SetLaneFrozen(lane_id, frozen) => {
+            let mut cfg = storage::get_lane_cfg(env, lane_id)?;
+            cfg.frozen = frozen;
+            storage::set_lane_cfg(env, &cfg);
+            5
+        }
+        GovernanceAction::SetGlobalFreeze(frozen) => {
+            let mut cfg = storage::get_config(env)?;
+            cfg.global_frozen = frozen;
+            storage::set_config(env, &cfg);
+            6
+        }
+        GovernanceAction::SetOracleCfg(ocfg) => {
+            oracle::validate_oracle_cfg(&ocfg)?;
+            storage::set_oracle_cfg(env, &ocfg);
+            7
+        }
+        GovernanceAction::SetTimelockPolicy(timelock_secs, pq_only_usd_cents) => {
+            if pq_only_usd_cents < 0 {
+                return Err(VellumError::InvalidConfig);
+            }
+            let mut cfg = storage::get_config(env)?;
+            cfg.timelock_secs = timelock_secs;
+            cfg.pq_only_usd_cents = pq_only_usd_cents;
+            storage::set_config(env, &cfg);
+            8
+        }
+        GovernanceAction::SetProposer(proposer) => {
+            let mut cfg = storage::get_config(env)?;
+            cfg.proposer = proposer;
+            storage::set_config(env, &cfg);
+            9
+        }
+        GovernanceAction::SetAuditor(auditor) => {
+            let mut cfg = storage::get_config(env)?;
+            cfg.auditor = auditor;
+            storage::set_config(env, &cfg);
+            10
+        }
+        GovernanceAction::RotateCfoPqHash(new_hash) => {
+            let mut cfg = storage::get_config(env)?;
+            cfg.cfo_pq_pk_hash = new_hash;
+            storage::set_config(env, &cfg);
+            11
+        }
+        GovernanceAction::SetCfoPasskey(passkey_pk) => {
+            let mut cfg = storage::get_config(env)?;
+            cfg.cfo_passkey_pk = passkey_pk;
+            storage::set_config(env, &cfg);
+            12
+        }
+        GovernanceAction::ReconcileDeposit(lane_id, asset, amount) => {
+            reconcile_deposit_internal(env, lane_id, &asset, amount)?;
+            13
+        }
+        GovernanceAction::CancelProposal(proposal_id) => {
+            let mut prop = storage::get_proposal(env, proposal_id)?;
+            if prop.status == STATUS_EXECUTED || prop.status == STATUS_CANCELLED {
+                return Err(VellumError::InvalidProposalState);
+            }
+            prop.status = STATUS_CANCELLED;
+            storage::set_proposal(env, &prop);
+            14
+        }
+        GovernanceAction::UpgradeWasm(wasm_hash) => {
+            env.deployer()
+                .update_current_contract(ContractExecutable::Wasm(wasm_hash));
+            15
+        }
+    };
+
+    events::GovExecuted { nonce, action_code }.publish(env);
+    Ok(())
+}
+
+fn reconcile_deposit_internal(
+    env: &Env,
+    lane_id: u64,
+    asset: &Address,
+    amount: i128,
+) -> Result<(), VellumError> {
+    if amount <= 0 {
+        return Err(VellumError::ZeroAmount);
+    }
+    if !storage::has_lane(env, lane_id) {
+        return Err(VellumError::LaneNotFound);
+    }
+    let cfg = storage::get_config(env)?;
+    if *asset != cfg.xlm_sac && *asset != cfg.usdc_sac {
+        return Err(VellumError::UnsupportedAsset);
+    }
+
+    let sac_bal = TokenClient::new(env, asset).balance(&env.current_contract_address());
+    let total_alloc = storage::get_total_alloc(env, asset);
+    let unallocated = sac_bal
+        .checked_sub(total_alloc)
+        .ok_or(VellumError::MathOverflow)?;
+    if amount > unallocated {
+        return Err(VellumError::InsufficientUnallocated);
+    }
+
+    let prev = storage::get_lane_balance(env, lane_id, asset);
+    let next_bal = prev.checked_add(amount).ok_or(VellumError::MathOverflow)?;
+    let next_total = total_alloc
+        .checked_add(amount)
+        .ok_or(VellumError::MathOverflow)?;
+
+    storage::set_lane_balance(env, lane_id, asset, next_bal);
+    storage::set_total_alloc(env, asset, next_total);
+    events::MuxedDeposit {
+        lane_id,
+        asset: asset.clone(),
+        from: env.current_contract_address(),
+        amount,
+        new_lane_balance: next_bal,
+    }
+    .publish(env);
+    Ok(())
+}

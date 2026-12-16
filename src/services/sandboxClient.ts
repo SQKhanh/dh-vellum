@@ -1,0 +1,142 @@
+import { Keypair } from "@stellar/stellar-sdk";
+import {
+  generateMlDsa65Bundle,
+  generatePasskeyP256,
+  hexToBytes,
+} from "@/adapters/crypto";
+import { connectFreighter } from "@/adapters/freighter";
+import type { SandboxSignerSet } from "./txBuilder";
+
+const STORAGE_PREFIX = "vellum:sandbox:v1:";
+
+export function loadSandboxSigners(vaultId: string): SandboxSignerSet | null {
+  if (typeof window === "undefined") return null;
+  const raw = window.localStorage.getItem(`${STORAGE_PREFIX}${vaultId}`);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as SandboxSignerSet;
+  } catch {
+    return null;
+  }
+}
+
+export function saveSandboxSigners(set: SandboxSignerSet): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(
+    `${STORAGE_PREFIX}${set.vaultId}`,
+    JSON.stringify(set),
+  );
+}
+
+export async function launchIsolatedSandboxVault(): Promise<{
+  vaultId: string;
+  txHash: string;
+  seedTxHashes: string[];
+  signers: SandboxSignerSet;
+}> {
+  const [cfoPq, cfoPasskey] = await Promise.all([
+    generateMlDsa65Bundle(),
+    generatePasskeyP256(),
+  ]);
+  const proposerKp = Keypair.random();
+  const delegate1Kp = Keypair.random();
+  const delegate2Kp = Keypair.random();
+  const auditorKp = Keypair.random();
+  const depositorKp = Keypair.random();
+  const vendor1Kp = Keypair.random();
+  const vendor2Kp = Keypair.random();
+
+  const res = await fetch("/api/testnet/deploy-sandbox", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      cfoPqPkHashHex: cfoPq.pkHashHex,
+      cfoPasskeyPkHex: cfoPasskey.publicKeyHex,
+      proposerPublicKey: proposerKp.publicKey(),
+      delegate1PublicKey: delegate1Kp.publicKey(),
+      delegate2PublicKey: delegate2Kp.publicKey(),
+      auditorPublicKey: auditorKp.publicKey(),
+      depositorPublicKey: depositorKp.publicKey(),
+      vendor1PublicKey: vendor1Kp.publicKey(),
+      vendor2PublicKey: vendor2Kp.publicKey(),
+    }),
+  });
+  const data = (await res.json()) as {
+    ok?: boolean;
+    error?: string;
+    vaultId?: string;
+    txHash?: string;
+    seedTxHashes?: string[];
+  };
+  if (!res.ok || !data.ok || !data.vaultId || !data.txHash) {
+    throw new Error(data.error || "Sandbox vault deployment failed");
+  }
+
+  const signers: SandboxSignerSet = {
+    vaultId: data.vaultId,
+    cfoPq: {
+      publicKeyHex: cfoPq.publicKeyHex,
+      secretKeyHex: cfoPq.secretKeyHex,
+      pkHashHex: cfoPq.pkHashHex,
+    },
+    cfoPasskey,
+    proposer: {
+      publicKey: proposerKp.publicKey(),
+      secret: proposerKp.secret(),
+    },
+    delegate1: {
+      publicKey: delegate1Kp.publicKey(),
+      secret: delegate1Kp.secret(),
+    },
+    delegate2: {
+      publicKey: delegate2Kp.publicKey(),
+      secret: delegate2Kp.secret(),
+    },
+    auditor: { publicKey: auditorKp.publicKey() },
+    depositor: {
+      publicKey: depositorKp.publicKey(),
+      secret: depositorKp.secret(),
+    },
+    vendors: [
+      { label: "Anthropic Compute Vendor", publicKey: vendor1Kp.publicKey() },
+      { label: "Cloud Ops Settlement", publicKey: vendor2Kp.publicKey() },
+    ],
+  };
+  saveSandboxSigners(signers);
+  return {
+    vaultId: data.vaultId,
+    txHash: data.txHash,
+    seedTxHashes: data.seedTxHashes ?? [],
+    signers,
+  };
+}
+
+export async function connectFreighterWallet(): Promise<string> {
+  const addr = await connectFreighter();
+  if (!addr) {
+    throw new Error("Freighter extension not installed or access declined");
+  }
+  return addr;
+}
+
+export function generateRandomTestAddress(): string {
+  return Keypair.random().publicKey();
+}
+
+export async function rotateSandboxPqKeypair(signers: SandboxSignerSet): Promise<{
+  newHashBytes: Uint8Array;
+  updatedSigners: SandboxSignerSet;
+}> {
+  const next = await generateMlDsa65Bundle();
+  return {
+    newHashBytes: hexToBytes(next.pkHashHex),
+    updatedSigners: {
+      ...signers,
+      cfoPq: {
+        publicKeyHex: next.publicKeyHex,
+        secretKeyHex: next.secretKeyHex,
+        pkHashHex: next.pkHashHex,
+      },
+    },
+  };
+}
