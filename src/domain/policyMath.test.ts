@@ -3,6 +3,7 @@ import {
   buildAuditPackCsv,
   canonicalInvoiceString,
 } from "./auditExport";
+import { explorerContractUrl } from "./links";
 import {
   evaluatePreFlight,
   stroopsToUsdCentsCeil,
@@ -29,11 +30,14 @@ const sampleLane: SubAccountLane = {
 };
 
 describe("policyMath", () => {
-  it("rounds USD cents UP so dust transfers cannot bypass caps", () => {
-    // 1 stroop @ $0.12 = tiny positive fraction -> must round up to 1 cent
+  it("rounds USD cents UP and rejects malformed decimal amounts", () => {
     expect(stroopsToUsdCentsCeil(1n, 12_000_000n)).toBe(1);
-    // 50 XLM @ $0.12 = exactly $6.00 = 600 cents
     expect(stroopsToUsdCentsCeil(tokensToStroops("50"), 12_000_000n)).toBe(600);
+    expect(tokensToStroops("-5")).toBe(0n);
+    expect(tokensToStroops("NaN")).toBe(0n);
+    expect(tokensToStroops("Infinity")).toBe(0n);
+    expect(tokensToStroops("0x100")).toBe(0n);
+    expect(tokensToStroops("1.12345678")).toBe(0n);
   });
 
   it("routes fast-path vs CFO Passkey vs CFO ML-DSA-65 accurately", () => {
@@ -115,7 +119,7 @@ describe("policyMath", () => {
       totalAllocUsdcStroops: "0",
       unallocatedXlmStroops: "0",
       unallocatedUsdcStroops: "0",
-      lanes: [{ ...sampleLane, label: "=HYPERLINK(1)" }],
+      lanes: [{ ...sampleLane, label: " =CMD()" }],
       proposals: [],
       incidents: [],
       xlmOracle: {
@@ -154,6 +158,10 @@ describe("policyMath", () => {
     } satisfies VaultState;
 
     const csv = buildAuditPackCsv(fakeVault);
-    expect(csv).toContain("\"'=HYPERLINK(1)\"");
+    expect(csv).toContain("\"' =CMD()\"");
+    expect(explorerContractUrl("GA6XWW72F")).toBe("https://stellar.expert/explorer/testnet/account/GA6XWW72F");
+    expect(explorerContractUrl("WAUHMHW2Y2VKRONHXCESLQ7VW26T425CQSLOZQNHJ2YSKQSN3XIFOAAAAAAAAAAAMX4ZA")).toMatch(
+      /^https:\/\/stellar\.expert\/explorer\/testnet\/contract\/CAUHM/,
+    );
   });
 });

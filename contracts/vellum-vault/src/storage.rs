@@ -1,4 +1,4 @@
-use soroban_sdk::{Address, BytesN, Env};
+use soroban_sdk::{Address, BytesN, Env, Vec};
 
 use crate::types::{
     ApprovalRecord, Config, Counters, DailySpend, DataKey, IncidentRecord, LaneConfig, OracleCfg,
@@ -136,14 +136,36 @@ pub fn is_recipient_allowed(env: &Env, lane_id: u64, addr: &Address) -> bool {
         .has(&DataKey::AllowedRecipient(lane_id, addr.clone()))
 }
 
+pub fn get_lane_recipients(env: &Env, lane_id: u64) -> Vec<Address> {
+    env.storage()
+        .persistent()
+        .get(&DataKey::LaneRecipients(lane_id))
+        .unwrap_or(Vec::new(env))
+}
+
 pub fn set_allowed_recipient(env: &Env, lane_id: u64, addr: &Address, allowed: bool) {
     let key = DataKey::AllowedRecipient(lane_id, addr.clone());
+    let list_key = DataKey::LaneRecipients(lane_id);
+    let mut list = get_lane_recipients(env, lane_id);
+
     if allowed {
         env.storage().persistent().set(&key, &true);
         bump_persistent(env, &key);
+        if !list.contains(addr) {
+            list.push_back(addr.clone());
+        }
     } else {
         env.storage().persistent().remove(&key);
+        let mut next = Vec::new(env);
+        for item in list.iter() {
+            if item != *addr {
+                next.push_back(item);
+            }
+        }
+        list = next;
     }
+    env.storage().persistent().set(&list_key, &list);
+    bump_persistent(env, &list_key);
 }
 
 pub fn get_proposal(env: &Env, id: u64) -> Result<ProposalRecord, VellumError> {

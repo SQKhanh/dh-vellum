@@ -5,7 +5,7 @@ use soroban_sdk::{
 use crate::storage;
 use crate::types::{
     OracleCfg, OracleSnapshot, VellumError, BPS_SCALE, HAIRCUT_DEN, HAIRCUT_NUM,
-    MAX_DEVIATION_BPS,
+    MAX_CLOCK_SKEW_SECS, MAX_DEVIATION_BPS,
 };
 
 #[contracttype]
@@ -101,11 +101,13 @@ pub fn read_validated_oracle(
     let refl_raw = fetch_reflector(env, &ocfg.reflector, sym);
     let rs_raw = fetch_redstone(env, &ocfg.redstone, sym);
 
-    let refl_fresh = refl_raw.filter(|(_, ts)| now_s.saturating_sub(*ts) <= ocfg.max_reflector_age_secs);
-    let rs_fresh = rs_raw.filter(|(_, ts)| now_s.saturating_sub(*ts) <= ocfg.max_redstone_age_secs);
+    let is_fresh = |ts: u64, max_age: u64| -> bool {
+        ts <= now_s.saturating_add(MAX_CLOCK_SKEW_SECS)
+            && now_s.saturating_sub(ts) <= max_age
+    };
 
-    let (refl_micro, refl_ts) = refl_raw.unwrap_or((0, 0));
-    let (rs_micro, rs_ts_s) = rs_raw.unwrap_or((0, 0));
+    let refl_fresh = refl_raw.filter(|(_, ts)| is_fresh(*ts, ocfg.max_reflector_age_secs));
+    let rs_fresh = rs_raw.filter(|(_, ts)| is_fresh(*ts, ocfg.max_redstone_age_secs));
 
     match (refl_fresh, rs_fresh) {
         (Some((p1, t1)), Some((p2, t2))) => {
@@ -140,7 +142,7 @@ pub fn read_validated_oracle(
                 mode: 0,
             })
         }
-        (Some((fresh_p, _)), None) | (None, Some((fresh_p, _))) => {
+        (Some((fresh_p, fresh_t)), None) | (None, Some((fresh_p, fresh_t))) => {
             if ocfg.strict_dual_oracle {
                 return Err(if refl_raw.is_none() || rs_raw.is_none() {
                     VellumError::OracleUnavailable
@@ -151,18 +153,27 @@ pub fn read_validated_oracle(
             if is_usdc && (fresh_p < ocfg.min_usdc_micro || fresh_p > ocfg.max_usdc_micro) {
                 return Err(VellumError::StablecoinDepeg);
             }
-            let haircut = fresh_p
-                .checked_mul(HAIRCUT_NUM)
-                .ok_or(VellumError::MathOverflow)?
-                .checked_div(HAIRCUT_DEN)
-                .ok_or(VellumError::MathOverflow)?;
+            let conservative_micro = if is_usdc {
+                fresh_p
+            } else {
+                fresh_p
+                    .checked_mul(HAIRCUT_NUM)
+                    .and_then(|n| n.checked_add(HAIRCUT_DEN - 1))
+                    .and_then(|n| n.checked_div(HAIRCUT_DEN))
+                    .ok_or(VellumError::MathOverflow)?
+            };
+            let (r_micro, r_ts, s_micro, s_ts) = if refl_fresh.is_some() {
+                (fresh_p, fresh_t, 0, 0)
+            } else {
+                (0, 0, fresh_p, fresh_t)
+            };
             Ok(OracleSnapshot {
-                reflector_micro: refl_micro,
-                reflector_ts: refl_ts,
-                redstone_micro: rs_micro,
-                redstone_ts_s: rs_ts_s,
+                reflector_micro: r_micro,
+                reflector_ts: r_ts,
+                redstone_micro: s_micro,
+                redstone_ts_s: s_ts,
                 spread_bps: 0,
-                conservative_micro: haircut,
+                conservative_micro,
                 mode: 1,
             })
         }

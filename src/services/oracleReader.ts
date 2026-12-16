@@ -2,6 +2,7 @@ import { Address, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk
 import { CHAINLINK_FEED_IDS, CHAINLINK_PROXY_TESTNET } from "@/adapters/constants";
 import { encodeMuxedContractAddress, hexToBytes } from "@/adapters/crypto";
 import { simulateReadOnly } from "@/adapters/stellarRpc";
+import { errorLabel, formatTokens, formatUsdCents } from "@/domain/policyMath";
 import type {
   AssetCode,
   ChainlinkFeedView,
@@ -13,6 +14,24 @@ export function toNum(v: unknown): number {
   if (typeof v === "bigint") return Number(v);
   return Number(v ?? 0);
 }
+
+const GOV_ACTION_NAMES: Record<number, string> = {
+  1: "Create Sub-Account",
+  2: "Update Lane Policy",
+  3: "Rotate Delegate",
+  4: "Update Allowlist",
+  5: "Toggle Lane Freeze",
+  6: "Toggle Global Pause",
+  7: "Update Oracle Policy",
+  8: "Update Timelock Policy",
+  9: "Rotate Proposer",
+  10: "Rotate Auditor",
+  11: "Rotate CFO ML-DSA-65 Key",
+  12: "Update CFO P-256 Key",
+  13: "Reconcile Deposit",
+  14: "Cancel Proposal",
+  15: "Upgrade WASM",
+};
 
 export async function readOracleSnapshot(
   vaultId: string,
@@ -33,7 +52,7 @@ export async function readOracleSnapshot(
       redstoneMicro: 0,
       redstoneTs: 0,
       spreadBps: 0,
-      conservativeMicro: asset === "USDC" ? 100_000_000 : 0,
+      conservativeMicro: 0,
       mode: "UNAVAILABLE",
       errorCode: m ? Number(m[1]) : 15,
     };
@@ -73,6 +92,10 @@ export async function readChainlinkRefs(): Promise<ChainlinkFeedView[]> {
   return out.filter((x): x is ChainlinkFeedView => x !== null);
 }
 
+function numOrNull(v: unknown): number | null {
+  return typeof v === "bigint" || typeof v === "number" ? Number(v) : null;
+}
+
 export function decodeVaultEvent(
   vaultId: string,
   xlmSac: string,
@@ -86,25 +109,53 @@ export function decodeVaultEvent(
       return "";
     }
   });
-  let valObj: unknown = null;
+  let valMap: Record<string, unknown> | null = null;
   try {
-    valObj = scValToNative(ev.value);
+    const raw = scValToNative(ev.value);
+    if (raw && typeof raw === "object") valMap = raw as Record<string, unknown>;
   } catch {
-    valObj = null;
+    valMap = null;
   }
+
   const kind = String(topics[0] || "ContractEvent");
-  const laneId =
-    typeof topics[1] === "bigint" || typeof topics[1] === "number"
-      ? Number(topics[1])
+  const topic1 = numOrNull(topics[1]);
+  const topic2 = numOrNull(topics[2]);
+  const isTwoTopicLaneEvent =
+    kind === "ProposalCreated" || kind === "ProposalExecuted" || kind === "IncidentLogged";
+  const laneId = isTwoTopicLaneEvent
+    ? topic2
+    : kind === "LaneCreated" || kind === "MuxedDeposit" || kind === "FastTransferExecuted"
+      ? topic1
       : null;
-  const assetAddr = typeof topics[2] === "string" ? topics[2] : null;
-  const assetCode =
-    assetAddr === usdcSac ? "USDC" : assetAddr === xlmSac ? "XLM" : null;
-  const valMap =
-    valObj && typeof valObj === "object" ? (valObj as Record<string, unknown>) : null;
+
+  const assetAddr = typeof topics[2] === "string" ? topics[2] : valMap?.asset ? String(valMap.asset) : null;
+  const assetCode = assetAddr === usdcSac ? "USDC" : assetAddr === xlmSac ? "XLM" : null;
   const amt = valMap?.amount !== undefined ? String(valMap.amount) : null;
-  const muxedAddress =
-    laneId !== null ? encodeMuxedContractAddress(vaultId, laneId) : null;
+  const muxedAddress = laneId !== null ? encodeMuxedContractAddress(vaultId, laneId) : null;
+
+  let detail = kind;
+  if (kind === "MuxedDeposit" && amt) {
+    detail = `Deposited ${formatTokens(amt)} ${assetCode ?? ""}`;
+  } else if (kind === "FastTransferExecuted" && amt) {
+    const usd = valMap?.usd_cents ? ` (${formatUsdCents(toNum(valMap.usd_cents))})` : "";
+    detail = `Auto-settled ${formatTokens(amt)} ${assetCode ?? ""}${usd}`;
+  } else if (kind === "IncidentLogged") {
+    const code = toNum(valMap?.reason_code);
+    const tripped = valMap?.tripped ? " - Lane Isolated" : "";
+    detail = `Incident #${topic1 ?? 0}: ${errorLabel(code)}${tripped}`;
+  } else if (kind === "ProposalCreated" && amt) {
+    detail = `Proposal #${topic1 ?? 0} queued: ${formatTokens(amt)} ${assetCode ?? ""}`;
+  } else if (kind === "ProposalApproved") {
+    const authLbl = toNum(valMap?.auth_kind) === 1 ? "ML-DSA-65" : "P-256 Key";
+    detail = `Proposal #${topic1 ?? 0} approved (${authLbl})`;
+  } else if (kind === "ProposalExecuted" && amt) {
+    detail = `Proposal #${topic1 ?? 0} settled: ${formatTokens(amt)} ${assetCode ?? ""}`;
+  } else if (kind === "GovExecuted") {
+    const label = GOV_ACTION_NAMES[toNum(valMap?.action_code)] ?? "Policy Update";
+    detail = `Nonce #${topic1 ?? 0}: ${label}`;
+  } else if (kind === "LaneCreated") {
+    detail = `Single Cap ${formatUsdCents(toNum(valMap?.single_tx_cap_usd_cents))} / Daily ${formatUsdCents(toNum(valMap?.daily_cap_usd_cents))}`;
+  }
 
   return {
     id: ev.id,
@@ -115,6 +166,6 @@ export function decodeVaultEvent(
     muxedAddress,
     assetCode,
     amountStroops: amt,
-    detail: valMap ? JSON.stringify(valMap, (_, v) => (typeof v === "bigint" ? v.toString() : v)) : kind,
+    detail,
   };
 }

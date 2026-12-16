@@ -3,9 +3,34 @@ import {
   generateMlDsa65Bundle,
   generatePasskeyP256,
   hexToBytes,
+  sha256Bytes,
 } from "@/adapters/crypto";
+import { bytesToHex } from "@/adapters/crypto";
 import { connectFreighter } from "@/adapters/freighter";
+import type { InvoiceMetadata } from "@/domain/auditExport";
 import type { SandboxSignerSet } from "./txBuilder";
+
+const INVOICE_PREFIX = "vellum:invoice:v1:";
+
+export async function rememberInvoiceMetadata(
+  canonicalJson: string,
+  meta: InvoiceMetadata,
+): Promise<void> {
+  if (typeof window === "undefined") return;
+  const hashHex = bytesToHex(await sha256Bytes(new TextEncoder().encode(canonicalJson)));
+  window.localStorage.setItem(`${INVOICE_PREFIX}${hashHex}`, JSON.stringify(meta));
+}
+
+export function lookupInvoiceMetadata(hashHex: string): InvoiceMetadata | null {
+  if (typeof window === "undefined") return null;
+  const raw = window.localStorage.getItem(`${INVOICE_PREFIX}${hashHex}`);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as InvoiceMetadata;
+  } catch {
+    return null;
+  }
+}
 
 const STORAGE_PREFIX = "vellum:sandbox:v1:";
 

@@ -7,8 +7,7 @@ use soroban_sdk::{
 use crate::types::{LaneConfig, LaneInit, OracleCfg};
 use crate::{VaultFactory, VaultFactoryClient};
 
-const VAULT_WASM: &[u8] =
-    include_bytes!("../../vellum-vault/target/wasm32v1-none/release/vellum_vault.wasm");
+const VAULT_WASM: &[u8] = include_bytes!("../test_fixtures/vellum_vault.wasm");
 
 #[test]
 fn test_factory_deploys_isolated_vellum_vault_wasm() {

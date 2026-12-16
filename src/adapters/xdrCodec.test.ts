@@ -2,6 +2,8 @@ import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
 import { describe, expect, it } from "vitest";
 import { VELLUM_AUTH_CONTEXT } from "./constants";
 import {
+  P256_HALF_ORDER,
+  bytesToHex,
   generateMlDsa65Bundle,
   generatePasskeyP256,
   hexToBytes,
@@ -47,7 +49,11 @@ describe("xdrCodec + Protocol 30 cryptographic bindings", () => {
 
     const preimage = await buildApprovalPreimage(SAMPLE_CONTRACT, 7, 123456);
     expect(preimage.length).toBe(101);
-    const sig = await signPasskeyP256Preimage(preimage, passkey.privateKeyJwk);
-    expect(sig.length).toBe(64);
+    for (let i = 0; i < 100; i++) {
+      const sig = await signPasskeyP256Preimage(preimage, passkey.privateKeyJwk);
+      expect(sig.length).toBe(64);
+      const s = BigInt(`0x${bytesToHex(sig.slice(32, 64))}`);
+      expect(s <= P256_HALF_ORDER).toBe(true);
+    }
   });
 });

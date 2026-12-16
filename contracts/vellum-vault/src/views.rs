@@ -1,4 +1,4 @@
-use soroban_sdk::{token::TokenClient, Address, Env, MuxedAddress, Vec};
+use soroban_sdk::{token::TokenClient, Address, BytesN, Env, MuxedAddress, Vec};
 
 use crate::events;
 use crate::storage;
@@ -22,8 +22,8 @@ pub fn deposit_to_lane_impl(
     if asset != cfg.xlm_sac && asset != cfg.usdc_sac {
         return Err(VellumError::UnsupportedAsset);
     }
-    let lane_id = to_muxed.id().unwrap_or(0);
-    if !storage::has_lane(env, lane_id) {
+    let lane_id = to_muxed.id().ok_or(VellumError::LaneNotFound)?;
+    if lane_id == 0 || !storage::has_lane(env, lane_id) {
         return Err(VellumError::LaneNotFound);
     }
 
@@ -63,17 +63,45 @@ pub fn bump_ttl_impl(
     storage::bump_persistent(env, &DataKey::TotalAlloc(cfg.xlm_sac.clone()));
     storage::bump_persistent(env, &DataKey::TotalAlloc(cfg.usdc_sac.clone()));
 
+    for idx in 0..counters.lane_count {
+        storage::bump_persistent(env, &DataKey::LaneIndex(idx));
+    }
+
     let day_bucket = env.ledger().timestamp() / 86_400;
     for id in lane_ids.iter() {
         storage::bump_persistent(env, &DataKey::LaneCfg(id));
         storage::bump_persistent(env, &DataKey::LaneBal(id, cfg.xlm_sac.clone()));
         storage::bump_persistent(env, &DataKey::LaneBal(id, cfg.usdc_sac.clone()));
         storage::bump_persistent(env, &DataKey::DailySpend(id, day_bucket));
+        storage::bump_persistent(env, &DataKey::LaneRecipients(id));
+        for recip in storage::get_lane_recipients(env, id).iter() {
+            storage::bump_persistent(env, &DataKey::AllowedRecipient(id, recip));
+        }
     }
+
+    let passkey_hash: Option<BytesN<32>> = cfg
+        .cfo_passkey_pk
+        .map(|pk| env.crypto().sha256(&pk.into()).into());
     for pid in proposal_ids.iter() {
         storage::bump_persistent(env, &DataKey::Proposal(pid));
+        storage::bump_persistent(env, &DataKey::Approval(pid, cfg.cfo_pq_pk_hash.clone()));
+        if let Some(ref ph) = passkey_hash {
+            storage::bump_persistent(env, &DataKey::Approval(pid, ph.clone()));
+        }
+    }
+
+    let start_inc = counters.next_incident_id.saturating_sub(25);
+    for iid in start_inc..counters.next_incident_id {
+        storage::bump_persistent(env, &DataKey::Incident(iid));
     }
     Ok(seq)
+}
+
+pub fn get_lane_recipients_impl(env: &Env, lane_id: u64) -> Result<Vec<Address>, VellumError> {
+    if !storage::has_lane(env, lane_id) {
+        return Err(VellumError::LaneNotFound);
+    }
+    Ok(storage::get_lane_recipients(env, lane_id))
 }
 
 pub fn get_unallocated_impl(env: &Env, asset: &Address) -> Result<i128, VellumError> {

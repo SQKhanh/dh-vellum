@@ -23,7 +23,9 @@ export function canonicalInvoiceString(meta: InvoiceMetadata): string {
 
 function escapeCsvCell(raw: string | number | boolean | null): string {
   const s = raw === null ? "" : String(raw);
-  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  const trimmed = s.replace(/^\s+/, "");
+  const dangerous = /^[=+\-@\t\r]/.test(s) || /^[=+\-@]/.test(trimmed);
+  const safe = dangerous ? `'${s}` : s;
   return `"${safe.replace(/"/g, '""')}"`;
 }
 

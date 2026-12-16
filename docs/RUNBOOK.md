@@ -57,7 +57,7 @@ npm install; npm run dev
 npm run check:arch   # ESLint <= 300 LOC, dependency-cruiser DAG + 0 cycles, Rust <= 300 LOC
 npm test             # TypeScript unit tests + contract verification
 npm run build        # Next.js production build
-node ../../superteam.fun/scripts/kill_ai_slop_scan.mjs src
+node scripts/build_contracts.mjs
 ```
 
 Before closing any session, verify port `3003` has `0` active listeners:

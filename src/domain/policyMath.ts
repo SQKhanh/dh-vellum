@@ -34,12 +34,22 @@ export const VELLUM_ERROR_LABELS: Record<number, string> = {
   28: "Unauthorized secp256r1 passkey",
   29: "Proposal not found",
   30: "Invalid proposal workflow state",
-  31: "TimelockActive: cooling period has not elapsed",
-  32: "PqApprovalRequired: exceeds Passkey threshold, ML-DSA-65 required",
+  31: "Cooling period still active — please wait for ledger close past timelock",
+  32: "Exceeds P-256 threshold — CFO ML-DSA-65 approval required",
+  33: "Proposal validity window expired",
+  34: "Role conflict: Proposer and Auditor addresses must be distinct",
 };
 
 export function errorLabel(code: number): string {
   return VELLUM_ERROR_LABELS[code] ?? `Contract error #${code}`;
+}
+
+export function formatContractErrorMessage(raw: string): string {
+  const m = raw.match(/Error\(Contract,\s*#(\d+)\)/);
+  if (m) {
+    return errorLabel(Number(m[1]));
+  }
+  return raw;
 }
 
 export function stroopsToUsdCentsCeil(amountStroops: bigint, priceMicro: bigint): number {
@@ -49,20 +59,30 @@ export function stroopsToUsdCentsCeil(amountStroops: bigint, priceMicro: bigint)
   return Number(cents);
 }
 
+export function isValidPositiveDecimal(raw: string): boolean {
+  const clean = raw.trim();
+  return /^\d{1,12}(\.\d{1,7})?$/.test(clean) && Number(clean) > 0;
+}
+
 export function tokensToStroops(tokenAmount: string): bigint {
   const clean = tokenAmount.trim();
-  if (!/^\d+(\.\d+)?$/.test(clean)) return 0n;
+  if (!/^\d{1,12}(\.\d{1,7})?$/.test(clean)) return 0n;
   const [whole, frac = ""] = clean.split(".");
   const padded = (frac + "0000000").slice(0, 7);
   return BigInt(whole) * BigInt(STROOPS_PER_TOKEN) + BigInt(padded);
 }
 
 export function formatTokens(stroopsStr: string, decimals = 2): string {
-  const n = Number(BigInt(stroopsStr || "0")) / STROOPS_PER_TOKEN;
-  return n.toLocaleString("en-US", {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  });
+  const raw = BigInt(stroopsStr || "0");
+  const neg = raw < 0n;
+  const abs = neg ? -raw : raw;
+  const scale = BigInt(STROOPS_PER_TOKEN);
+  const whole = abs / scale;
+  const fracPart = abs % scale;
+  const fracScaled = Math.round((Number(fracPart) / STROOPS_PER_TOKEN) * 10 ** decimals);
+  const wholeStr = whole.toLocaleString("en-US");
+  const fracStr = String(fracScaled).padStart(decimals, "0");
+  return `${neg ? "-" : ""}${wholeStr}${decimals > 0 ? `.${fracStr}` : ""}`;
 }
 
 export function formatUsdCents(cents: number): string {
@@ -108,9 +128,9 @@ export function evaluatePreFlight(params: {
       : 100;
 
   const firewallGuarantees = [
-    `INV-1 Compartment Isolation: debit strictly bounded to Lane #${lane.laneId}`,
-    "__check_auth Firewall: tracked SAC transfer & CreateContractHostFn blocked",
-    "Oracle Valuation: conservative ceiling USD rounding prevents dust bypass",
+    `Compartment Isolation: debits strictly bounded to Lane #${lane.laneId}`,
+    "Soroban Auth Guard: tracked asset contracts & contract creation blocked",
+    "Conservative Valuation: ceiling USD rounding prevents split-transfer bypass",
   ];
 
   if (globalFrozen) {
@@ -165,9 +185,9 @@ export function evaluatePreFlight(params: {
   const route =
     usdCents > pqOnlyUsdCents ? "CFO_PQ_TIMELOCK" : "CFO_PASSKEY_TIMELOCK";
   const reason = !allowlisted
-    ? `Recipient outside allowlist -> requires Proposal + ${timelockSecs}s Timelock`
-    : `Exceeds delegate fast-path bounds -> requires ${
-        route === "CFO_PQ_TIMELOCK" ? "CFO ML-DSA-65" : "CFO Passkey/ML-DSA-65"
+    ? `Recipient outside allowlist: requires CFO Proposal + ${timelockSecs}s Timelock`
+    : `Exceeds automated lane bounds: requires ${
+        route === "CFO_PQ_TIMELOCK" ? "CFO ML-DSA-65" : "CFO P-256 / ML-DSA-65"
       } + ${timelockSecs}s Timelock`;
 
   return {

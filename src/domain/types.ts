@@ -76,8 +76,9 @@ export interface ProposalItem {
   usdCentsAtProposal: number;
   createdTs: number;
   executableAfterTs: number;
+  expiresAtTs: number;
   status: ProposalStatus;
-  approvalKind: "ML-DSA-65" | "Passkey P-256" | null;
+  approvalKind: "ML-DSA-65" | "Sandbox P-256" | null;
 }
 
 export interface IncidentItem {

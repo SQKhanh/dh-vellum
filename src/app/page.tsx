@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { explorerTxUrl } from "@/domain/links";
 import { shortenAddr } from "@/domain/policyMath";
 import type { RoleKind, VaultState } from "@/domain/types";
@@ -21,21 +21,24 @@ import { loadVaultState } from "@/services/vaultReader";
 export default function HomePage() {
   const [vaultId, setVaultId] = useState<string>("");
   const [vault, setVault] = useState<VaultState | null>(null);
+  const [loadedAtMs, setLoadedAtMs] = useState<number>(() => Date.now());
   const [activeTab, setActiveTab] = useState<NavSection>("overview");
   const [activeRole, setActiveRole] = useState<RoleKind>("cfo");
   const [signers, setSigners] = useState<SandboxSignerSet | null>(null);
   const [freighterAddr, setFreighterAddr] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [launching, setLaunching] = useState<boolean>(false);
+  const launchingRef = useRef<boolean>(false);
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string; txHash?: string } | null>(
     null,
   );
 
-  const refreshVault = useCallback(async (targetId: string, extraRecipients: string[] = []) => {
+  const refreshVault = useCallback(async (targetId: string) => {
     setLoading(true);
     try {
-      const next = await loadVaultState(targetId, extraRecipients);
+      const next = await loadVaultState(targetId);
       setVault(next);
+      setLoadedAtMs(Date.now());
       setVaultId(next.vaultId);
       setSigners(loadSandboxSigners(next.vaultId));
     } catch (e) {
@@ -53,12 +56,12 @@ export default function HomePage() {
       typeof window !== "undefined"
         ? new URLSearchParams(window.location.search).get("vault") || ""
         : "";
-    const loadedSigners = paramVault ? loadSandboxSigners(paramVault) : null;
-    const extras = loadedSigners ? loadedSigners.vendors.map((v) => v.publicKey) : [];
-    void refreshVault(paramVault, extras);
+    void refreshVault(paramVault);
   }, [refreshVault]);
 
   const handleLaunchSandbox = async () => {
+    if (launchingRef.current) return;
+    launchingRef.current = true;
     setLaunching(true);
     setNotice(null);
     try {
@@ -69,10 +72,7 @@ export default function HomePage() {
         window.history.replaceState({}, "", url.toString());
       }
       setSigners(created.signers);
-      await refreshVault(
-        created.vaultId,
-        created.signers.vendors.map((v) => v.publicKey),
-      );
+      await refreshVault(created.vaultId);
       setNotice({
         kind: "ok",
         text: `Isolated Testnet Sandbox Vault deployed (${shortenAddr(created.vaultId, 6)})`,
@@ -81,9 +81,10 @@ export default function HomePage() {
     } catch (e) {
       setNotice({
         kind: "err",
-        text: e instanceof Error ? e.message : "Sandbox launch failed",
+        text: e instanceof Error ? e.message : "Sandbox deployment failed",
       });
     } finally {
+      launchingRef.current = false;
       setLaunching(false);
     }
   };
@@ -97,10 +98,9 @@ export default function HomePage() {
     void refreshVault("");
   };
 
-  const handleTxSuccess = (label: string, txHash: string) => {
+  const handleTxSuccess = async (label: string, txHash: string) => {
     setNotice({ kind: "ok", text: label, txHash });
-    const extras = signers ? signers.vendors.map((v) => v.publicKey) : [];
-    void refreshVault(vaultId, extras);
+    await refreshVault(vaultId);
   };
 
   const handleConnectFreighter = async () => {
@@ -133,10 +133,7 @@ export default function HomePage() {
         onLaunchSandbox={handleLaunchSandbox}
         launchingSandbox={launching}
         onBackToShowcase={handleBackToShowcase}
-        onRefresh={() => {
-          const extras = signers ? signers.vendors.map((v) => v.publicKey) : [];
-          void refreshVault(vaultId, extras);
-        }}
+        onRefresh={() => void refreshVault(vaultId)}
         refreshing={loading}
         freighterAddr={freighterAddr}
         onConnectFreighter={handleConnectFreighter}
@@ -181,19 +178,15 @@ export default function HomePage() {
           </div>
         ) : vault ? (
           <>
-            {activeTab === "overview" && (
-              <OverviewPanel
-                vault={vault}
-                onNavigate={setActiveTab}
-                onLaunchSandbox={handleLaunchSandbox}
-              />
-            )}
+            {activeTab === "overview" && <OverviewPanel vault={vault} onNavigate={setActiveTab} />}
             {activeTab === "transfers" && (
               <TransfersPanel
                 key={vault.vaultId}
                 vault={vault}
                 activeRole={activeRole}
                 signers={signers}
+                freighterAddr={freighterAddr}
+                loadedAtMs={loadedAtMs}
                 onTxSuccess={handleTxSuccess}
                 onError={(msg) => setNotice({ kind: "err", text: msg })}
               />
@@ -202,6 +195,7 @@ export default function HomePage() {
               <SubAccountsPanel
                 key={vault.vaultId}
                 vault={vault}
+                activeRole={activeRole}
                 signers={signers}
                 freighterAddr={freighterAddr}
                 onTxSuccess={handleTxSuccess}
@@ -212,6 +206,7 @@ export default function HomePage() {
               <GovernancePanel
                 key={vault.vaultId}
                 vault={vault}
+                activeRole={activeRole}
                 signers={signers}
                 onSignersUpdated={handleSignersUpdated}
                 onTxSuccess={handleTxSuccess}

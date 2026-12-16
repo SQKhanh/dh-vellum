@@ -22,6 +22,12 @@ pub struct VaultDeployed {
     pub vault: Address,
 }
 
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WasmHashUpdated {
+    pub new_hash: BytesN<32>,
+}
+
 #[contract]
 pub struct VaultFactory;
 
@@ -97,6 +103,7 @@ impl VaultFactory {
             .instance()
             .get(&DataKey::VaultCount)
             .unwrap_or(0);
+        let next_count = count.checked_add(1).ok_or(FactoryError::MathOverflow)?;
         let key = DataKey::VaultAt(count);
         env.storage().persistent().set(&key, &vault);
         env.storage()
@@ -104,7 +111,7 @@ impl VaultFactory {
             .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND);
         env.storage()
             .instance()
-            .set(&DataKey::VaultCount, &(count + 1));
+            .set(&DataKey::VaultCount, &next_count);
         env.storage()
             .instance()
             .extend_ttl(TTL_THRESHOLD, TTL_EXTEND);
@@ -130,6 +137,7 @@ impl VaultFactory {
         env.storage()
             .instance()
             .extend_ttl(TTL_THRESHOLD, TTL_EXTEND);
+        WasmHashUpdated { new_hash }.publish(&env);
         Ok(())
     }
 

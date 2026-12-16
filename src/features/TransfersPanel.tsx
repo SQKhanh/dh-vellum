@@ -1,14 +1,18 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { canonicalInvoiceString } from "@/domain/auditExport";
+import { canonicalInvoiceString, type InvoiceMetadata } from "@/domain/auditExport";
 import {
   evaluatePreFlight,
   formatTokens,
+  isValidPositiveDecimal,
   tokensToStroops,
 } from "@/domain/policyMath";
 import type { AssetCode, RoleKind, VaultState } from "@/domain/types";
-import { generateRandomTestAddress } from "@/services/sandboxClient";
+import {
+  generateRandomTestAddress,
+  rememberInvoiceMetadata,
+} from "@/services/sandboxClient";
 import {
   submitDelegateFastTransfer,
   submitProposeTransfer,
@@ -21,52 +25,45 @@ export function TransfersPanel({
   vault,
   activeRole,
   signers,
+  freighterAddr,
+  loadedAtMs,
   onTxSuccess,
   onError,
 }: {
   vault: VaultState;
   activeRole: RoleKind;
   signers: SandboxSignerSet | null;
-  onTxSuccess: (label: string, hash: string) => void;
+  freighterAddr: string | null;
+  loadedAtMs: number;
+  onTxSuccess: (label: string, hash: string) => Promise<void> | void;
   onError: (msg: string) => void;
 }) {
   const [laneId, setLaneId] = useState<number>(vault.lanes[0]?.laneId ?? 101);
   const [assetCode, setAssetCode] = useState<AssetCode>("XLM");
-  const [recipient, setRecipient] = useState<string>(
-    vault.lanes[0]?.allowedRecipients[0] ?? "",
-  );
+  const [recipient, setRecipient] = useState<string>(vault.lanes[0]?.allowedRecipients[0] ?? "");
   const [amountStr, setAmountStr] = useState<string>("25");
   const [invoiceRef, setInvoiceRef] = useState<string>("INV-2026-104");
   const [memo, setMemo] = useState<string>("Cloud infrastructure settlement");
-  const [autoTrip, setAutoTrip] = useState<boolean>(true);
+  const [useFreighter, setUseFreighter] = useState<boolean>(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const [nowSec, setNowSec] = useState<number>(() => Math.floor(Date.now() / 1000));
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
-    const id = setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 1000);
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(id);
   }, []);
 
-  const selectedLane =
-    vault.lanes.find((l) => l.laneId === laneId) ?? vault.lanes[0];
-  useEffect(() => {
-    if (selectedLane && !recipient && selectedLane.allowedRecipients[0]) {
-      setRecipient(selectedLane.allowedRecipients[0]);
-    }
-  }, [selectedLane, recipient]);
-
-  const assetAddr =
-    assetCode === "USDC" ? vault.config.usdcSac : vault.config.xlmSac;
+  const selectedLane = vault.lanes.find((l) => l.laneId === laneId) ?? vault.lanes[0];
+  const assetAddr = assetCode === "USDC" ? vault.config.usdcSac : vault.config.xlmSac;
   const priceMicro =
-    assetCode === "USDC"
-      ? vault.usdcOracle.conservativeMicro
-      : vault.xlmOracle.conservativeMicro;
+    assetCode === "USDC" ? vault.usdcOracle.conservativeMicro : vault.xlmOracle.conservativeMicro;
   const laneBalStroops = BigInt(
     assetCode === "USDC"
       ? selectedLane?.usdcBalanceStroops ?? "0"
       : selectedLane?.xlmBalanceStroops ?? "0",
   );
-  const amountStroops = tokensToStroops(amountStr);
+  const validDecimal = isValidPositiveDecimal(amountStr);
+  const amountStroops = validDecimal ? tokensToStroops(amountStr) : 0n;
 
   const preFlight = useMemo(() => {
     if (!selectedLane) return null;
@@ -92,67 +89,77 @@ export function TransfersPanel({
   ]);
 
   const canWriteSandbox = Boolean(signers) && !vault.isShowcase;
+  const canSignExternal = Boolean(freighterAddr && useFreighter) && !vault.isShowcase;
+  const canOperateDelegate = (canWriteSandbox || canSignExternal) && activeRole === "delegate";
+  const canOperateProposer = (canWriteSandbox || canSignExternal) && activeRole === "proposer";
 
-  const buildMeta = () =>
-    canonicalInvoiceString({
+  const prepareInvoice = async (): Promise<string> => {
+    const metaObj: InvoiceMetadata = {
       invoiceRef,
       department: selectedLane?.label ?? "",
       vendor: recipient.trim(),
       asset: assetCode,
-      amount: amountStr,
+      amount: amountStr.trim(),
       memo,
-    });
+    };
+    const json = canonicalInvoiceString(metaObj);
+    await rememberInvoiceMetadata(json, metaObj);
+    return json;
+  };
 
   const handleFastTransfer = async () => {
-    if (!canWriteSandbox || !signers || !selectedLane) return;
+    if (!canOperateDelegate || !selectedLane || !validDecimal) return;
     setBusy("fast");
     try {
+      const canonicalMetaJson = await prepareInvoice();
       const delegateSecret =
-        selectedLane.delegate === signers.delegate2.publicKey
+        signers && selectedLane.delegate === signers.delegate2.publicKey
           ? signers.delegate2.secret
-          : signers.delegate1.secret;
+          : signers?.delegate1.secret;
       const res = await submitDelegateFastTransfer({
         vaultId: vault.vaultId,
         laneId: selectedLane.laneId,
         assetAddress: assetAddr,
         to: recipient.trim(),
         amountStroops,
-        canonicalMetaJson: buildMeta(),
-        autoTripOnBreach: autoTrip,
-        delegateSecret,
+        canonicalMetaJson,
+        delegateSecret: useFreighter ? undefined : delegateSecret,
+        freighterAddr: useFreighter ? freighterAddr : undefined,
       });
       const ret = res.returnValue as { executed?: boolean; tripped?: boolean; reason_code?: number } | null;
       if (ret && ret.executed === false) {
-        onTxSuccess(
+        await onTxSuccess(
           ret.tripped
-            ? `Policy breach logged & Lane #${selectedLane.laneId} isolated`
-            : `Policy guard blocked transfer (code #${ret.reason_code ?? 0})`,
+            ? `Policy guard blocked transfer & isolated Lane #${selectedLane.laneId}`
+            : `Policy guard rejected transfer (code #${ret.reason_code ?? 0})`,
           res.hash,
         );
       } else {
-        onTxSuccess("Fast-Path disbursement executed on Stellar Testnet", res.hash);
+        await onTxSuccess("Automated policy disbursement confirmed on Stellar Testnet", res.hash);
       }
     } catch (e) {
-      onError(e instanceof Error ? e.message : "Fast-path transfer failed");
+      onError(e instanceof Error ? e.message : "Transfer failed");
     } finally {
       setBusy(null);
     }
   };
 
   const handlePropose = async () => {
-    if (!canWriteSandbox || !signers || !selectedLane) return;
+    if (!canOperateProposer || !selectedLane || !validDecimal) return;
     setBusy("propose");
     try {
+      const canonicalMetaJson = await prepareInvoice();
       const res = await submitProposeTransfer({
         vaultId: vault.vaultId,
         laneId: selectedLane.laneId,
         assetAddress: assetAddr,
         to: recipient.trim(),
         amountStroops,
-        canonicalMetaJson: buildMeta(),
-        proposerSecret: signers.proposer.secret,
+        canonicalMetaJson,
+        proposerSecret: useFreighter ? undefined : signers?.proposer.secret,
+        freighterAddr: useFreighter ? freighterAddr : undefined,
       });
-      onTxSuccess("Proposal queued with SHA-256 invoice digest", res.hash);
+      await onTxSuccess("Disbursement proposal queued with verified SHA-256 invoice", res.hash);
     } catch (e) {
       onError(e instanceof Error ? e.message : "Proposal creation failed");
     } finally {
@@ -160,14 +167,17 @@ export function TransfersPanel({
     }
   };
 
+  const fastBlocked = !canOperateDelegate || !validDecimal || !preFlight || preFlight.route !== "FAST_PATH";
+  const proposeBlocked = !canOperateProposer || !validDecimal || amountStroops > laneBalStroops || vault.config.globalFrozen;
+
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <section className="surface-panel space-y-4 p-5 lg:col-span-7">
+        <section className="surface-panel min-w-0 space-y-4 p-5 lg:col-span-7">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-xl font-semibold">Initiate Treasury Transfer</h2>
             <span className="text-xs" style={{ color: "var(--ink-muted)" }}>
-              Role: <strong>{activeRole.toUpperCase()}</strong>
+              Active Role: <strong>{activeRole.toUpperCase()}</strong>
             </span>
           </div>
 
@@ -176,8 +186,13 @@ export function TransfersPanel({
               <span>Source Sub-Account</span>
               <select
                 value={laneId}
-                onChange={(e) => setLaneId(Number(e.target.value))}
-                className="field-input w-full px-3 text-sm"
+                onChange={(e) => {
+                  const id = Number(e.target.value);
+                  setLaneId(id);
+                  const found = vault.lanes.find((l) => l.laneId === id);
+                  if (found?.allowedRecipients[0]) setRecipient(found.allowedRecipients[0]);
+                }}
+                className="field-input min-h-[44px] w-full px-3 text-sm"
               >
                 {vault.lanes.map((l) => (
                   <option key={l.laneId} value={l.laneId}>
@@ -193,7 +208,7 @@ export function TransfersPanel({
                 <select
                   value={assetCode}
                   onChange={(e) => setAssetCode(e.target.value as AssetCode)}
-                  className="field-input w-24 px-2.5 text-sm"
+                  className="field-input min-h-[44px] w-24 px-2.5 text-sm"
                 >
                   <option value="XLM">XLM</option>
                   <option value="USDC">USDC</option>
@@ -201,8 +216,8 @@ export function TransfersPanel({
                 <input
                   value={amountStr}
                   onChange={(e) => setAmountStr(e.target.value)}
-                  className="field-input w-full px-3 text-sm num-tabular"
-                  placeholder="25"
+                  className="field-input min-h-[44px] w-full px-3 text-sm num-tabular"
+                  placeholder="25.00"
                 />
               </div>
             </label>
@@ -210,48 +225,56 @@ export function TransfersPanel({
 
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium">
-              <span>Destination Address</span>
+              <label htmlFor="tx-recipient">Recipient Address</label>
               <div className="flex flex-wrap gap-1.5">
                 {selectedLane?.allowedRecipients.map((addr, idx) => (
-                  <button key={addr} type="button" onClick={() => setRecipient(addr)} className="min-h-[36px] rounded border px-2 py-1 text-xs" style={{ borderColor: "var(--border-strong)" }}>
+                  <button key={addr} type="button" onClick={() => setRecipient(addr)} className="min-h-[44px] rounded border px-2.5 text-xs sm:min-h-[32px]" style={{ borderColor: "var(--border-strong)" }}>
                     Vendor {idx + 1}
                   </button>
                 ))}
-                <button type="button" onClick={() => setRecipient(generateRandomTestAddress())} className="min-h-[36px] rounded border px-2 py-1 text-xs" style={{ borderColor: "var(--border-strong)", color: "var(--state-warn)" }}>
-                  Unlisted (Test Guard)
+                <button type="button" onClick={() => setRecipient(generateRandomTestAddress())} className="min-h-[44px] rounded border px-2.5 text-xs sm:min-h-[32px]" style={{ borderColor: "var(--border-strong)" }}>
+                  External Recipient
                 </button>
               </div>
             </div>
-            <input value={recipient} onChange={(e) => setRecipient(e.target.value)} className="field-input code-addr w-full px-3 text-xs" placeholder="G... or C... destination" />
+            <input id="tx-recipient" value={recipient} onChange={(e) => setRecipient(e.target.value)} className="field-input code-addr min-h-[44px] w-full px-3 text-xs" placeholder="G... or C... recipient" />
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="space-y-1 text-xs font-medium">
-              <span>Invoice Reference (Hashed)</span>
-              <input value={invoiceRef} onChange={(e) => setInvoiceRef(e.target.value)} className="field-input w-full px-3 text-sm" />
+              <span>Invoice Reference (SHA-256 Committed)</span>
+              <input value={invoiceRef} onChange={(e) => setInvoiceRef(e.target.value)} className="field-input min-h-[44px] w-full px-3 text-sm" />
             </label>
             <label className="space-y-1 text-xs font-medium">
               <span>Purpose Memo</span>
-              <input value={memo} onChange={(e) => setMemo(e.target.value)} className="field-input w-full px-3 text-sm" />
+              <input value={memo} onChange={(e) => setMemo(e.target.value)} className="field-input min-h-[44px] w-full px-3 text-sm" />
             </label>
           </div>
 
-          <label className="flex items-center gap-2 text-xs" style={{ color: "var(--ink-secondary)" }}>
-            <input type="checkbox" checked={autoTrip} onChange={(e) => setAutoTrip(e.target.checked)} />
-            Isolate (freeze) only this Sub-Account automatically if delegate breaches policy
-          </label>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs" style={{ color: "var(--ink-secondary)" }}>
+            <span>
+              Lane Auto-Trip Breaker:{" "}
+              <strong>{selectedLane?.autoTrip ? "Enforced by CFO Policy" : "Advisory Only"}</strong>
+            </span>
+            {freighterAddr && (
+              <label className="inline-flex min-h-[44px] items-center gap-2 sm:min-h-0">
+                <input type="checkbox" checked={useFreighter} onChange={(e) => setUseFreighter(e.target.checked)} />
+                Sign via Connected Freighter
+              </label>
+            )}
+          </div>
 
           <div className="flex flex-wrap gap-3 pt-1">
-            <button type="button" disabled={!canWriteSandbox || busy !== null} onClick={handleFastTransfer} className="btn-primary min-h-[44px] px-4 text-sm font-medium disabled:opacity-50">
-              {busy === "fast" ? "Submitting..." : "Execute Delegate Fast-Path"}
+            <button type="button" disabled={fastBlocked || busy !== null} onClick={handleFastTransfer} className="btn-primary min-h-[44px] px-4 text-sm font-medium disabled:opacity-45">
+              {busy === "fast" ? "Executing..." : "Execute Policy Transfer"}
             </button>
-            <button type="button" disabled={!canWriteSandbox || busy !== null} onClick={handlePropose} className="btn-secondary min-h-[44px] px-4 text-sm font-medium disabled:opacity-50">
-              {busy === "propose" ? "Creating..." : "Create CFO Proposal (Queue)"}
+            <button type="button" disabled={proposeBlocked || busy !== null} onClick={handlePropose} className="btn-secondary min-h-[44px] px-4 text-sm font-medium disabled:opacity-45">
+              {busy === "propose" ? "Queuing..." : "Create CFO Proposal"}
             </button>
           </div>
-          {!canWriteSandbox && (
+          {activeRole !== "delegate" && activeRole !== "proposer" && (
             <p className="text-xs" style={{ color: "var(--ink-muted)" }}>
-              Launch an Isolated Sandbox Vault in the header to sign live Testnet transfers.
+              Select <strong>Op Delegate</strong> for automated lane transfers or <strong>Proposer</strong> to queue large approvals.
             </p>
           )}
         </section>
@@ -261,8 +284,10 @@ export function TransfersPanel({
 
       <ProposalQueueCard
         vault={vault}
+        activeRole={activeRole}
         signers={signers}
-        nowSec={nowSec}
+        loadedAtMs={loadedAtMs}
+        nowMs={nowMs}
         canWriteSandbox={canWriteSandbox}
         onTxSuccess={onTxSuccess}
         onError={onError}

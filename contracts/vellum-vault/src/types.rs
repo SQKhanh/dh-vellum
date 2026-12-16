@@ -4,6 +4,9 @@ pub const DOMAIN_GOV_TAG: &[u8] = b"vellum:gov:v1";
 pub const DOMAIN_APPROVE_TAG: &[u8] = b"vellum:approve:v1";
 pub const DOMAIN_AUTH_CTX: &[u8] = b"vellum:v1";
 pub const MAX_DEVIATION_BPS: u32 = 5_000;
+pub const MAX_CLOCK_SKEW_SECS: u64 = 300;
+pub const MIN_TIMELOCK_SECS: u64 = 30;
+pub const DEFAULT_PROPOSAL_TTL_SECS: u64 = 604_800; // 7 days
 pub const BPS_SCALE: i128 = 10_000;
 pub const HAIRCUT_NUM: i128 = 110;
 pub const HAIRCUT_DEN: i128 = 100;
@@ -44,6 +47,8 @@ pub enum VellumError {
     InvalidProposalState = 30,
     TimelockActive = 31,
     PqApprovalRequired = 32,
+    ProposalExpired = 33,
+    RoleConflict = 34,
 }
 
 #[contracttype]
@@ -58,6 +63,7 @@ pub enum DataKey {
     TotalAlloc(Address),
     DailySpend(u64, u64),
     AllowedRecipient(u64, Address),
+    LaneRecipients(u64),
     Proposal(u64),
     Approval(u64, BytesN<32>),
     Incident(u64),
@@ -141,6 +147,7 @@ pub struct ProposalRecord {
     pub usd_cents_at_proposal: i128,
     pub created_ts: u64,
     pub executable_after_ts: u64,
+    pub expires_at_ts: u64,
     pub status: u32,
 }
 

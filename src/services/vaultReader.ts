@@ -46,7 +46,7 @@ function mapStatus(s: number): ProposalStatus {
 
 export async function loadVaultState(
   vaultIdInput?: string,
-  extraCandidateRecipients: string[] = [],
+  _extraCandidateRecipients: string[] = [],
 ): Promise<VaultState> {
   const vaultId = vaultIdInput?.trim() || deployment.showcaseVaultId;
   const isShowcase = vaultId === deployment.showcaseVaultId;
@@ -100,155 +100,167 @@ export async function loadVaultState(
   const nextIncidentId = toNum(rawCnt.next_incident_id);
   const govNonce = toNum(rawCnt.gov_nonce);
   const lastTtlBumpLedger = toNum(rawCnt.last_ttl_bump_ledger);
-
   const dayBucket = Math.floor(ledger.closeTimeSec / 86400);
-  const knownVendors = Array.from(
-    new Set([
-      ...extraCandidateRecipients,
-      ...((deployment.showcaseLanes ?? []) as Array<{ recipients?: string[] }>).flatMap(
-        (l) => l.recipients ?? [],
-      ),
-    ]),
+
+  const laneIndices = Array.from({ length: laneCount }, (_, i) => i);
+  const proposalIds = Array.from(
+    { length: Math.min(20, nextProposalId) },
+    (_, i) => nextProposalId - 1 - i,
+  );
+  const incidentIds = Array.from(
+    { length: Math.min(20, nextIncidentId) },
+    (_, i) => nextIncidentId - 1 - i,
   );
 
-  const lanes: SubAccountLane[] = [];
-  for (let i = 0; i < laneCount; i++) {
-    const laneRes = await simulateReadOnly<Record<string, unknown>>(
-      vaultId,
-      "get_lane_at",
-      nativeToScVal(BigInt(i), { type: "u64" }),
-    );
-    if (!laneRes.ok) continue;
-    const lc = laneRes.value;
-    const laneId = toNum(lc.lane_id);
-    const [xb, ub, ds] = await Promise.all([
-      simulateReadOnly<bigint>(
-        vaultId,
-        "get_lane_balance",
-        nativeToScVal(BigInt(laneId), { type: "u64" }),
-        new Address(config.xlmSac).toScVal(),
-      ),
-      simulateReadOnly<bigint>(
-        vaultId,
-        "get_lane_balance",
-        nativeToScVal(BigInt(laneId), { type: "u64" }),
-        new Address(config.usdcSac).toScVal(),
-      ),
-      simulateReadOnly<Record<string, unknown>>(
-        vaultId,
-        "get_daily_spend",
-        nativeToScVal(BigInt(laneId), { type: "u64" }),
-        nativeToScVal(BigInt(dayBucket), { type: "u64" }),
-      ),
-    ]);
-
-    const allowChecks = await Promise.all(
-      knownVendors.map(async (addr) => {
-        const ok = await simulateReadOnly<boolean>(
-          vaultId,
-          "is_recipient_allowed",
-          nativeToScVal(BigInt(laneId), { type: "u64" }),
-          new Address(addr).toScVal(),
-        );
-        return ok.ok && ok.value ? addr : null;
-      }),
-    );
-
-    lanes.push({
-      laneId,
-      label: String(lc.label),
-      muxedAddress: encodeMuxedContractAddress(vaultId, laneId),
-      delegate: String(lc.delegate),
-      singleTxCapUsdCents: toNum(lc.single_tx_cap_usd_cents),
-      dailyCapUsdCents: toNum(lc.daily_cap_usd_cents),
-      dailySpentUsdCents: ds.ok ? toNum(ds.value.usd_cents) : 0,
-      dailyTxCount: ds.ok ? toNum(ds.value.tx_count) : 0,
-      maxTxPerDay: toNum(lc.max_tx_per_day),
-      expiresAtLedger: toNum(lc.expires_at_ledger),
-      autoTrip: Boolean(lc.auto_trip),
-      frozen: Boolean(lc.frozen),
-      xlmBalanceStroops: xb.ok ? String(xb.value) : "0",
-      usdcBalanceStroops: ub.ok ? String(ub.value) : "0",
-      allowedRecipients: allowChecks.filter((a): a is string => a !== null),
-    });
-  }
-
-  const proposals: ProposalItem[] = [];
-  for (let pid = Math.max(0, nextProposalId - 20); pid < nextProposalId; pid++) {
-    const pRes = await simulateReadOnly<Record<string, unknown>>(
-      vaultId,
-      "get_proposal",
-      nativeToScVal(BigInt(pid), { type: "u64" }),
-    );
-    if (!pRes.ok) continue;
-    const p = pRes.value;
-    const assetAddr = String(p.asset);
-    proposals.push({
-      id: toNum(p.id),
-      laneId: toNum(p.lane_id),
-      assetCode: assetAddr === config.usdcSac ? "USDC" : "XLM",
-      assetAddress: assetAddr,
-      to: String(p.to),
-      amountStroops: String(p.amount),
-      proposer: String(p.proposer),
-      metadataHashHex: toHex(p.metadata_hash),
-      usdCentsAtProposal: toNum(p.usd_cents_at_proposal),
-      createdTs: toNum(p.created_ts),
-      executableAfterTs: toNum(p.executable_after_ts),
-      status: mapStatus(toNum(p.status)),
-      approvalKind: null,
-    });
-  }
-  proposals.reverse();
-
-  const incidents: IncidentItem[] = [];
-  for (let iid = Math.max(0, nextIncidentId - 20); iid < nextIncidentId; iid++) {
-    const iRes = await simulateReadOnly<Record<string, unknown> | null>(
-      vaultId,
-      "get_incident",
-      nativeToScVal(BigInt(iid), { type: "u64" }),
-    );
-    if (!iRes.ok || !iRes.value) continue;
-    const inc = iRes.value;
-    const code = toNum(inc.reason_code);
-    incidents.push({
-      id: toNum(inc.id),
-      laneId: toNum(inc.lane_id),
-      actor: String(inc.actor),
-      assetAddress: String(inc.asset),
-      to: String(inc.to),
-      amountStroops: String(inc.amount),
-      reasonCode: code,
-      reasonLabel: errorLabel(code),
-      ts: toNum(inc.ts),
-    });
-  }
-  incidents.reverse();
-
+  // Batch 1: Fetch all lane headers, proposals, incidents, totals, oracles, and events concurrently!
   const [
+    laneConfigsRaw,
+    proposalsRaw,
+    incidentsRaw,
     allocXlm,
     allocUsdc,
     unallocXlm,
     unallocUsdc,
     xlmOracle,
     usdcOracle,
-    ttlEntries,
     rawEvents,
   ] = await Promise.all([
+    Promise.all(
+      laneIndices.map((idx) =>
+        simulateReadOnly<Record<string, unknown>>(
+          vaultId,
+          "get_lane_at",
+          nativeToScVal(BigInt(idx), { type: "u64" }),
+        ),
+      ),
+    ),
+    Promise.all(
+      proposalIds.map((pid) =>
+        simulateReadOnly<Record<string, unknown>>(
+          vaultId,
+          "get_proposal",
+          nativeToScVal(BigInt(pid), { type: "u64" }),
+        ),
+      ),
+    ),
+    Promise.all(
+      incidentIds.map((iid) =>
+        simulateReadOnly<Record<string, unknown> | null>(
+          vaultId,
+          "get_incident",
+          nativeToScVal(BigInt(iid), { type: "u64" }),
+        ),
+      ),
+    ),
     simulateReadOnly<bigint>(vaultId, "get_total_alloc", new Address(config.xlmSac).toScVal()),
     simulateReadOnly<bigint>(vaultId, "get_total_alloc", new Address(config.usdcSac).toScVal()),
     simulateReadOnly<bigint>(vaultId, "get_unallocated", new Address(config.xlmSac).toScVal()),
     simulateReadOnly<bigint>(vaultId, "get_unallocated", new Address(config.usdcSac).toScVal()),
     readOracleSnapshot(vaultId, config.xlmSac, "XLM"),
     readOracleSnapshot(vaultId, config.usdcSac, "USDC"),
-    fetchTtlEntries(
-      vaultId,
-      ledger.sequence,
-      lanes.map((l) => l.laneId),
-      proposals.map((p) => p.id),
-    ),
     fetchEventsClamped([vaultId], ledger.oldestLedger, ledger.sequence),
   ]);
+
+  const parsedLanes = laneConfigsRaw
+    .filter((r): r is { ok: true; value: Record<string, unknown> } => r.ok)
+    .map((r) => r.value);
+  const laneIds = parsedLanes.map((lc) => toNum(lc.lane_id));
+
+  // Batch 2: Fetch lane balances, daily spend, exact allowlists via get_lane_recipients, and TTLs in parallel
+  const [laneDetails, ttlEntries] = await Promise.all([
+    Promise.all(
+      parsedLanes.map(async (lc): Promise<SubAccountLane> => {
+        const laneId = toNum(lc.lane_id);
+        const [xb, ub, ds, recRes] = await Promise.all([
+          simulateReadOnly<bigint>(
+            vaultId,
+            "get_lane_balance",
+            nativeToScVal(BigInt(laneId), { type: "u64" }),
+            new Address(config.xlmSac).toScVal(),
+          ),
+          simulateReadOnly<bigint>(
+            vaultId,
+            "get_lane_balance",
+            nativeToScVal(BigInt(laneId), { type: "u64" }),
+            new Address(config.usdcSac).toScVal(),
+          ),
+          simulateReadOnly<Record<string, unknown>>(
+            vaultId,
+            "get_daily_spend",
+            nativeToScVal(BigInt(laneId), { type: "u64" }),
+            nativeToScVal(BigInt(dayBucket), { type: "u64" }),
+          ),
+          simulateReadOnly<unknown[]>(
+            vaultId,
+            "get_lane_recipients",
+            nativeToScVal(BigInt(laneId), { type: "u64" }),
+          ),
+        ]);
+        const allowedRecipients =
+          recRes.ok && Array.isArray(recRes.value) ? recRes.value.map(String) : [];
+
+        return {
+          laneId,
+          label: String(lc.label),
+          muxedAddress: encodeMuxedContractAddress(vaultId, laneId),
+          delegate: String(lc.delegate),
+          singleTxCapUsdCents: toNum(lc.single_tx_cap_usd_cents),
+          dailyCapUsdCents: toNum(lc.daily_cap_usd_cents),
+          dailySpentUsdCents: ds.ok ? toNum(ds.value.usd_cents) : 0,
+          dailyTxCount: ds.ok ? toNum(ds.value.tx_count) : 0,
+          maxTxPerDay: toNum(lc.max_tx_per_day),
+          expiresAtLedger: toNum(lc.expires_at_ledger),
+          autoTrip: Boolean(lc.auto_trip),
+          frozen: Boolean(lc.frozen),
+          xlmBalanceStroops: xb.ok ? String(xb.value) : "0",
+          usdcBalanceStroops: ub.ok ? String(ub.value) : "0",
+          allowedRecipients,
+        };
+      }),
+    ),
+    fetchTtlEntries(vaultId, ledger.sequence, laneIds, proposalIds.slice(0, 6)),
+  ]);
+
+  const proposals: ProposalItem[] = proposalsRaw
+    .filter((r): r is { ok: true; value: Record<string, unknown> } => r.ok)
+    .map((r) => {
+      const p = r.value;
+      const assetAddr = String(p.asset);
+      return {
+        id: toNum(p.id),
+        laneId: toNum(p.lane_id),
+        assetCode: assetAddr === config.usdcSac ? "USDC" : "XLM",
+        assetAddress: assetAddr,
+        to: String(p.to),
+        amountStroops: String(p.amount),
+        proposer: String(p.proposer),
+        metadataHashHex: toHex(p.metadata_hash),
+        usdCentsAtProposal: toNum(p.usd_cents_at_proposal),
+        createdTs: toNum(p.created_ts),
+        executableAfterTs: toNum(p.executable_after_ts),
+        expiresAtTs: toNum(p.expires_at_ts),
+        status: mapStatus(toNum(p.status)),
+        approvalKind: null,
+      };
+    });
+
+  const incidents: IncidentItem[] = incidentsRaw
+    .filter((r): r is { ok: true; value: Record<string, unknown> } => r.ok && Boolean(r.value))
+    .map((r) => {
+      const inc = r.value;
+      const code = toNum(inc.reason_code);
+      return {
+        id: toNum(inc.id),
+        laneId: toNum(inc.lane_id),
+        actor: String(inc.actor),
+        assetAddress: String(inc.asset),
+        to: String(inc.to),
+        amountStroops: String(inc.amount),
+        reasonCode: code,
+        reasonLabel: errorLabel(code),
+        ts: toNum(inc.ts),
+      };
+    });
 
   const recentEvents: LedgerEventItem[] = rawEvents.map((ev) =>
     decodeVaultEvent(vaultId, config.xlmSac, config.usdcSac, ev),
@@ -265,7 +277,7 @@ export async function loadVaultState(
     totalAllocUsdcStroops: allocUsdc.ok ? String(allocUsdc.value) : "0",
     unallocatedXlmStroops: unallocXlm.ok ? String(unallocXlm.value) : "0",
     unallocatedUsdcStroops: unallocUsdc.ok ? String(unallocUsdc.value) : "0",
-    lanes,
+    lanes: laneDetails,
     proposals,
     incidents,
     xlmOracle,

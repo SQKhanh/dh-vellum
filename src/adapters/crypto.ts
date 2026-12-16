@@ -10,6 +10,9 @@ export function bytesToHex(bytes: Uint8Array): string {
 
 export function hexToBytes(hex: string): Uint8Array {
   const clean = hex.startsWith("0x") ? hex.slice(2) : hex;
+  if (clean.length % 2 !== 0 || !/^[0-9a-fA-F]*$/.test(clean)) {
+    throw new Error("Invalid hex byte string");
+  }
   const out = new Uint8Array(clean.length / 2);
   for (let i = 0; i < out.length; i++) {
     out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
@@ -71,6 +74,26 @@ export async function generatePasskeyP256(): Promise<{
   };
 }
 
+export const P256_ORDER =
+  0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
+export const P256_HALF_ORDER = P256_ORDER >> 1n;
+
+export function normalizeLowSP256(sig64: Uint8Array): Uint8Array {
+  if (sig64.length !== 64) {
+    throw new Error("Expected 64-byte secp256r1 signature");
+  }
+  const sBytes = sig64.slice(32, 64);
+  const sBig = BigInt(`0x${bytesToHex(sBytes)}`);
+  if (sBig <= P256_HALF_ORDER) return sig64;
+
+  const lowS = P256_ORDER - sBig;
+  const lowHex = lowS.toString(16).padStart(64, "0");
+  const out = new Uint8Array(64);
+  out.set(sig64.slice(0, 32), 0);
+  out.set(hexToBytes(lowHex), 32);
+  return out;
+}
+
 export async function signPasskeyP256Preimage(
   preimage: Uint8Array,
   privateKeyJwk: JsonWebKey,
@@ -89,7 +112,7 @@ export async function signPasskeyP256Preimage(
     key,
     copy,
   );
-  return new Uint8Array(sig);
+  return normalizeLowSP256(new Uint8Array(sig));
 }
 
 export function encodeMuxedContractAddress(

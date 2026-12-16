@@ -44,7 +44,6 @@ fn test_muxed_deposit_and_compartment_solvency() {
         &f.vendor1,
         &3_000_000_000,
         &meta,
-        &true,
     );
     assert_eq!(res, Err(Ok(VellumError::InsufficientLaneBalance)));
     assert_eq!(f.vault.get_lane_balance(&102, &f.xlm_sac), 5_000_000_000);
@@ -60,14 +59,14 @@ fn test_fast_path_usd_cap_and_isolated_auto_trip() {
 
     let meta = BytesN::from_array(&env, &[2u8; 32]);
     // 50 XLM @ $0.12 = $6.00 = 600 cents (< $10 single, < $15 daily)
-    let ok = f.vault.delegate_fast_transfer(&101, &f.xlm_sac, &f.vendor1, &500_000_000, &meta, &true);
+    let ok = f.vault.delegate_fast_transfer(&101, &f.xlm_sac, &f.vendor1, &500_000_000, &meta);
     assert!(ok.executed);
     assert!(!ok.tripped);
     assert_eq!(ok.usd_cents, 600);
     assert_eq!(TokenClient::new(&env, &f.xlm_sac).balance(&f.vendor1), 500_000_000);
 
     // 80 XLM @ $0.12 = $9.60 -> 600 + 960 = $15.60 > $15.00 daily cap -> auto-trips ONLY lane 101
-    let breach = f.vault.delegate_fast_transfer(&101, &f.xlm_sac, &f.vendor1, &800_000_000, &meta, &true);
+    let breach = f.vault.delegate_fast_transfer(&101, &f.xlm_sac, &f.vendor1, &800_000_000, &meta);
     assert!(!breach.executed);
     assert!(breach.tripped);
     assert_eq!(breach.reason_code, VellumError::ExceedsDailyCapUsd as u32);
@@ -76,7 +75,7 @@ fn test_fast_path_usd_cap_and_isolated_auto_trip() {
     assert_eq!(f.vault.get_counters().next_incident_id, 1);
 
     // Sibling lane 102 continues operating normally
-    let ok2 = f.vault.delegate_fast_transfer(&102, &f.xlm_sac, &f.vendor1, &1_000_000_000, &meta, &true);
+    let ok2 = f.vault.delegate_fast_transfer(&102, &f.xlm_sac, &f.vendor1, &1_000_000_000, &meta);
     assert!(ok2.executed);
 }
 

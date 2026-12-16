@@ -1084,6 +1084,68 @@
               "key": {
                 "vec": [
                   {
+                    "symbol": "LaneRecipients"
+                  },
+                  {
+                    "u64": "101"
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "vec": [
+                  {
+                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVAX5"
+                  }
+                ]
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 500100
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAYRE5",
+              "key": {
+                "vec": [
+                  {
+                    "symbol": "LaneRecipients"
+                  },
+                  {
+                    "u64": "102"
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "vec": [
+                  {
+                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVAX5"
+                  }
+                ]
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 500100
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAYRE5",
+              "key": {
+                "vec": [
+                  {
                     "symbol": "Proposal"
                   },
                   {
@@ -1124,6 +1186,14 @@
                     },
                     "val": {
                       "u64": "1797380045"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "expires_at_ts"
+                    },
+                    "val": {
+                      "u64": "1797984845"
                     }
                   },
                   {
@@ -1240,6 +1310,14 @@
                     },
                     "val": {
                       "u64": "1797380090"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "expires_at_ts"
+                    },
+                    "val": {
+                      "u64": "1797984890"
                     }
                   },
                   {

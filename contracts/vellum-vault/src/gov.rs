@@ -6,7 +6,7 @@ use crate::oracle;
 use crate::proposals::STATUS_CANCELLED;
 use crate::proposals::STATUS_EXECUTED;
 use crate::storage;
-use crate::types::{GovernanceAction, LaneConfig, VellumError};
+use crate::types::{GovernanceAction, LaneConfig, VellumError, MIN_TIMELOCK_SECS};
 
 pub fn init_lane_internal(
     env: &Env,
@@ -89,7 +89,7 @@ pub fn apply_governance_action(
             7
         }
         GovernanceAction::SetTimelockPolicy(timelock_secs, pq_only_usd_cents) => {
-            if pq_only_usd_cents < 0 {
+            if timelock_secs < MIN_TIMELOCK_SECS || pq_only_usd_cents < 0 {
                 return Err(VellumError::InvalidConfig);
             }
             let mut cfg = storage::get_config(env)?;
@@ -100,12 +100,18 @@ pub fn apply_governance_action(
         }
         GovernanceAction::SetProposer(proposer) => {
             let mut cfg = storage::get_config(env)?;
+            if proposer == cfg.auditor {
+                return Err(VellumError::RoleConflict);
+            }
             cfg.proposer = proposer;
             storage::set_config(env, &cfg);
             9
         }
         GovernanceAction::SetAuditor(auditor) => {
             let mut cfg = storage::get_config(env)?;
+            if auditor == cfg.proposer {
+                return Err(VellumError::RoleConflict);
+            }
             cfg.auditor = auditor;
             storage::set_config(env, &cfg);
             10

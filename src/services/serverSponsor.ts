@@ -9,36 +9,69 @@ import {
 } from "@stellar/stellar-sdk";
 import { FRIENDBOT_URL, TESTNET_PASSPHRASE } from "@/adapters/constants";
 import { getRpcServer } from "@/adapters/stellarRpc";
+import { HttpGuardError } from "./rateLimiter";
+import { assertSafeRelayOperation, assertSafeRelayTransaction } from "./relayValidator";
 
 let ephemeralSponsor: Keypair | null = null;
+let sponsorInFlight: Promise<Keypair> | null = null;
 
-export async function getSandboxSponsor(): Promise<Keypair> {
-  const envSecret = process.env.TESTNET_SANDBOX_SECRET?.trim();
-  if (envSecret && envSecret.startsWith("S")) {
-    return Keypair.fromSecret(envSecret);
+async function fundSponsorFromFriendbot(): Promise<Keypair> {
+  const kp = Keypair.random();
+  const res = await fetch(`${FRIENDBOT_URL}?addr=${kp.publicKey()}`);
+  if (!res.ok) {
+    throw new HttpGuardError(503, "Testnet Friendbot sponsor funding unavailable");
   }
-  if (!ephemeralSponsor) {
-    ephemeralSponsor = Keypair.random();
-    const res = await fetch(`${FRIENDBOT_URL}?addr=${ephemeralSponsor.publicKey()}`);
-    if (!res.ok) {
-      throw new Error("Friendbot funding failed for Testnet sponsor");
-    }
-  }
-  return ephemeralSponsor;
+  ephemeralSponsor = kp;
+  return kp;
 }
 
-export async function fundViaFriendbot(publicKey: string): Promise<void> {
-  const res = await fetch(`${FRIENDBOT_URL}?addr=${publicKey}`);
-  if (!res.ok) {
-    throw new Error(`Friendbot failed for ${publicKey}`);
+export async function getSandboxSponsor(minBalanceXlm = 50): Promise<Keypair> {
+  const envSecret = process.env.TESTNET_SANDBOX_SECRET?.trim();
+  if (envSecret && envSecret.startsWith("S")) {
+    const fixed = Keypair.fromSecret(envSecret);
+    try {
+      const bal = await fetchNativeXlmBalance(fixed.publicKey());
+      if (bal >= minBalanceXlm) return fixed;
+    } catch {
+      // fall through to ephemeral sponsor if fixed sponsor un-activated/depleted
+    }
   }
+
+  if (ephemeralSponsor) {
+    try {
+      const bal = await fetchNativeXlmBalance(ephemeralSponsor.publicKey());
+      if (bal >= minBalanceXlm) return ephemeralSponsor;
+      ephemeralSponsor = null;
+    } catch {
+      ephemeralSponsor = null;
+    }
+  }
+
+  if (!sponsorInFlight) {
+    sponsorInFlight = fundSponsorFromFriendbot().finally(() => {
+      sponsorInFlight = null;
+    });
+  }
+  return sponsorInFlight;
+}
+
+async function fetchNativeXlmBalance(publicKey: string): Promise<number> {
+  const res = await fetch(`https://horizon-testnet.stellar.org/accounts/${publicKey}`, {
+    cache: "no-store",
+  });
+  if (!res.ok) return 0;
+  const data = (await res.json()) as {
+    balances?: Array<{ asset_type: string; balance: string }>;
+  };
+  const native = data.balances?.find((b) => b.asset_type === "native");
+  return native ? Number(native.balance) : 0;
 }
 
 export async function activateTestnetAccounts(
   entries: Array<{ destination: string; startingBalance: string }>,
 ): Promise<void> {
   const server = getRpcServer();
-  const sponsor = await getSandboxSponsor();
+  const sponsor = await getSandboxSponsor(1800);
   const acct = await server.getAccount(sponsor.publicKey());
   const builder = new TransactionBuilder(acct, {
     fee: "100000",
@@ -61,7 +94,7 @@ export async function prepareTxWithSponsor(
   sponsorPublicKey: string;
 }> {
   const server = getRpcServer();
-  const sponsor = await getSandboxSponsor();
+  const sponsor = await getSandboxSponsor(20);
   const feeAccount = sourcePublicKey || sponsor.publicKey();
   const [acct, latest] = await Promise.all([
     server.getAccount(feeAccount),
@@ -78,7 +111,7 @@ export async function prepareTxWithSponsor(
 
   const sim = await server.simulateTransaction(built);
   if (rpc.Api.isSimulationError(sim)) {
-    throw new Error(sim.error);
+    throw new HttpGuardError(400, sim.error);
   }
   const assembled = rpc.assembleTransaction(built, sim).build();
   return {
@@ -94,12 +127,12 @@ export async function submitAndConfirmTx(
 ): Promise<{ hash: string; returnValue: unknown }> {
   const server = getRpcServer();
   if (signWithSponsor) {
-    const sponsor = await getSandboxSponsor();
+    const sponsor = await getSandboxSponsor(10);
     tx.sign(sponsor);
   }
   const sent = await server.sendTransaction(tx);
   if (sent.status === "ERROR") {
-    throw new Error(`sendTransaction rejected: ${JSON.stringify(sent)}`);
+    throw new HttpGuardError(400, "Transaction submission rejected by Soroban RPC");
   }
   for (let i = 0; i < 30; i++) {
     const g = await server.getTransaction(sent.hash);
@@ -110,17 +143,11 @@ export async function submitAndConfirmTx(
       };
     }
     if (g.status === "FAILED") {
-      throw new Error(`Transaction ${sent.hash} failed on-chain`);
+      throw new HttpGuardError(400, "Transaction failed during Testnet execution");
     }
     await new Promise((r) => setTimeout(r, 1100));
   }
-  throw new Error(`Transaction ${sent.hash} confirmation timed out`);
-}
-
-function assertInvokeHostOpOnly(ops: Array<{ type: string }>): void {
-  if (ops.length !== 1 || ops[0]?.type !== "invokeHostFunction") {
-    throw new Error("Relay allows single invokeHostFunction operations only");
-  }
+  throw new HttpGuardError(504, "Transaction confirmation timed out");
 }
 
 function jsonSafe(val: unknown): unknown {
@@ -143,20 +170,30 @@ export async function processRelayPayload(body: {
   txXdrBase64?: string;
   signedByFreighter?: boolean;
 }): Promise<Record<string, unknown>> {
+  const sponsor = await getSandboxSponsor(20);
+
   if (body.mode === "prepare") {
-    if (!body.opXdrBase64) throw new Error("Missing opXdrBase64");
+    if (!body.opXdrBase64) throw new HttpGuardError(400, "Missing opXdrBase64");
     const op = xdr.Operation.fromXDR(body.opXdrBase64, "base64");
-    assertInvokeHostOpOnly([Operation.fromXDRObject(op)]);
+    const decoded = Operation.fromXDRObject(op) as {
+      type: string;
+      source?: string;
+      func: xdr.HostFunction;
+      auth?: xdr.SorobanAuthorizationEntry[];
+    };
+    await assertSafeRelayOperation(decoded, sponsor.publicKey());
     const prep = await prepareTxWithSponsor(op, body.sourcePublicKey);
     return { ok: true, ...prep };
   }
+
   if (body.mode === "submit") {
-    if (!body.txXdrBase64) throw new Error("Missing txXdrBase64");
-    const tx = TransactionBuilder.fromXDR(
-      body.txXdrBase64,
-      TESTNET_PASSPHRASE,
-    ) as Transaction;
-    assertInvokeHostOpOnly(tx.operations);
+    if (!body.txXdrBase64) throw new HttpGuardError(400, "Missing txXdrBase64");
+    const parsed = TransactionBuilder.fromXDR(body.txXdrBase64, TESTNET_PASSPHRASE);
+    if (!("operations" in parsed)) {
+      throw new HttpGuardError(400, "FeeBump transactions are rejected by relay");
+    }
+    const tx = parsed as Transaction;
+    await assertSafeRelayTransaction(tx, sponsor.publicKey());
     const res = await submitAndConfirmTx(tx, !body.signedByFreighter);
     return {
       ok: true,
@@ -164,5 +201,5 @@ export async function processRelayPayload(body: {
       returnValue: jsonSafe(res.returnValue),
     };
   }
-  throw new Error("Invalid relay mode");
+  throw new HttpGuardError(400, "Invalid relay mode");
 }

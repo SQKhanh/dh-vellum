@@ -155,12 +155,12 @@ async function main() {
   const vendor1Kp = Keypair.random();
   const vendor2Kp = Keypair.random();
 
-  console.log("Funding sponsor & activating role/vendor accounts on Testnet...");
+  console.log("Funding sponsor & depositor via Friendbot, activating role/vendor accounts...");
   await fund(sponsorKp.publicKey()).catch(() => {});
+  await fund(depositorKp.publicKey());
   const spAcct = await server.getAccount(sponsorKp.publicKey());
   const actBuilder = new TransactionBuilder(spAcct, { fee: "100000", networkPassphrase: PASS });
   for (const [kp, bal] of [
-    [depositorKp, "1200"],
     [proposerKp, "5"],
     [delegate1Kp, "5"],
     [delegate2Kp, "5"],
@@ -282,7 +282,7 @@ async function main() {
   // 4. Deposit into 3 CAP-84 W... Lanes
   for (const [id, amt, key] of [
     [101, 3_000_000_000n, "depositLane101"],
-    [102, 5_000_000_000n, "depositLane102"],
+    [102, 15_000_000_000n, "depositLane102"],
     [103, 2_000_000_000n, "depositLane103"],
   ]) {
     const res = await invoke(
@@ -300,7 +300,7 @@ async function main() {
     console.log(key, "TX:", res.hash);
   }
 
-  // 5. Fast-Path Spend from Lane 101 (40 XLM ~ $4.65)
+  // 5. Fast-Path Spend from Lane 101 (40 XLM)
   const meta1 = sha256(Buffer.from('{"amount":"40","asset":"XLM","department":"Engineering","invoiceRef":"ENG-2026-01","memo":"CI Runners","vendor":"Vendor 1"}'));
   const fastRes = await invoke(
     sponsorKp,
@@ -311,29 +311,60 @@ async function main() {
       new Address(vendor1Kp.publicKey()).toScVal(),
       nativeToScVal(400_000_000n, { type: "i128" }),
       xdr.ScVal.scvBytes(meta1),
-      xdr.ScVal.scvBool(true),
     ),
     [delegate1Kp],
   );
   seedTxHashes.fastTransfer = fastRes.hash;
   console.log("fastTransfer TX:", fastRes.hash, fastRes.retval);
 
-  // 6. Logged Policy Incident on Lane 103 (autoTripOnBreach = false -> logs incident without freezing showcase lane)
+  // 6. Locked Auto-Trip Policy Guard ([H-2]) on Lane 103 -> CFO ML-DSA-65 SetLaneFrozen(103, false) restores Lane 103!
   const incRes = await invoke(
     sponsorKp,
     vault.call(
       "delegate_fast_transfer",
       nativeToScVal(103n, { type: "u64" }),
       new Address(XLM_SAC).toScVal(),
-      new Address(vendor2Kp.publicKey()).toScVal(), // not on Lane 103 allowlist
+      new Address(vendor2Kp.publicKey()).toScVal(),
       nativeToScVal(200_000_000n, { type: "i128" }),
       xdr.ScVal.scvBytes(meta1),
-      xdr.ScVal.scvBool(false),
     ),
     [delegate1Kp],
   );
   seedTxHashes.incidentGuard = incRes.hash;
   console.log("incidentGuard TX:", incRes.hash, incRes.retval);
+
+  const lGov = await server.getLatestLedger();
+  const govExp = lGov.sequence + 150;
+  const govAct = xdr.ScVal.scvVec([
+    xdr.ScVal.scvSymbol("SetLaneFrozen"),
+    nativeToScVal(103n, { type: "u64" }),
+    xdr.ScVal.scvBool(false),
+  ]);
+  const netIdGov = sha256(Buffer.from(PASS));
+  const govPre = Buffer.concat([
+    Buffer.from("vellum:gov:v1"),
+    Buffer.from(netIdGov),
+    new Address(showcaseVaultId).toScVal().toXDR(),
+    u64Be(0),
+    u32Be(govExp),
+    govAct.toXDR(),
+  ]);
+  const govSig = Uint8Array.from(
+    ml_dsa65.sign(sha256(govPre), pqKp.secretKey, { context: new TextEncoder().encode("vellum:v1") }),
+  );
+  const govRes = await invoke(
+    sponsorKp,
+    vault.call(
+      "govern",
+      nativeToScVal(0n, { type: "u64" }),
+      nativeToScVal(govExp, { type: "u32" }),
+      govAct,
+      xdr.ScVal.scvBytes(Uint8Array.from(pqKp.publicKey)),
+      xdr.ScVal.scvBytes(govSig),
+    ),
+  );
+  seedTxHashes.governUnfreeze103 = govRes.hash;
+  console.log("governUnfreeze103 TX:", govRes.hash);
 
   // 7. Proposal #0 -> CFO ML-DSA-65 Approval -> Wait 48s Timelock -> Execute!
   const meta2 = sha256(Buffer.from('{"amount":"150","asset":"XLM","department":"Operations","invoiceRef":"OPS-2026-09","memo":"Cloud Infra Q4","vendor":"Vendor 2"}'));
@@ -391,7 +422,8 @@ async function main() {
   seedTxHashes.execute0 = exec0.hash;
   console.log("execute0 TX:", exec0.hash);
 
-  // 8. Proposal #1 left Pending for Queue inspection
+  // 8. Proposal #1 left Pending for Queue inspection (950 XLM -> >$100 ML-DSA-65 required, <= 1350 XLM remaining balance)
+  const meta3 = sha256(Buffer.from('{"amount":"950","asset":"XLM","department":"Operations","invoiceRef":"OPS-2026-10","memo":"Annual GPU Reservation","vendor":"Vendor 1"}'));
   const prop1 = await invoke(
     sponsorKp,
     vault.call(
@@ -399,8 +431,8 @@ async function main() {
       nativeToScVal(102n, { type: "u64" }),
       new Address(XLM_SAC).toScVal(),
       new Address(vendor1Kp.publicKey()).toScVal(),
-      nativeToScVal(900_000_000n, { type: "i128" }),
-      xdr.ScVal.scvBytes(meta2),
+      nativeToScVal(9_500_000_000n, { type: "i128" }),
+      xdr.ScVal.scvBytes(meta3),
     ),
     [proposerKp],
   );

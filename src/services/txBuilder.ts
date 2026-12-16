@@ -22,6 +22,7 @@ import {
   buildGovDigest,
   govActionToScVal,
 } from "@/adapters/xdrCodec";
+import { formatContractErrorMessage } from "@/domain/policyMath";
 
 export interface TxResult {
   hash: string;
@@ -63,7 +64,7 @@ async function prepareAndRelay(
     sponsorPublicKey?: string;
   };
   if (!prepRes.ok || !prepData.ok || !prepData.txXdrBase64) {
-    throw new Error(prepData.error || "Simulation failed");
+    throw new Error(formatContractErrorMessage(prepData.error || "Simulation failed"));
   }
 
   let tx = TransactionBuilder.fromXDR(prepData.txXdrBase64, TESTNET_PASSPHRASE) as Transaction;
@@ -122,7 +123,7 @@ async function prepareAndRelay(
     returnValue?: unknown;
   };
   if (!subRes.ok || !subData.ok || !subData.hash) {
-    throw new Error(subData.error || "Submission failed");
+    throw new Error(formatContractErrorMessage(subData.error || "Submission failed"));
   }
   return { hash: subData.hash, returnValue: subData.returnValue, status: "SUCCESS" };
 }
@@ -158,11 +159,10 @@ export async function submitDelegateFastTransfer(params: {
   to: string;
   amountStroops: bigint;
   canonicalMetaJson: string;
-  autoTripOnBreach: boolean;
-  delegateSecret: string;
+  delegateSecret?: string;
+  freighterAddr?: string | null;
 }): Promise<TxResult> {
   const metaHash = await sha256Bytes(new TextEncoder().encode(params.canonicalMetaJson));
-  const kp = Keypair.fromSecret(params.delegateSecret);
   const op = new Contract(params.vaultId).call(
     "delegate_fast_transfer",
     nativeToScVal(BigInt(params.laneId), { type: "u64" }),
@@ -170,9 +170,11 @@ export async function submitDelegateFastTransfer(params: {
     new Address(params.to).toScVal(),
     nativeToScVal(params.amountStroops, { type: "i128" }),
     xdr.ScVal.scvBytes(metaHash),
-    xdr.ScVal.scvBool(params.autoTripOnBreach),
   );
-  return prepareAndRelay(op, [kp]);
+  const signers = params.freighterAddr || !params.delegateSecret
+    ? []
+    : [Keypair.fromSecret(params.delegateSecret)];
+  return prepareAndRelay(op, signers, params.freighterAddr);
 }
 
 export async function submitProposeTransfer(params: {
@@ -182,10 +184,10 @@ export async function submitProposeTransfer(params: {
   to: string;
   amountStroops: bigint;
   canonicalMetaJson: string;
-  proposerSecret: string;
+  proposerSecret?: string;
+  freighterAddr?: string | null;
 }): Promise<TxResult> {
   const metaHash = await sha256Bytes(new TextEncoder().encode(params.canonicalMetaJson));
-  const kp = Keypair.fromSecret(params.proposerSecret);
   const op = new Contract(params.vaultId).call(
     "propose_transfer",
     nativeToScVal(BigInt(params.laneId), { type: "u64" }),
@@ -194,7 +196,10 @@ export async function submitProposeTransfer(params: {
     nativeToScVal(params.amountStroops, { type: "i128" }),
     xdr.ScVal.scvBytes(metaHash),
   );
-  return prepareAndRelay(op, [kp]);
+  const signers = params.freighterAddr || !params.proposerSecret
+    ? []
+    : [Keypair.fromSecret(params.proposerSecret)];
+  return prepareAndRelay(op, signers, params.freighterAddr);
 }
 
 export async function submitApproveProposal(params: {

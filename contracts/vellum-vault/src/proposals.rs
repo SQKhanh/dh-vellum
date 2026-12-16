@@ -4,7 +4,9 @@ use crate::auth;
 use crate::events;
 use crate::oracle;
 use crate::storage;
-use crate::types::{ApprovalAuth, ApprovalRecord, ProposalRecord, VellumError};
+use crate::types::{
+    ApprovalAuth, ApprovalRecord, ProposalRecord, VellumError, DEFAULT_PROPOSAL_TTL_SECS,
+};
 
 pub const STATUS_PENDING: u32 = 0;
 pub const STATUS_APPROVED: u32 = 1;
@@ -33,6 +35,10 @@ pub fn create_proposal(
     if !storage::has_lane(env, lane_id) {
         return Err(VellumError::LaneNotFound);
     }
+    let lane_bal = storage::get_lane_balance(env, lane_id, asset);
+    if lane_bal < amount {
+        return Err(VellumError::InsufficientLaneBalance);
+    }
 
     let snap = oracle::read_validated_oracle(env, asset)?;
     let usd_cents = oracle::price_to_usd_cents_ceil(amount, snap.conservative_micro)?;
@@ -41,6 +47,11 @@ pub fn create_proposal(
     let id = counters.next_proposal_id;
     counters.next_proposal_id = id.checked_add(1).ok_or(VellumError::MathOverflow)?;
     storage::set_counters(env, &counters);
+
+    let now_s = env.ledger().timestamp();
+    let expires_at_ts = now_s
+        .checked_add(DEFAULT_PROPOSAL_TTL_SECS)
+        .ok_or(VellumError::MathOverflow)?;
 
     let prop = ProposalRecord {
         id,
@@ -51,8 +62,9 @@ pub fn create_proposal(
         proposer: sys_cfg.proposer,
         metadata_hash: metadata_hash.clone(),
         usd_cents_at_proposal: usd_cents,
-        created_ts: env.ledger().timestamp(),
+        created_ts: now_s,
         executable_after_ts: 0,
+        expires_at_ts,
         status: STATUS_PENDING,
     };
     storage::set_proposal(env, &prop);
@@ -83,21 +95,33 @@ pub fn approve_proposal(
     if prop.status != STATUS_PENDING {
         return Err(VellumError::InvalidProposalState);
     }
+    let now_s = env.ledger().timestamp();
+    if now_s > prop.expires_at_ts {
+        return Err(VellumError::ProposalExpired);
+    }
+
+    // Re-evaluate live USD value at approval time so stale lower XLM quotes cannot bypass ML-DSA-65.
+    let snap = oracle::read_validated_oracle(env, &prop.asset)?;
+    let usd_now = oracle::price_to_usd_cents_ceil(prop.amount, snap.conservative_micro)?;
+    let worst_usd = prop.usd_cents_at_proposal.max(usd_now);
 
     let (signer_hash, auth_kind) = auth::verify_proposal_approval(
         env,
         proposal_id,
         expiry_ledger,
-        prop.usd_cents_at_proposal,
+        worst_usd,
         cfo_auth,
     )?;
 
-    let now_s = env.ledger().timestamp();
     let exec_after = now_s
         .checked_add(sys_cfg.timelock_secs)
         .ok_or(VellumError::MathOverflow)?;
+    let exec_deadline = exec_after
+        .checked_add(DEFAULT_PROPOSAL_TTL_SECS)
+        .ok_or(VellumError::MathOverflow)?;
     prop.status = STATUS_APPROVED;
     prop.executable_after_ts = exec_after;
+    prop.expires_at_ts = exec_deadline;
     storage::set_proposal(env, &prop);
 
     let approval = ApprovalRecord {
@@ -126,9 +150,16 @@ pub fn execute_proposal(env: &Env, proposal_id: u64) -> Result<(), VellumError> 
     if prop.status != STATUS_APPROVED {
         return Err(VellumError::InvalidProposalState);
     }
-    if env.ledger().timestamp() < prop.executable_after_ts {
+    let now_s = env.ledger().timestamp();
+    if now_s < prop.executable_after_ts {
         return Err(VellumError::TimelockActive);
     }
+    if now_s > prop.expires_at_ts {
+        return Err(VellumError::ProposalExpired);
+    }
+    // Re-check oracle before disbursement to block execution during USDC depeg or dual-oracle halt.
+    let _ = oracle::read_validated_oracle(env, &prop.asset)?;
+
     let lane = storage::get_lane_cfg(env, prop.lane_id)?;
     if lane.frozen {
         return Err(VellumError::LaneFrozen);

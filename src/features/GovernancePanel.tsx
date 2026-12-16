@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { explorerContractUrl } from "@/domain/links";
 import { formatUsdCents } from "@/domain/policyMath";
-import type { VaultState } from "@/domain/types";
+import type { RoleKind, VaultState } from "@/domain/types";
 import { rotateSandboxPqKeypair } from "@/services/sandboxClient";
 import {
   submitBumpTtl,
@@ -15,19 +15,22 @@ import { AddressLink, StatusLabel } from "./shared/StatusHelpers";
 
 export function GovernancePanel({
   vault,
+  activeRole,
   signers,
   onSignersUpdated,
   onTxSuccess,
   onError,
 }: {
   vault: VaultState;
+  activeRole: RoleKind;
   signers: SandboxSignerSet | null;
   onSignersUpdated: (next: SandboxSignerSet) => void;
-  onTxSuccess: (label: string, hash: string) => void;
+  onTxSuccess: (label: string, hash: string) => Promise<void> | void;
   onError: (msg: string) => void;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
-  const canGov = Boolean(signers) && !vault.isShowcase;
+  const canGov = Boolean(signers) && !vault.isShowcase && activeRole === "cfo";
+  const canBumpTtl = Boolean(signers) && !vault.isShowcase && activeRole !== "auditor";
 
   const runGov = async (
     label: string,
@@ -39,13 +42,13 @@ export function GovernancePanel({
     try {
       const res = await submitGovernAction({
         vaultId: vault.vaultId,
-        nonce: vault.govNonce + 1,
+        nonce: vault.govNonce,
         currentLedger: vault.ledger.sequence,
         action,
         cfoPq: signers.cfoPq,
       });
       if (afterSigners) onSignersUpdated(afterSigners);
-      onTxSuccess(label, res.hash);
+      await onTxSuccess(label, res.hash);
     } catch (e) {
       onError(e instanceof Error ? e.message : "Governance TX failed");
     } finally {
@@ -55,7 +58,7 @@ export function GovernancePanel({
 
   const handleToggleTimelock = async () => {
     const nextSecs = vault.config.timelockSecs <= 60 ? 86400 : 45;
-    await runGov(`Timelock set to ${nextSecs}s via ML-DSA-65`, {
+    await runGov(`Timelock updated to ${nextSecs}s via ML-DSA-65`, {
       type: "SetTimelockPolicy",
       timelockSecs: nextSecs,
       pqOnlyUsdCents: vault.config.pqOnlyUsdCents,
@@ -67,10 +70,7 @@ export function GovernancePanel({
       `Strict Dual-Oracle ${vault.oracleCfg.strictDualOracle ? "disabled" : "enabled"}`,
       {
         type: "SetOracleCfg",
-        cfg: {
-          ...vault.oracleCfg,
-          strictDualOracle: !vault.oracleCfg.strictDualOracle,
-        },
+        cfg: { ...vault.oracleCfg, strictDualOracle: !vault.oracleCfg.strictDualOracle },
       },
     );
   };
@@ -86,13 +86,13 @@ export function GovernancePanel({
   };
 
   const handleBumpTtl = async () => {
-    if (!canGov) return;
+    if (!canBumpTtl) return;
     setBusy("ttl");
     try {
       const laneIds = vault.lanes.map((l) => l.laneId);
       const proposalIds = vault.proposals.slice(0, 6).map((p) => p.id);
       const res = await submitBumpTtl(vault.vaultId, laneIds, proposalIds);
-      onTxSuccess("Extended persistent & instance TTL (~30d ledger window)", res.hash);
+      await onTxSuccess("Extended persistent & instance TTL (~30d ledger window)", res.hash);
     } catch (e) {
       onError(e instanceof Error ? e.message : "TTL extension failed");
     } finally {
@@ -104,8 +104,8 @@ export function GovernancePanel({
     <div className="space-y-6">
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <section className="surface-panel min-w-0 space-y-3 p-5 lg:col-span-6">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-xl font-semibold">4-Role Separation & Post-Quantum Root</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xl font-semibold">Role Segregation & Post-Quantum Root</h2>
             <StatusLabel
               tone={vault.config.globalFrozen ? "danger" : "ok"}
               text={vault.config.globalFrozen ? "GLOBAL FREEZE" : "OPERATIONAL"}
@@ -114,30 +114,34 @@ export function GovernancePanel({
 
           <div className="subtle-panel space-y-2 p-3 text-xs">
             <div className="flex justify-between gap-2">
-              <span style={{ color: "var(--ink-muted)" }}>1. Proposer Role</span>
+              <span style={{ color: "var(--ink-muted)" }}>1. Proposer Account</span>
               <AddressLink address={vault.config.proposer} chars={6} />
             </div>
             <div className="flex justify-between gap-2">
-              <span style={{ color: "var(--ink-muted)" }}>2. Ops Delegate (Lanes)</span>
-              <span>{vault.lanes.length} scoped keys (CAP-71 enforced)</span>
+              <span style={{ color: "var(--ink-muted)" }}>2. Operational Delegates</span>
+              <span>{vault.lanes.length} scoped keys (CAP-71 bounded)</span>
             </div>
             <div className="flex justify-between gap-2">
-              <span style={{ color: "var(--ink-muted)" }}>3. CFO ML-DSA-65 Hash</span>
+              <span style={{ color: "var(--ink-muted)" }}>3. CFO ML-DSA-65 Digest</span>
               <span className="code-addr">{vault.config.cfoPqPkHashHex.slice(0, 18)}...</span>
             </div>
             <div className="flex justify-between gap-2">
               <span style={{ color: "var(--ink-muted)" }}>4. Read-Only Auditor</span>
               <AddressLink address={vault.config.auditor} chars={6} />
             </div>
+            <div className="flex justify-between gap-2">
+              <span style={{ color: "var(--ink-muted)" }}>Governance Nonce</span>
+              <span className="num-tabular font-semibold">#{vault.govNonce}</span>
+            </div>
           </div>
 
           <div className="subtle-panel space-y-1.5 p-3 text-xs">
-            <div className="font-semibold">ML-DSA-65 Persistent Rent Optimization</div>
+            <div className="font-semibold">ML-DSA-65 State Rent & Signer Transparency</div>
             <div style={{ color: "var(--ink-secondary)" }}>
-              On-chain persistent storage holds only the <strong>32-byte SHA-256</strong> key
-              digest instead of the raw <strong>1,952-byte</strong> FIPS 204 public key (98.3%
-              footprint reduction). Full key is verified via{" "}
-              <code className="code-addr">ml_dsa_65_verify</code> at call time.
+              Soroban persistent storage stores only a <strong>32-byte SHA-256</strong> key hash
+              (98.3% smaller than storing the <strong>1,952-byte</strong> FIPS 204 key). Local
+              ECDSA keys created inside Sandboxes operate strictly as <strong>Sandbox P-256</strong>{" "}
+              (non-hardware) test signers.
             </div>
           </div>
 
@@ -147,7 +151,7 @@ export function GovernancePanel({
               disabled={!canGov || busy !== null}
               onClick={() =>
                 runGov(
-                  vault.config.globalFrozen ? "Vault unfrozen" : "Emergency global freeze",
+                  vault.config.globalFrozen ? "Global pause lifted" : "Emergency global pause activated",
                   { type: "SetGlobalFreeze", frozen: !vault.config.globalFrozen },
                 )
               }
@@ -161,7 +165,7 @@ export function GovernancePanel({
               onClick={handleToggleTimelock}
               className="btn-secondary min-h-[44px] px-3 text-xs disabled:opacity-45"
             >
-              Timelock: {vault.config.timelockSecs <= 60 ? "45s Demo -> 24h" : "24h -> 45s Demo"}
+              Timelock: {vault.config.timelockSecs <= 60 ? "45s to 24h" : "24h to 45s"}
             </button>
             <button
               type="button"
@@ -169,9 +173,14 @@ export function GovernancePanel({
               onClick={handleRotatePqKey}
               className="btn-primary min-h-[44px] px-3 text-xs disabled:opacity-45"
             >
-              Rotate ML-DSA-65 Root Key
+              Rotate ML-DSA-65 Key
             </button>
           </div>
+          {!vault.isShowcase && activeRole !== "cfo" && (
+            <p className="text-xs" style={{ color: "var(--ink-muted)" }}>
+              Switch Active Role to <strong>CFO Approver</strong> to execute root governance updates.
+            </p>
+          )}
         </section>
 
         <section className="surface-panel min-w-0 space-y-3 p-5 lg:col-span-6">
@@ -188,7 +197,7 @@ export function GovernancePanel({
               >
                 {vault.xlmOracle.reflectorMicro > 0
                   ? `$${(vault.xlmOracle.reflectorMicro / 1e8).toFixed(4)} / XLM`
-                  : "Stale / Waiting"}
+                  : "Stale / Unavailable"}
               </a>
             </div>
             <div className="flex justify-between gap-2">
@@ -196,7 +205,7 @@ export function GovernancePanel({
               <span className="num-tabular">
                 {vault.xlmOracle.redstoneMicro > 0
                   ? `$${(vault.xlmOracle.redstoneMicro / 1e8).toFixed(4)} / XLM`
-                  : "Quiet Heartbeat Fallback"}
+                  : "Single-Oracle Mode Active"}
               </span>
             </div>
             <div className="flex justify-between gap-2">
@@ -207,17 +216,17 @@ export function GovernancePanel({
               </span>
             </div>
             <div className="flex justify-between gap-2">
-              <span style={{ color: "var(--ink-muted)" }}>Passkey P-256 Policy Cap</span>
+              <span style={{ color: "var(--ink-muted)" }}>P-256 Policy Cap</span>
               <span className="num-tabular">{formatUsdCents(vault.config.pqOnlyUsdCents)}</span>
             </div>
           </div>
 
           <div className="subtle-panel space-y-1.5 p-3 text-xs">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="font-semibold">Soroban State TTL Watchdog</span>
               <button
                 type="button"
-                disabled={!canGov || busy !== null}
+                disabled={!canBumpTtl || busy !== null}
                 onClick={handleBumpTtl}
                 className="btn-secondary min-h-[44px] px-3 text-xs disabled:opacity-45"
               >
@@ -225,7 +234,7 @@ export function GovernancePanel({
               </button>
             </div>
             {vault.ttlEntries.map((entry) => (
-              <div key={entry.label} className="flex justify-between">
+              <div key={entry.label} className="flex justify-between gap-2">
                 <span style={{ color: "var(--ink-muted)" }}>
                   {entry.label} ({entry.keyType})
                 </span>
@@ -238,7 +247,7 @@ export function GovernancePanel({
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs" style={{ color: "var(--ink-muted)" }}>
-              Chainlink Testnet Reference:{" "}
+              Chainlink Reference:{" "}
               {vault.chainlinkRefs.map((c) => `${c.pair} $${c.priceUsd.toFixed(2)}`).join(" | ")}
             </span>
             <button
@@ -248,8 +257,8 @@ export function GovernancePanel({
               className="btn-secondary min-h-[44px] px-3 text-xs disabled:opacity-45"
             >
               {vault.oracleCfg.strictDualOracle
-                ? "Mode: Strict Dual -> Resilient -10%"
-                : "Mode: Resilient -10% -> Strict Dual"}
+                ? "Strict Dual Active -> Resilient"
+                : "Resilient Mode -> Strict Dual"}
             </button>
           </div>
         </section>

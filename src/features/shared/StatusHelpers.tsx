@@ -26,10 +26,7 @@ export function StatusLabel({
       className="inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-xs font-semibold"
       style={styles}
     >
-      <span
-        className="h-1.5 w-1.5 rounded-sm"
-        style={{ backgroundColor: styles.color }}
-      />
+      <span className="h-1.5 w-1.5 rounded-sm" style={{ backgroundColor: styles.color }} />
       {text}
     </span>
   );
@@ -59,7 +56,7 @@ export function AddressLink({
         href={href}
         target="_blank"
         rel="noreferrer"
-        className="code-addr inline-flex items-center gap-1 text-xs underline decoration-slate-400/50 underline-offset-2 hover:opacity-80"
+        className="code-addr inline-flex min-h-[44px] items-center gap-1 text-xs underline decoration-slate-400/50 underline-offset-2 hover:opacity-80 sm:min-h-0"
         style={{ color: "var(--ink-primary)" }}
         title={address}
       >
@@ -102,4 +99,11 @@ export function CopyPill({
       <span>{copied ? "Copied" : label}</span>
     </button>
   );
+}
+
+export function formatUtcMillis(msStr: string): string {
+  const ms = Number(msStr);
+  if (!Number.isFinite(ms) || ms <= 0) return "Pending close";
+  const d = new Date(ms);
+  return `${d.toISOString().slice(0, 23).replace("T", " ")} UTC`;
 }

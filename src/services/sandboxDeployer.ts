@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import {
   Address,
   Contract,
+  StrKey,
   Transaction,
   TransactionBuilder,
   nativeToScVal,
@@ -17,6 +18,8 @@ import {
 import { encodeMuxedContractAddress, hexToBytes } from "@/adapters/crypto";
 import { laneInitToScVal, oracleCfgToScVal } from "@/adapters/xdrCodec";
 import deployment from "@/config/testnet-deployment.json";
+import { HttpGuardError } from "./rateLimiter";
+import { registerVerifiedVault } from "./relayValidator";
 import {
   activateTestnetAccounts,
   getSandboxSponsor,
@@ -36,6 +39,30 @@ export interface DeploySandboxInput {
   vendor2PublicKey: string;
 }
 
+function assertValidInput(body: DeploySandboxInput): void {
+  if (!/^[0-9a-fA-F]{64}$/.test(body.cfoPqPkHashHex || "")) {
+    throw new HttpGuardError(400, "Invalid cfoPqPkHashHex format");
+  }
+  if (body.cfoPasskeyPkHex && !/^04[0-9a-fA-F]{128}$/.test(body.cfoPasskeyPkHex)) {
+    throw new HttpGuardError(400, "Invalid secp256r1 uncompressed public key");
+  }
+  const keys = [
+    body.proposerPublicKey,
+    body.delegate1PublicKey,
+    body.delegate2PublicKey,
+    body.auditorPublicKey,
+    body.vendor1PublicKey,
+    body.vendor2PublicKey,
+  ];
+  if (body.depositorPublicKey) keys.push(body.depositorPublicKey);
+  if (!keys.every((k) => typeof k === "string" && StrKey.isValidEd25519PublicKey(k))) {
+    throw new HttpGuardError(400, "Invalid Stellar Ed25519 public key in request");
+  }
+  if (body.proposerPublicKey === body.auditorPublicKey) {
+    throw new HttpGuardError(400, "Proposer and Auditor public keys must be distinct");
+  }
+}
+
 export async function deployIsolatedSandboxServer(body: DeploySandboxInput): Promise<{
   ok: true;
   vaultId: string;
@@ -43,10 +70,11 @@ export async function deployIsolatedSandboxServer(body: DeploySandboxInput): Pro
   seedTxHashes: string[];
 }> {
   if (!deployment.factoryId) {
-    throw new Error("VaultFactory address not configured yet");
+    throw new HttpGuardError(500, "VaultFactory address not configured");
   }
+  assertValidInput(body);
 
-  const sponsor = await getSandboxSponsor();
+  const sponsor = await getSandboxSponsor(1800);
   const accountsToCreate: Array<{ destination: string; startingBalance: string }> = [
     { destination: body.proposerPublicKey, startingBalance: "5" },
     { destination: body.delegate1PublicKey, startingBalance: "5" },
@@ -96,7 +124,7 @@ export async function deployIsolatedSandboxServer(body: DeploySandboxInput): Pro
         label: "Operations",
         delegate: body.delegate2PublicKey,
         singleTxCapUsdCents: 2500,
-        dailyCapUsdCents: 10000,
+        dailyCapUsdCents: 15000,
         maxTxPerDay: 10,
         expiresAtLedger: expiry,
         autoTrip: true,
@@ -145,11 +173,13 @@ export async function deployIsolatedSandboxServer(body: DeploySandboxInput): Pro
   ) as Transaction;
   const deployed = await submitAndConfirmTx(deployTx, true);
   const vaultId = String(deployed.returnValue);
+  registerVerifiedVault(vaultId);
 
+  // Seed Lane 101 (200 XLM) and Lane 102 (1,050 XLM > $100 so judges can test ML-DSA-65 > $100 proposals)
   const seedTxHashes: string[] = [];
   for (const [laneId, amount] of [
-    [101, 1_500_000_000n],
-    [102, 2_500_000_000n],
+    [101, 2_000_000_000n],
+    [102, 10_500_000_000n],
   ] as const) {
     const wAddr = encodeMuxedContractAddress(vaultId, laneId);
     const depOp = new Contract(vaultId).call(

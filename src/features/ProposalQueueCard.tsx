@@ -2,33 +2,56 @@
 
 import { useState } from "react";
 import { formatTokens, formatUsdCents } from "@/domain/policyMath";
-import type { VaultState } from "@/domain/types";
+import type { ProposalItem, RoleKind, VaultState } from "@/domain/types";
+import { lookupInvoiceMetadata } from "@/services/sandboxClient";
 import {
   submitApproveProposal,
   submitExecuteProposal,
+  submitGovernAction,
   type SandboxSignerSet,
 } from "@/services/txBuilder";
 import { AddressLink, StatusLabel } from "./shared/StatusHelpers";
 
+function proposalStatusView(p: ProposalItem, ledgerNowSec: number) {
+  const remaining = Math.max(0, p.executableAfterTs - ledgerNowSec);
+  const expired = (p.status === "Pending" || p.status === "Approved") && ledgerNowSec > p.expiresAtTs;
+  if (expired) return { tone: "danger" as const, text: "Expired", remaining };
+  if (p.status === "Executed") return { tone: "ok" as const, text: "Executed", remaining: 0 };
+  if (p.status === "Cancelled") return { tone: "neutral" as const, text: "Cancelled", remaining: 0 };
+  if (p.status === "Approved" && remaining > 0) {
+    return { tone: "warn" as const, text: `Cooling (${remaining}s)`, remaining };
+  }
+  if (p.status === "Approved") return { tone: "ok" as const, text: "Ready to Execute", remaining: 0 };
+  return { tone: "neutral" as const, text: "Pending Approval", remaining: 0 };
+}
+
 export function ProposalQueueCard({
   vault,
+  activeRole,
   signers,
-  nowSec,
+  loadedAtMs,
+  nowMs,
   canWriteSandbox,
   onTxSuccess,
   onError,
 }: {
   vault: VaultState;
+  activeRole: RoleKind;
   signers: SandboxSignerSet | null;
-  nowSec: number;
+  loadedAtMs: number;
+  nowMs: number;
   canWriteSandbox: boolean;
-  onTxSuccess: (label: string, hash: string) => void;
+  onTxSuccess: (label: string, hash: string) => Promise<void> | void;
   onError: (msg: string) => void;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
+  const elapsedSec = Math.max(0, Math.floor((nowMs - loadedAtMs) / 1000));
+  const ledgerNowSec = vault.ledger.closeTimeSec + elapsedSec;
+  const isCfo = activeRole === "cfo";
+  const isReadOnlyAuditor = activeRole === "auditor";
 
   const handleApprove = async (proposalId: number, mode: "ml_dsa_65" | "secp256r1") => {
-    if (!canWriteSandbox || !signers) return;
+    if (!canWriteSandbox || !signers || !isCfo) return;
     setBusy(`app-${proposalId}`);
     try {
       const res = await submitApproveProposal({
@@ -39,8 +62,8 @@ export function ProposalQueueCard({
         cfoPq: signers.cfoPq,
         cfoPasskey: signers.cfoPasskey,
       });
-      onTxSuccess(
-        `Proposal #${proposalId} approved (${mode === "ml_dsa_65" ? "ML-DSA-65" : "Passkey P-256"})`,
+      await onTxSuccess(
+        `Proposal #${proposalId} approved (${mode === "ml_dsa_65" ? "ML-DSA-65" : "Sandbox P-256"})`,
         res.hash,
       );
     } catch (e) {
@@ -51,13 +74,41 @@ export function ProposalQueueCard({
   };
 
   const handleExecute = async (proposalId: number) => {
-    if (!canWriteSandbox) return;
+    if (!canWriteSandbox || isReadOnlyAuditor) return;
     setBusy(`exec-${proposalId}`);
     try {
-      const res = await submitExecuteProposal(vault.vaultId, proposalId);
-      onTxSuccess(`Proposal #${proposalId} executed on-chain`, res.hash);
+      let res;
+      try {
+        res = await submitExecuteProposal(vault.vaultId, proposalId);
+      } catch (firstErr) {
+        const msg = firstErr instanceof Error ? firstErr.message : "";
+        if (!msg.includes("Cooling period")) throw firstErr;
+        // Wait one 5.5s Stellar ledger close cleanly and retry once if ledger timestamp just crossed boundary
+        await new Promise((r) => setTimeout(r, 5500));
+        res = await submitExecuteProposal(vault.vaultId, proposalId);
+      }
+      await onTxSuccess(`Proposal #${proposalId} settled on Stellar Testnet`, res.hash);
     } catch (e) {
-      onError(e instanceof Error ? e.message : "Execution rejected");
+      onError(e instanceof Error ? e.message : "Settlement execution rejected");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleCancel = async (proposalId: number) => {
+    if (!canWriteSandbox || !signers || !isCfo) return;
+    setBusy(`cancel-${proposalId}`);
+    try {
+      const res = await submitGovernAction({
+        vaultId: vault.vaultId,
+        nonce: vault.govNonce,
+        currentLedger: vault.ledger.sequence,
+        action: { type: "CancelProposal", proposalId },
+        cfoPq: signers.cfoPq,
+      });
+      await onTxSuccess(`Proposal #${proposalId} cancelled via CFO ML-DSA-65`, res.hash);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : "Cancel proposal failed");
     } finally {
       setBusy(null);
     }
@@ -70,7 +121,7 @@ export function ProposalQueueCard({
           Proposal & Timelock Queue ({vault.config.timelockSecs}s Cooling Period)
         </h2>
         <span className="text-xs" style={{ color: "var(--ink-muted)" }}>
-          Passkey P-256 allowed up to {formatUsdCents(vault.config.pqOnlyUsdCents)}; above requires
+          Sandbox P-256 allowed up to {formatUsdCents(vault.config.pqOnlyUsdCents)}; above requires
           ML-DSA-65
         </span>
       </div>
@@ -78,41 +129,43 @@ export function ProposalQueueCard({
       <div className="space-y-3">
         {vault.proposals.length === 0 ? (
           <div className="subtle-panel p-4 text-sm" style={{ color: "var(--ink-muted)" }}>
-            No proposals created in this vault yet.
+            No disbursement proposals queued in this vault yet.
           </div>
         ) : (
           vault.proposals.map((p) => {
-            const remaining = Math.max(0, p.executableAfterTs - nowSec);
+            const view = proposalStatusView(p, ledgerNowSec);
             const needsPq = p.usdCentsAtProposal > vault.config.pqOnlyUsdCents;
-            const tone =
-              p.status === "Executed" ? "ok" : p.status === "Approved" ? "warn" : "neutral";
-            const statusText =
-              p.status === "Approved" && remaining > 0
-                ? `Cooling (${remaining}s)`
-                : p.status === "Approved"
-                  ? "Ready to Execute"
-                  : p.status;
+            const decodedMeta = lookupInvoiceMetadata(p.metadataHashHex);
 
             return (
               <div
                 key={p.id}
                 className="subtle-panel flex flex-col justify-between gap-3 p-4 lg:flex-row lg:items-center"
               >
-                <div className="space-y-1 text-xs">
+                <div className="min-w-0 space-y-1 text-xs">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-semibold">
                       Proposal #{p.id} (Lane #{p.laneId})
                     </span>
-                    <StatusLabel tone={tone} text={statusText} />
+                    <StatusLabel tone={view.tone} text={view.text} />
                     {needsPq && <StatusLabel tone="neutral" text="ML-DSA-65 Required" />}
                   </div>
                   <div className="num-tabular" style={{ color: "var(--ink-secondary)" }}>
                     {formatTokens(p.amountStroops)} {p.assetCode} (
                     {formatUsdCents(p.usdCentsAtProposal)}) to <AddressLink address={p.to} chars={5} />
                   </div>
-                  <div className="code-addr" style={{ color: "var(--ink-muted)" }}>
-                    Invoice SHA-256: {p.metadataHashHex.slice(0, 24)}...
-                  </div>
+                  {decodedMeta ? (
+                    <div className="flex flex-wrap items-center gap-2" style={{ color: "var(--ink-secondary)" }}>
+                      <StatusLabel tone="ok" text="SHA-256 Verified" />
+                      <span>
+                        {decodedMeta.invoiceRef} | {decodedMeta.memo}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="code-addr break-all" style={{ color: "var(--ink-muted)" }}>
+                      Invoice SHA-256 Digest: {p.metadataHashHex.slice(0, 24)}...
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -120,35 +173,45 @@ export function ProposalQueueCard({
                     <>
                       <button
                         type="button"
-                        disabled={!canWriteSandbox || needsPq || busy !== null}
+                        disabled={!canWriteSandbox || !isCfo || needsPq || busy !== null}
                         onClick={() => handleApprove(p.id, "secp256r1")}
                         className="btn-secondary min-h-[44px] px-3 text-xs font-medium disabled:opacity-45"
-                        title={
-                          needsPq
-                            ? "Exceeds Passkey threshold; ML-DSA-65 required"
-                            : "Approve with WebCrypto P-256 Passkey"
-                        }
+                        title={!isCfo ? "Switch Active Role to CFO Approver" : needsPq ? "Exceeds P-256 cap; ML-DSA-65 required" : "Sign with local Sandbox P-256 key"}
                       >
-                        Approve (Passkey)
+                        Approve (Sandbox P-256)
                       </button>
                       <button
                         type="button"
-                        disabled={!canWriteSandbox || busy !== null}
+                        disabled={!canWriteSandbox || !isCfo || busy !== null}
                         onClick={() => handleApprove(p.id, "ml_dsa_65")}
                         className="btn-primary min-h-[44px] px-3 text-xs font-medium disabled:opacity-45"
                       >
-                        Approve (ML-DSA-65)
+                        {busy === `app-${p.id}` ? "Approving..." : "Approve (ML-DSA-65)"}
                       </button>
                     </>
                   )}
                   {p.status === "Approved" && (
                     <button
                       type="button"
-                      disabled={!canWriteSandbox || busy !== null}
+                      disabled={!canWriteSandbox || isReadOnlyAuditor || view.remaining > 0 || busy !== null}
                       onClick={() => handleExecute(p.id)}
                       className="btn-primary min-h-[44px] px-3.5 text-xs font-medium disabled:opacity-45"
                     >
-                      {remaining > 0 ? "Execute Early (Tests TimelockActive)" : "Execute Now"}
+                      {busy === `exec-${p.id}`
+                        ? "Settling..."
+                        : view.remaining > 0
+                          ? `Unlocks in ${view.remaining}s`
+                          : "Execute Settlement"}
+                    </button>
+                  )}
+                  {(p.status === "Pending" || p.status === "Approved") && (
+                    <button
+                      type="button"
+                      disabled={!canWriteSandbox || !isCfo || busy !== null}
+                      onClick={() => handleCancel(p.id)}
+                      className="btn-secondary min-h-[44px] px-3 text-xs font-medium disabled:opacity-45"
+                    >
+                      {busy === `cancel-${p.id}` ? "Cancelling..." : "Cancel"}
                     </button>
                   )}
                 </div>

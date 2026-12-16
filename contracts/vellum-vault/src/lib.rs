@@ -22,7 +22,7 @@ pub mod views;
 use types::{
     ApprovalAuth, ApprovalRecord, AuthProof, Config, Counters, DailySpend, DataKey,
     GovernanceAction, IncidentRecord, LaneConfig, LaneInit, OracleCfg, OracleSnapshot,
-    ProposalRecord, SpendOutcome, TtlStatus, VellumError,
+    ProposalRecord, SpendOutcome, TtlStatus, VellumError, MIN_TIMELOCK_SECS,
 };
 
 #[contract]
@@ -47,8 +47,11 @@ impl VellumVault {
         if env.storage().instance().has(&DataKey::Config) {
             return Err(VellumError::AlreadyInitialized);
         }
-        if pq_only_usd_cents < 0 {
+        if timelock_secs < MIN_TIMELOCK_SECS || pq_only_usd_cents < 0 {
             return Err(VellumError::InvalidConfig);
+        }
+        if xlm_sac == usdc_sac || proposer == auditor {
+            return Err(VellumError::RoleConflict);
         }
         oracle::validate_oracle_cfg(&oracle_cfg)?;
 
@@ -97,7 +100,6 @@ impl VellumVault {
         to: Address,
         amount: i128,
         metadata_hash: BytesN<32>,
-        auto_trip_on_breach: bool,
     ) -> Result<SpendOutcome, VellumError> {
         fast_path::execute_delegate_fast_transfer(
             &env,
@@ -106,7 +108,6 @@ impl VellumVault {
             &to,
             amount,
             &metadata_hash,
-            auto_trip_on_breach,
         )
     }
 
@@ -199,6 +200,10 @@ impl VellumVault {
         storage::is_recipient_allowed(&env, lane_id, &addr)
     }
 
+    pub fn get_lane_recipients(env: Env, lane_id: u64) -> Result<Vec<Address>, VellumError> {
+        views::get_lane_recipients_impl(&env, lane_id)
+    }
+
     pub fn get_proposal(env: Env, proposal_id: u64) -> Result<ProposalRecord, VellumError> {
         storage::get_proposal(&env, proposal_id)
     }
@@ -259,6 +264,10 @@ impl CustomAccountInterface for VellumVault {
                 Ok(())
             }
             AuthProof::MlDsa65(pq_pk, pq_sig) => {
+                let cfg = storage::get_config(&env)?;
+                if cfg.global_frozen {
+                    return Err(VellumError::GlobalFrozen);
+                }
                 fast_path::validate_auth_contexts(&env, None, &auth_contexts)?;
                 auth::verify_pq_pk_and_sig(&env, &pq_pk, &signature_payload.into(), &pq_sig)?;
                 Ok(())

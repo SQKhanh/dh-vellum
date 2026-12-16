@@ -7,6 +7,7 @@ pub enum FactoryError {
     AlreadyInitialized = 1,
     NotInitialized = 2,
     IndexOutOfBounds = 3,
+    MathOverflow = 4,
 }
 
 #[contracttype]

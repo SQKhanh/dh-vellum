@@ -6,7 +6,8 @@ use crate::storage;
 use crate::types::{LaneConfig, SpendOutcome, VellumError};
 
 pub fn validate_lane_cfg(cfg: &LaneConfig) -> Result<(), VellumError> {
-    if cfg.single_tx_cap_usd_cents <= 0
+    if cfg.lane_id == 0
+        || cfg.single_tx_cap_usd_cents <= 0
         || cfg.daily_cap_usd_cents < cfg.single_tx_cap_usd_cents
         || cfg.max_tx_per_day == 0
     {
@@ -84,7 +85,6 @@ pub fn execute_delegate_fast_transfer(
     to: &Address,
     amount: i128,
     metadata_hash: &BytesN<32>,
-    auto_trip_on_breach: bool,
 ) -> Result<SpendOutcome, VellumError> {
     let sys_cfg = storage::get_config(env)?;
     if sys_cfg.global_frozen {
@@ -127,7 +127,8 @@ pub fn execute_delegate_fast_transfer(
     let mut daily = storage::get_daily_spend(env, lane_id, day_bucket);
 
     if let Err(err) = check_lane_rules(env, &lane, daily.usd_cents, daily.tx_count, to, usd_cents) {
-        let should_trip = auto_trip_on_breach && lane.auto_trip;
+        // Policy breaker locked solely by CFO's lane.auto_trip config ([H-2]).
+        let should_trip = lane.auto_trip;
         record_breach_incident(env, &mut lane, asset, to, amount, err as u32, should_trip)?;
         return Ok(SpendOutcome {
             executed: false,
