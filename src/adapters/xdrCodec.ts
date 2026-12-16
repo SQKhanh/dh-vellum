@@ -1,6 +1,6 @@
 import { Address, nativeToScVal, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { TESTNET_PASSPHRASE, VELLUM_APPROVE_DOMAIN, VELLUM_GOV_DOMAIN } from "./constants";
-import { sha256Bytes } from "./crypto";
+import { bytesToHex, sha256Bytes } from "./crypto";
 
 export interface OracleCfgInput {
   reflector: string; redstone: string; maxReflectorAgeSecs: number; maxRedstoneAgeSecs: number;
@@ -128,12 +128,17 @@ export function decodeLedgerEntry(entry: rpc.Api.LedgerEntryResult): { keyB64: s
   return { keyB64: entry.key.toXDR("base64"), key: scValToNative(cd.key), val: scValToNative(cd.val), liveUntil: entry.liveUntilLedgerSeq ?? 0 };
 }
 
-export function decodeInstanceMap(entry: rpc.Api.LedgerEntryResult): { storage: Record<string, Record<string, unknown>>; liveUntil: number } {
-  const cd = entry.val.value as unknown as { val: { value?: { storage?: Array<{ key: xdr.ScVal; val: xdr.ScVal }> } } };
+export function decodeInstanceMap(entry: rpc.Api.LedgerEntryResult): { storage: Record<string, Record<string, unknown>>; liveUntil: number; wasmHashHex?: string } {
+  const cd = entry.val.value as unknown as {
+    val: { value?: { storage?: Array<{ key: xdr.ScVal; val: xdr.ScVal }>; executable?: { type?: string; value?: { value?: Uint8Array } | Uint8Array } } };
+  };
   const storage: Record<string, Record<string, unknown>> = {};
   for (const st of cd.val.value?.storage ?? []) {
     const k = scValToNative(st.key);
     storage[Array.isArray(k) ? String(k[0]) : String(k)] = scValToNative(st.val) as Record<string, unknown>;
   }
-  return { storage, liveUntil: entry.liveUntilLedgerSeq ?? 0 };
+  const exe = cd.val.value?.executable;
+  const rawHash = exe?.type === "contractExecutableWasm" ? ((exe.value as { value?: Uint8Array } | undefined)?.value ?? (exe.value instanceof Uint8Array ? exe.value : undefined)) : undefined;
+  const wasmHashHex = rawHash ? bytesToHex(Uint8Array.from(rawHash)) : undefined;
+  return { storage, liveUntil: entry.liveUntilLedgerSeq ?? 0, wasmHashHex };
 }

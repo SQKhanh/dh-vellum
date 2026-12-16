@@ -73,4 +73,21 @@ describe("stellarFxService Horizon readiness & SDEX quote", () => {
     expect(res.quote.sendAmount).toBe("440.0000");
     expect(res.quote.receiveAmount).toBe("50.0000");
   });
+
+  it("routes Testnet EURC corridor quotes through Mainnet Circle EURC SDEX Reference cleanly ([11.1])", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      expect(url).toContain("https://horizon.stellar.org/");
+      expect(url).toContain("EURC");
+      return new Response(JSON.stringify({
+        _embedded: { records: [{ destination_amount: "93.8400000", path: [] }] },
+      }), { status: 200 });
+    }));
+
+    const res = await quoteSdexWithSwiftComparison({
+      fromAsset: "USDC", toAsset: "EURC", sendAmount: "100",
+      xlmUsdPrice: 0.114, usdcUsdPrice: 1.0, eurcUsdPrice: 1.065, network: "testnet",
+    });
+    expect(res.quote.receiveAmount).toBe("93.8400");
+    expect(res.quote.quoteSourceLabel).toBe("Mainnet Circle EURC SDEX Reference");
+  });
 });

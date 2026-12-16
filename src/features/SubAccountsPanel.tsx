@@ -2,12 +2,13 @@
 
 import { useState } from "react";
 import { deriveGovernanceClearSign } from "@/domain/clearSign";
-import { formatContractErrorMessage, tokensToStroops } from "@/domain/policyMath";
+import { formatContractErrorMessage, parsePositiveUsd, tokensToStroops } from "@/domain/policyMath";
 import type { DeficitRebalanceSuggestion } from "@/domain/runwayEngine";
 import type { AssetCode, VaultState } from "@/domain/types";
 import { generateRandomTestAddress, type SandboxSignerSet } from "@/services/sandboxClient";
 import { submitDepositToLane, submitGovernAction, type GovActionInput } from "@/services/txBuilder";
 import type { ActiveRole } from "./CommandHeader";
+import { DepartmentBudgetsCard } from "./DepartmentBudgetsCard";
 import { RebalanceLanesCard } from "./RebalanceLanesCard";
 import { ClearSignModal } from "./shared/ClearSignBox";
 import { Panel } from "./shared/StatusHelpers";
@@ -58,6 +59,11 @@ export function SubAccountsPanel({
 
   const handleCreateLane = () => {
     if (!signers) return;
+    const sUsd = parsePositiveUsd(newSingleUsd);
+    const dUsd = parsePositiveUsd(newDailyUsd);
+    if (sUsd === null || dUsd === null || dUsd < sUsd) {
+      return onToast("Enter finite positive Single Cap ($) and Daily Cap ($) >= Single Cap.", "error");
+    }
     const nextId = Math.max(100, ...vault.lanes.map((l) => l.laneId)) + 1;
     const rec = signers.vendors[0]?.publicKey ?? generateRandomTestAddress();
     setPendingGov({
@@ -66,8 +72,8 @@ export function SubAccountsPanel({
         type: "CreateLane", recipients: [rec],
         cfg: {
           laneId: nextId, label: newLabel.trim() || `Lane ${nextId}`, delegate: signers.delegate1.publicKey,
-          singleTxCapUsdCents: Math.max(100, Math.round(Number(newSingleUsd) * 100)),
-          dailyCapUsdCents: Math.max(100, Math.round(Number(newDailyUsd) * 100)),
+          singleTxCapUsdCents: Math.round(sUsd * 100),
+          dailyCapUsdCents: Math.round(dUsd * 100),
           maxTxPerDay: 20, expiresAtLedger: vault.ledger.sequence + 100_000, autoTrip: true, frozen: false,
         },
       },
@@ -108,6 +114,8 @@ export function SubAccountsPanel({
         onGovern={(action, label) => signers && setPendingGov({ key: "rebal", label, action })}
         onError={(m) => onToast(m, "error")}
       />
+
+      <DepartmentBudgetsCard vault={vault} onToast={onToast} />
 
       <VendorDirectoryCard vault={vault} />
       <ClearSignModal

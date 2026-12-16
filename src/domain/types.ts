@@ -1,4 +1,5 @@
 export type AssetCode = "XLM" | "USDC";
+export type FxAssetCode = AssetCode | "EURC";
 export type OracleMode = "DUAL_OK" | "RESILIENT_HAIRCUT" | "UNAVAILABLE";
 export type ApprovalKindLabel = "ML-DSA-65" | "WebAuthn P-256" | "Sandbox P-256" | "Hardware Cosigner";
 export type VendorCategory = "Cloud" | "Payroll" | "Security" | "AI API" | "Treasury";
@@ -147,6 +148,7 @@ export interface PreFlightDiff {
 
 export interface VaultState {
   vaultId: string;
+  wasmHashHex?: string;
   isShowcase: boolean;
   config: VaultConfigView;
   oracleCfg: OracleCfgView;

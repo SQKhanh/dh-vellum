@@ -1,19 +1,28 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeftRight, CheckCircle2, Coins, Copy, ExternalLink, Globe2, LockKeyhole } from "lucide-react";
 import { formatUsdCents } from "@/domain/policyMath";
 import { deriveVaultCumulativeSwiftSavings, type SdexQuoteResult, type SwiftSavingsComparison } from "@/domain/stellarFx";
-import type { AssetCode, VaultState } from "@/domain/types";
+import type { FxAssetCode, VaultState } from "@/domain/types";
 import type { SandboxSignerSet } from "@/services/sandboxClient";
 import {
-  submitClaimableUsdcEscrow, submitClaimBalanceById, submitTestnetSdexSwap,
+  submitClaimableUsdcEscrow, submitClaimBalanceById, submitTestnetSdexExactReceiveSwap, submitTestnetSdexSwap,
 } from "@/services/claimableTxBuilder";
 import {
   loadClaimableBalances, quoteSdexWithSwiftComparison, scanRecipientReadiness, type ClaimableBalanceItem,
 } from "@/services/stellarFxService";
 import { Panel, StatusLabel, useVaultNetwork } from "./shared/StatusHelpers";
+
+const CORRIDORS: Array<{ id: string; from: FxAssetCode; to: FxAssetCode; label: string }> = [
+  { id: "XLM-USDC", from: "XLM", to: "USDC", label: "XLM ➔ USDC" },
+  { id: "USDC-XLM", from: "USDC", to: "XLM", label: "USDC ➔ XLM" },
+  { id: "USDC-EURC", from: "USDC", to: "EURC", label: "USDC ➔ EURC (EUR)" },
+  { id: "EURC-USDC", from: "EURC", to: "USDC", label: "EURC (EUR) ➔ USDC" },
+  { id: "XLM-EURC", from: "XLM", to: "EURC", label: "XLM ➔ EURC (EUR)" },
+  { id: "EURC-XLM", from: "EURC", to: "XLM", label: "EURC (EUR) ➔ XLM" },
+];
 
 export function CrossBorderFxCard({
   vault, signers, freighterAddr, readOnlyInspect, prefillFx, onRefresh, onToast,
@@ -22,19 +31,24 @@ export function CrossBorderFxCard({
   signers: SandboxSignerSet | null;
   freighterAddr: string | null;
   readOnlyInspect: boolean;
-  prefillFx?: { key: number; assetCode: AssetCode; amountStr: string } | null;
+  prefillFx?: { key: number; assetCode: FxAssetCode; amountStr: string } | null;
   onRefresh: () => Promise<void>;
   onToast: (msg: string, tone: "ok" | "error") => void;
 }) {
   const network = useVaultNetwork();
-  const [fromAsset, setFromAsset] = useState<AssetCode>("XLM");
+  const [corridorId, setCorridorId] = useState("XLM-USDC");
   const [quoteMode, setQuoteMode] = useState<"exact_send" | "exact_receive">("exact_send");
   const [sendAmount, setSendAmount] = useState("100");
   const [quoteData, setQuoteData] = useState<{ quote: SdexQuoteResult; comparison: SwiftSavingsComparison } | null>(null);
+  const quoteSeqRef = useRef(0);
+
+  const corridor = CORRIDORS.find((c) => c.id === corridorId) ?? CORRIDORS[0];
+  const [fromAsset, toAsset] = [corridor.from, corridor.to];
 
   useEffect(() => {
     if (!prefillFx) return;
-    setFromAsset(prefillFx.assetCode);
+    quoteSeqRef.current += 1;
+    setCorridorId(prefillFx.assetCode === "USDC" ? "USDC-XLM" : prefillFx.assetCode === "EURC" ? "EURC-USDC" : "XLM-USDC");
     setSendAmount(prefillFx.amountStr);
     setQuoteData(null);
   }, [prefillFx]);
@@ -46,10 +60,12 @@ export function CrossBorderFxCard({
   const [claimables, setClaimables] = useState<ClaimableBalanceItem[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
-  const toAsset: AssetCode = fromAsset === "XLM" ? "USDC" : "XLM";
   const vaultSavings = useMemo(() => deriveVaultCumulativeSwiftSavings(vault), [vault]);
   const activeSourceAddr = freighterAddr || signers?.depositor.publicKey || null;
   const canTransact = !readOnlyInspect && (Boolean(freighterAddr) || Boolean(signers && !vault.isShowcase));
+  const isSwapPairNative = (fromAsset === "XLM" && toAsset === "USDC") || (fromAsset === "USDC" && toAsset === "XLM");
+
+  const invalidateQuote = () => { quoteSeqRef.current += 1; setQuoteData(null); };
 
   const runTask = async (key: string, fn: () => Promise<void>) => {
     setBusy(key);
@@ -57,22 +73,35 @@ export function CrossBorderFxCard({
   };
 
   const handleQuote = () => void runTask("quote", async () => {
+    const seq = ++quoteSeqRef.current;
     const res = await quoteSdexWithSwiftComparison({
       fromAsset, toAsset, sendAmount, quoteMode,
       xlmUsdPrice: Math.max(0.01, vault.xlmOracle.conservativeMicro / 1e8),
       usdcUsdPrice: Math.max(0.01, vault.usdcOracle.conservativeMicro / 1e8),
       network,
     });
+    if (seq !== quoteSeqRef.current) return;
     setQuoteData(res);
   });
 
   const handleSdexSwap = () => void runTask("swap", async () => {
     if (!activeSourceAddr) throw new Error("Connect Freighter or Sandbox Vault first");
-    const minOut = quoteData ? (Number(quoteData.quote.receiveAmount) * 0.97).toFixed(7) : "0.01";
-    const r = await submitTestnetSdexSwap({
-      sourceAddress: activeSourceAddr, fromAsset, sendAmountStr: sendAmount,
-      minReceiveStr: minOut, secret: signers?.depositor.secret, freighterAddr,
-    });
+    if (!isSwapPairNative || (fromAsset !== "XLM" && fromAsset !== "USDC")) {
+      throw new Error("EURC corridor provides live Mainnet reference quotes; Testnet SDEX swap executes XLM <-> USDC.");
+    }
+    if (!quoteData || quoteData.quote.fromAsset !== fromAsset || quoteData.quote.toAsset !== toAsset) {
+      throw new Error("Fetch a fresh SDEX quote before converting.");
+    }
+    const q = quoteData.quote;
+    const r = q.quoteMode === "exact_receive"
+      ? await submitTestnetSdexExactReceiveSwap({
+        sourceAddress: activeSourceAddr, fromAsset, destAmountStr: q.receiveAmount,
+        maxSendStr: (Number(q.sendAmount) * 1.03).toFixed(7), secret: signers?.depositor.secret, freighterAddr,
+      })
+      : await submitTestnetSdexSwap({
+        sourceAddress: activeSourceAddr, fromAsset, sendAmountStr: q.sendAmount,
+        minReceiveStr: (Number(q.receiveAmount) * 0.97).toFixed(7), secret: signers?.depositor.secret, freighterAddr,
+      });
     await onRefresh();
     onToast(`SDEX ${fromAsset} -> ${toAsset} Swap settled (${r.hash.slice(0, 10)}...)`, "ok");
   });
@@ -107,23 +136,22 @@ export function CrossBorderFxCard({
             <span className="inline-flex items-center gap-1.5"><Globe2 className="h-4 w-4" /> Live SDEX Quote vs Bank SWIFT</span>
             <div className="flex gap-1" role="group" aria-label="SDEX Quote Mode">
               {(["exact_send", "exact_receive"] as const).map((m) => (
-                <button key={m} type="button" onClick={() => { setQuoteMode(m); setQuoteData(null); }} className={`min-h-[44px] px-2.5 text-[11px] font-medium ${quoteMode === m ? "btn-primary" : "btn-secondary"}`}>
+                <button key={m} type="button" onClick={() => { setQuoteMode(m); invalidateQuote(); }} className={`min-h-[44px] px-2.5 text-[11px] font-medium ${quoteMode === m ? "btn-primary" : "btn-secondary"}`}>
                   {m === "exact_send" ? "Exact Send" : "Exact Receive"}
                 </button>
               ))}
             </div>
           </div>
-          <div className="grid gap-2 sm:grid-cols-[1fr_1.2fr_auto] items-end">
+          <div className="grid gap-2 sm:grid-cols-[1.15fr_1fr_auto] items-end">
             <label className="space-y-1">
-              <span>Sell ➔ Buy</span>
-              <select value={fromAsset} onChange={(e) => { setFromAsset(e.target.value as AssetCode); setQuoteData(null); }} className="field-input min-h-[44px] w-full px-2">
-                <option value="XLM">XLM ➔ USDC</option>
-                <option value="USDC">USDC ➔ XLM</option>
+              <span>Sell ➔ Buy (XLM · USDC · EURC)</span>
+              <select aria-label="FX Asset Pair" value={corridorId} onChange={(e) => { setCorridorId(e.target.value); invalidateQuote(); }} className="field-input min-h-[44px] w-full px-2">
+                {CORRIDORS.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
               </select>
             </label>
             <label className="space-y-1">
               <span>{quoteMode === "exact_receive" ? `Recipient Receives (${toAsset})` : `Send (${fromAsset})`}</span>
-              <input value={sendAmount} onChange={(e) => setSendAmount(e.target.value)} className="field-input num-tabular min-h-[44px] w-full px-2.5" />
+              <input value={sendAmount} onChange={(e) => { setSendAmount(e.target.value); invalidateQuote(); }} className="field-input num-tabular min-h-[44px] w-full px-2.5" />
             </label>
             <button type="button" disabled={busy !== null} onClick={handleQuote} className="btn-primary inline-flex min-h-[44px] items-center gap-1.5 px-3 font-medium">
               <ArrowLeftRight className="h-3.5 w-3.5" /><span>{busy === "quote" ? "Quoting..." : "Live SDEX Quote"}</span>
@@ -133,9 +161,10 @@ export function CrossBorderFxCard({
           {quoteData && (
             <div className="surface-panel p-3 space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2 font-semibold num-tabular">
-                <span>{quoteData.quote.quoteMode === "exact_receive" ? `Est. Send: ${quoteData.quote.sendAmount} ${quoteData.quote.fromAsset}` : `Est. Receive: ${quoteData.quote.receiveAmount} ${quoteData.quote.toAsset}`}</span>
+                <span>{quoteData.quote.quoteMode === "exact_receive" ? `Est. Send: ${quoteData.quote.sendAmount} ${quoteData.quote.fromAsset} ➔ ${quoteData.quote.receiveAmount} ${quoteData.quote.toAsset}` : `Est. Receive: ${quoteData.quote.receiveAmount} ${quoteData.quote.toAsset}`}</span>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span>Slippage: {quoteData.quote.slippageBps} bps ({quoteData.quote.hopCount} hop)</span>
+                  {quoteData.quote.quoteSourceLabel && <StatusLabel tone="neutral" text={quoteData.quote.quoteSourceLabel} />}
                   {(quoteData.quote.oraclePremiumPct ?? 0) > 20 && (
                     <StatusLabel tone="warn" text={`Testnet Thin Orderbook (+${quoteData.quote.oraclePremiumPct}% vs Oracle)`} />
                   )}
@@ -145,8 +174,8 @@ export function CrossBorderFxCard({
                 <span>SWIFT Cost: {formatUsdCents(quoteData.comparison.swiftFeeUsdCents)}</span>
                 <span>Savings: <strong>{formatUsdCents(quoteData.comparison.savingsUsdCents)} ({quoteData.comparison.savingsPct}%)</strong></span>
               </div>
-              <button type="button" disabled={!canTransact || busy !== null} onClick={handleSdexSwap} className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 font-medium disabled:opacity-45">
-                <Coins className="h-3.5 w-3.5" /><span>Convert on Testnet SDEX</span>
+              <button type="button" disabled={!canTransact || !isSwapPairNative || busy !== null} onClick={handleSdexSwap} className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 font-medium disabled:opacity-45">
+                <Coins className="h-3.5 w-3.5" /><span>{isSwapPairNative ? `Convert on Testnet SDEX (${quoteData.quote.quoteMode === "exact_receive" ? "Strict Receive" : "Strict Send"})` : "EURC swaps execute on Mainnet"}</span>
               </button>
             </div>
           )}

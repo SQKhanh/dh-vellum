@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Clock, Fingerprint, KeyRound, ShieldCheck } from "lucide-react";
+import { parsePositiveUsd } from "@/domain/policyMath";
 import type { VaultState } from "@/domain/types";
 import {
   checkWebAuthnSupport, enrollHardwarePasskey, hexToBytes,
@@ -44,7 +45,11 @@ export function GovernanceRoleControls({
     onGovern({ type: "RotateCfoPqHash", hash: newHashBytes }, "Rotated Root ML-DSA-65 Key", "pq-rotate");
   };
 
-  const pqCents = Math.max(0, Math.round(Number(pqCapUsd) * 100)) || vault.config.pqOnlyUsdCents;
+  const applyTimelockPreset = (secs: number, label: string, key: string) => {
+    const usd = parsePositiveUsd(pqCapUsd);
+    if (usd === null) return onToast("Enter a positive finite P-256 Max ($) threshold.", "error");
+    onGovern({ type: "SetTimelockPolicy", timelockSecs: secs, pqOnlyUsdCents: Math.round(usd * 100) }, label, key);
+  };
 
   return (
     <Panel title="Role Segregation, Timelock & Cryptographic Root Controls" subtitle="CAP-75 WebAuthn passkeys, FIPS-204 ML-DSA-65 rotation, Proposer/Auditor duty segregation & timelock.">
@@ -70,8 +75,8 @@ export function GovernanceRoleControls({
           <span>P-256 Max ($)</span>
           <input value={pqCapUsd} onChange={(e) => setPqCapUsd(e.target.value)} className="field-input num-tabular min-h-[44px] w-24 px-2" />
         </label>
-        <button type="button" disabled={!canCfoWrite || busy !== null} onClick={() => onGovern({ type: "SetTimelockPolicy", timelockSecs: 45, pqOnlyUsdCents: pqCents }, "Timelock 45s (Sandbox)", "tl-45")} className="btn-secondary inline-flex min-h-[44px] items-center gap-1 px-3 font-medium disabled:opacity-45"><Clock className="h-3.5 w-3.5" /><span>45s Sandbox</span></button>
-        <button type="button" disabled={!canCfoWrite || busy !== null} onClick={() => onGovern({ type: "SetTimelockPolicy", timelockSecs: 86_400, pqOnlyUsdCents: pqCents }, "Timelock 24h (Prod)", "tl-24h")} className="btn-secondary inline-flex min-h-[44px] items-center gap-1 px-3 font-medium disabled:opacity-45"><Clock className="h-3.5 w-3.5" /><span>24h Production</span></button>
+        <button type="button" disabled={!canCfoWrite || busy !== null} onClick={() => applyTimelockPreset(45, "Timelock 45s (Sandbox)", "tl-45")} className="btn-secondary inline-flex min-h-[44px] items-center gap-1 px-3 font-medium disabled:opacity-45"><Clock className="h-3.5 w-3.5" /><span>45s Sandbox</span></button>
+        <button type="button" disabled={!canCfoWrite || busy !== null} onClick={() => applyTimelockPreset(86_400, "Timelock 24h (Prod)", "tl-24h")} className="btn-secondary inline-flex min-h-[44px] items-center gap-1 px-3 font-medium disabled:opacity-45"><Clock className="h-3.5 w-3.5" /><span>24h Production</span></button>
         <StatusLabel tone="neutral" text={`Active Timelock: ${vault.config.timelockSecs}s`} />
       </div>
 

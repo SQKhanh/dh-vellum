@@ -255,6 +255,7 @@ export default function HomePage() {
             <PanelErrorBoundary panelName="Close & Billing">
               <BillingClosePanel
                 key={vault.vaultId} vault={vault} openBoardKey={openBoardKey}
+                allEntities={entities.map((e) => ({ entity: e, vault: vaultCacheByKey[`${e.network}:${e.vaultId}`] ?? (e.vaultId === vaultId ? vault : null) }))}
                 onStageBatch={(rows) => { setPrefillBatch({ key: Date.now(), rows }); setActiveTab("transfers"); }}
                 onStageSingle={(assetCode, amountStr) => { setPrefillPay({ key: Date.now(), assetCode, amountStr }); setActiveTab("transfers"); }}
                 onToast={notify}

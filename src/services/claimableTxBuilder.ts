@@ -92,3 +92,29 @@ export async function submitTestnetSdexSwap(params: {
     { secret: params.secret, freighterAddr: params.freighterAddr },
   );
 }
+
+export async function submitTestnetSdexExactReceiveSwap(params: {
+  sourceAddress: string;
+  fromAsset: AssetCode;
+  destAmountStr: string;
+  maxSendStr: string;
+  secret?: string;
+  freighterAddr?: string | null;
+}): Promise<{ hash: string }> {
+  const sendAsset = params.fromAsset === "XLM" ? Asset.native() : usdcTestnetAsset();
+  const destAsset = params.fromAsset === "XLM" ? usdcTestnetAsset() : Asset.native();
+  return buildAndSubmitTestnetClassicTx(
+    params.sourceAddress,
+    (b) => {
+      b.addOperation(Operation.pathPaymentStrictReceive({
+        sendAsset,
+        sendMax: Math.max(0.0000001, Number(params.maxSendStr)).toFixed(7),
+        destination: params.sourceAddress,
+        destAsset,
+        destAmount: Number(params.destAmountStr).toFixed(7),
+        path: [],
+      }));
+    },
+    { secret: params.secret, freighterAddr: params.freighterAddr },
+  );
+}

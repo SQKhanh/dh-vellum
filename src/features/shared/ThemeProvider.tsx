@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createBrowserStorageAdapter } from "@/domain/storageAdapter";
 
 type Theme = "light" | "dark";
 
@@ -18,7 +19,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useState<Theme>("light");
 
   useEffect(() => {
-    const saved = window.localStorage.getItem("vellum:theme");
+    const saved = createBrowserStorageAdapter().getItem("vellum:theme");
     const initial: Theme =
       saved === "dark" || saved === "light"
         ? saved
@@ -33,7 +34,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     setTheme((prev) => {
       const next: Theme = prev === "light" ? "dark" : "light";
       document.documentElement.classList.toggle("dark", next === "dark");
-      window.localStorage.setItem("vellum:theme", next);
+      createBrowserStorageAdapter().setItem("vellum:theme", next);
       return next;
     });
   };

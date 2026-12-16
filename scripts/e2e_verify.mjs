@@ -79,11 +79,15 @@ async function runMode(isProd) {
 
     await page.locator("nav[aria-label='Workspace Tabs'] button:has-text('Sub-Accounts')").click();
     await page.locator("text=Rich Vendor Profiles & Spend Intelligence").waitFor();
+    await page.locator("text=Department Budgets vs Actuals").waitFor();
+    await page.locator("button:has-text('Save Budgets')").click();
     await page.locator("button:has-text('Save Vendor Profile')").click();
     await page.locator("text=Anthropic PBC").waitFor();
 
     await page.locator("nav[aria-label='Workspace Tabs'] button:has-text('Governance')").click();
     await page.locator("text=Dual-Oracle Circuit Breaker").waitFor();
+    await page.locator("button:has-text('Verify Solvency')").click();
+    await page.locator("text=INV-1 Verified").waitFor({ timeout: 20_000 });
     await page.locator("text=Fireblocks-Grade Policy Attack-Path Simulator (8 Scenarios)").waitFor();
     await page.locator("button:has-text('Re-Run 8 Attack Paths')").click();
     const area = page.locator("textarea[aria-label='Policy manifest JSON']");
@@ -100,6 +104,10 @@ async function runMode(isProd) {
     await page.locator("button:has-text('Live SDEX Quote')").click();
     await page.locator("text=Est. Send:").waitFor({ timeout: 15_000 });
     await page.locator("button:has-text('Exact Send')").click();
+    await page.locator("select[aria-label='FX Asset Pair']").selectOption("USDC-EURC");
+    await page.locator("button:has-text('Live SDEX Quote')").click();
+    await page.locator("text=Mainnet Circle EURC SDEX Reference").waitFor({ timeout: 15_000 });
+    await page.locator("select[aria-label='FX Asset Pair']").selectOption("XLM-USDC");
     await page.locator("button:has-text('Live SDEX Quote')").click();
     await page.locator("text=Est. Receive:").waitFor({ timeout: 15_000 });
     await page.locator("button:has-text('Scan Claimables')").click();
@@ -121,11 +129,15 @@ async function runMode(isProd) {
     await page.locator("button:has-text('Save AP Bill')").click();
     await Promise.all([page.waitForEvent("download"), page.locator("button:has-text('QuickBooks Online CSV')").click()]);
     await page.locator("button:has-text('Open Executive Board Pack')").click();
+    await page.locator("button:has-text('Group (')").click();
+    await page.locator("text=Consolidated Multi-Entity Balance Summary").waitFor();
+    await page.locator("button:has-text('Single Entity')").click();
     await auditLayout(page, "Desktop-BoardReport");
     await page.locator("button[aria-label='Close board report']").click();
 
     await page.locator("nav[aria-label='Workspace Tabs'] button:has-text('Overview')").click();
     await page.locator("text=Due <= 48h").waitFor();
+    await page.locator("text=Stellar RWA Idle-Cash Sweep").waitFor();
 
     await page.setViewportSize({ width: 390, height: 844 });
     for (const tab of ["Overview", "Transfers", "Sub-Accounts", "Close & Billing", "Governance"]) {
@@ -154,6 +166,10 @@ async function runMode(isProd) {
     await page.goto(`${BASE_URL}/pay?i=TAMPERED_BAD_TOKEN`, { waitUntil: "networkidle" });
     await page.locator("text=Invalid Payment Invoice Link").waitFor();
     const dep = JSON.parse(fs.readFileSync(path.join(ROOT, "src", "config", "testnet-deployment.json"), "utf8"));
+    await page.goto(`${BASE_URL}/verify?vault=${dep.showcaseVaultId}&net=testnet`, { waitUntil: "networkidle" });
+    await page.locator("text=CRYPTOGRAPHICALLY VERIFIED").waitFor({ timeout: 20_000 });
+    await page.locator("text=Δ = 0 stroops").first().waitFor();
+    await auditLayout(page, "Mobile-390x844-VerifyPortal");
     const sampleHash = Object.values(dep.seedTxHashes || {})[0];
     if (sampleHash) {
       await page.goto(`${BASE_URL}/receipt/${sampleHash}?net=testnet`, { waitUntil: "networkidle" });

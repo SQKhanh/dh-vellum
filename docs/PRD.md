@@ -48,7 +48,8 @@ By late 2026, Stellar hosts `$5B+` in tokenized RWAs and institutional stablecoi
    - **Weighted M-of-N CFO Roster & Policy Controls:** Displays active ML-DSA-65, WebAuthn FIDO2 (`rpIdHash` + `UV` enforced), and Freighter cosigner weights, quorum threshold, `32B` vs `1,952 B` PQ rent savings, and proposer/auditor role separation.
    - **Dual-Oracle Guard Panel:** Reflector CEX + RedStone MultiFeed live prices, spread %, resilient haircut mode vs `StrictDualOracle`, real **Circle USDC depeg corridor (`$0.985–$1.015`)**, plus Chainlink & CAP-88 `close_time_ms` telemetry.
    - **TTL/Rent Watchdog:** Queries live `liveUntilLedgerSeq` via `getLedgerEntries` for sharded Persistent keys and triggers `bump_ttl` across lanes, proposals, batches, historical/active signer approvals, and incidents.
-   - **Audit Pack Export:** One-click CSV and canonical JSON export containing `metadata_hash` verification, TX hashes, and incident logs.
+   - **Audit Pack Export & Public Solvency Verifier (`/verify`):** One-click CSV and canonical JSON export containing `metadata_hash` verification, TX hashes, incident logs, plus a live unauthenticated `/verify` Proof-of-Reserves portal (`VaultFactory.is_vault`, live WASM SHA-256, exact `0-stroop` `INV-1` XLM & USDC equations, `IMP-1..14` checks & printable JSON certificate).
+   - **Vellum OS 2.0 Global Treasury Modules:** Live **Multi-Currency FX (`USDC · XLM · Circle EURC` + live EUR valuation)**, **Glass-Box RWA Idle-Cash Yield Lab (`BENJI` / `USDY`)**, **Department Budgets vs Actuals** (`>= 85% / >= 100%` Action Inbox alerts), and **Single-Entity vs Consolidated Multi-Entity Group Board Pack**.
 
 ---
 
@@ -56,5 +57,5 @@ By late 2026, Stellar hosts `$5B+` in tokenized RWAs and institutional stablecoi
 
 - ❌ No Confidential ZK UltraHonk provers (avoids heavy prover/build friction).
 - ❌ No Postgres, Redis, Docker, or external worker daemons (`npm install; npm run dev` runs identically locally and on Vercel).
-- ❌ No SEP-24/31 Fiat Ramps, Speculative AMM LP / Yield Farming Pools (Cross-Border SDEX FX only performs treasury XLM <-> USDC re-denomination), Blend Leverage Farming, Cross-Chain Bridges, or AI Chatbot UIs.
+- ❌ No SEP-24/31 Fiat Ramps, Speculative AMM LP / Leverage Farming Pools (`Cross-Border SDEX FX` performs treasury FX swaps/quotes and `RWA Yield Lab` models idle-cash sweep benchmarks strictly transparently), Cross-Chain Bridges, or AI Chatbot UIs.
 - ❌ No Mainnet write custody or committed secret keys (`Mainnet` mode enforces strict read-only inspection; writes run exclusively on `$0` Friendbot Testnet).

@@ -1,7 +1,7 @@
 import { Account, Keypair, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
 import type { SdexQuoteResult } from "@/domain/stellarFx";
-import type { AssetCode } from "@/domain/types";
-import { TESTNET_HORIZON_URL, TESTNET_PASSPHRASE, rpcConfigFor, usdcIssuerFor } from "./constants";
+import type { FxAssetCode } from "@/domain/types";
+import { TESTNET_HORIZON_URL, TESTNET_PASSPHRASE, eurcIssuerFor, rpcConfigFor, usdcIssuerFor } from "./constants";
 import { signWithFreighter } from "./freighter";
 import { withRpcRetry } from "./stellarRpc";
 
@@ -62,9 +62,19 @@ export async function inspectHorizonAccount(address: string, network: "testnet" 
   }
 }
 
+function horizonAssetParts(asset: FxAssetCode, net: "testnet" | "mainnet") {
+  if (asset === "XLM") return { compact: "native", srcQ: "source_asset_type=native", dstQ: "destination_asset_type=native" };
+  const issuer = asset === "EURC" ? eurcIssuerFor(net) : usdcIssuerFor(net);
+  return {
+    compact: `${asset}:${issuer}`,
+    srcQ: `source_asset_type=credit_alphanum4&source_asset_code=${asset}&source_asset_issuer=${issuer}`,
+    dstQ: `destination_asset_type=credit_alphanum4&destination_asset_code=${asset}&destination_asset_issuer=${issuer}`,
+  };
+}
+
 export async function fetchHorizonSdexQuote(params: {
-  fromAsset: AssetCode;
-  toAsset: AssetCode;
+  fromAsset: FxAssetCode;
+  toAsset: FxAssetCode;
   sendAmount: string;
   oracleMidRate: number;
   network?: "testnet" | "mainnet";
@@ -73,19 +83,15 @@ export async function fetchHorizonSdexQuote(params: {
   const quoteMode = params.quoteMode ?? "exact_send";
   const inputNum = Number(params.sendAmount);
   if (!Number.isFinite(inputNum) || inputNum <= 0) throw new Error("Amount must be greater than zero");
-  const network = params.network ?? "testnet";
-  const { horizonUrl } = rpcConfigFor(network);
-  const issuer = usdcIssuerFor(network);
-  const srcQuery = params.fromAsset === "XLM"
-    ? "source_asset_type=native"
-    : `source_asset_type=credit_alphanum4&source_asset_code=USDC&source_asset_issuer=${issuer}`;
-  const srcCompact = params.fromAsset === "XLM" ? "native" : `USDC:${issuer}`;
-  const dstQuery = params.toAsset === "XLM"
-    ? "destination_asset_type=native"
-    : `destination_asset_type=credit_alphanum4&destination_asset_code=USDC&destination_asset_issuer=${issuer}`;
+  const reqNet = params.network ?? "testnet";
+  const involvesEurc = params.fromAsset === "EURC" || params.toAsset === "EURC";
+  const queryNet: "testnet" | "mainnet" = reqNet === "testnet" && involvesEurc ? "mainnet" : reqNet;
+  const { horizonUrl } = rpcConfigFor(queryNet);
+  const srcP = horizonAssetParts(params.fromAsset, queryNet);
+  const dstP = horizonAssetParts(params.toAsset, queryNet);
   const url = quoteMode === "exact_receive"
-    ? `${horizonUrl}/paths/strict-receive?source_assets=${encodeURIComponent(srcCompact)}&${dstQuery}&destination_amount=${encodeURIComponent(params.sendAmount)}`
-    : `${horizonUrl}/paths/strict-send?${srcQuery}&source_amount=${encodeURIComponent(params.sendAmount)}&destination_assets=${encodeURIComponent(params.toAsset === "XLM" ? "native" : `USDC:${issuer}`)}`;
+    ? `${horizonUrl}/paths/strict-receive?source_assets=${encodeURIComponent(srcP.compact)}&${dstP.dstQ}&destination_amount=${encodeURIComponent(params.sendAmount)}`
+    : `${horizonUrl}/paths/strict-send?${srcP.srcQ}&source_amount=${encodeURIComponent(params.sendAmount)}&destination_assets=${encodeURIComponent(dstP.compact)}`;
 
   const res = await withRpcRetry(() => fetch(url, { cache: "no-store" }));
   if (!res.ok) throw new Error(`SDEX Horizon HTTP ${res.status}`);
@@ -102,9 +108,12 @@ export async function fetchHorizonSdexQuote(params: {
   const slippageBps = params.oracleMidRate > 0
     ? Math.max(0, Math.round(((params.oracleMidRate - effectiveRate) / params.oracleMidRate) * 10_000))
     : 15;
-  const oraclePremiumPct = network === "testnet" && params.oracleMidRate > 0 && effectiveRate > params.oracleMidRate * 1.2
+  const oraclePremiumPct = queryNet === "testnet" && params.oracleMidRate > 0 && effectiveRate > params.oracleMidRate * 1.2
     ? Math.round(((effectiveRate - params.oracleMidRate) / params.oracleMidRate) * 100)
     : 0;
+  const quoteSourceLabel = reqNet === "testnet" && involvesEurc
+    ? "Mainnet Circle EURC SDEX Reference"
+    : (queryNet === "mainnet" ? "Mainnet SDEX" : "Testnet SDEX");
 
   return {
     quoteMode,
@@ -116,10 +125,21 @@ export async function fetchHorizonSdexQuote(params: {
     oracleMidRate: params.oracleMidRate,
     slippageBps,
     ...(oraclePremiumPct > 0 ? { oraclePremiumPct } : {}),
+    quoteSourceLabel,
     hopCount: best.path?.length ?? 0,
     sourcePathCount: recs.length,
-    network,
+    network: queryNet,
   };
+}
+
+export async function fetchLiveEurPerUsdRate(): Promise<{ eurPerUsd: number; usdPerEur: number; source: string } | null> {
+  try {
+    const q = await fetchHorizonSdexQuote({
+      fromAsset: "USDC", toAsset: "EURC", sendAmount: "100", oracleMidRate: 0.93, network: "mainnet", quoteMode: "exact_send",
+    });
+    if (q.effectiveRate <= 0 || !Number.isFinite(q.effectiveRate)) return null;
+    return { eurPerUsd: q.effectiveRate, usdPerEur: 1 / q.effectiveRate, source: "Horizon Mainnet USDC/EURC SDEX" };
+  } catch { return null; }
 }
 
 export async function fetchHorizonClaimableBalances(claimant: string, network: "testnet" | "mainnet" = "testnet"): Promise<ClaimableBalanceItem[]> {

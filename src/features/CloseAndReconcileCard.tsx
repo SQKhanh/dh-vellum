@@ -9,6 +9,7 @@ import { formatUsdCents } from "@/domain/policyMath";
 import {
   buildQuickBooksJournalCsv, buildXeroAccountingCsv, reconcileTreasuryLedger, type HistoricalHorizonTx,
 } from "@/domain/reconcileAndErp";
+import type { SavedVaultEntity } from "@/domain/storageAdapter";
 import type { VaultState } from "@/domain/types";
 import { fetchStitchedAuditHistory } from "@/services/receiptService";
 import { BoardReportModal } from "./BoardReportModal";
@@ -23,11 +24,12 @@ function dl(name: string, body: string) {
 }
 
 export function CloseAndReconcileCard({
-  vault, arInvoices, apBills, openBoardKey = 0, onToast,
+  vault, arInvoices, apBills, allEntities, openBoardKey = 0, onToast,
 }: {
   vault: VaultState;
   arInvoices: ArInvoicePayload[];
   apBills: ApBillItem[];
+  allEntities?: Array<{ entity: SavedVaultEntity; vault: VaultState | null }>;
   openBoardKey?: number;
   onToast: (msg: string, tone: "ok" | "error") => void;
 }) {
@@ -114,7 +116,7 @@ export function CloseAndReconcileCard({
         ))}
       </div>
 
-      <BoardReportModal open={boardOpen} vault={vault} recon={recon} onClose={() => setBoardOpen(false)} />
+      <BoardReportModal open={boardOpen} vault={vault} recon={recon} apBills={apBills} allEntities={allEntities} onClose={() => setBoardOpen(false)} />
     </Panel>
   );
 }

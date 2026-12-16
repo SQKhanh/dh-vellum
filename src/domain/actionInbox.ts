@@ -1,5 +1,6 @@
 import type { ApBillItem } from "./apPayroll";
 import { isApBillDueUrgent } from "./apPayroll";
+import type { DepartmentBudgetRow } from "./budgets";
 import { formatUsdCents, stroopsToUsdCentsCeil } from "./policyMath";
 import type { SavedVaultEntity } from "./storageAdapter";
 import type { VaultState } from "./types";
@@ -9,7 +10,7 @@ export type InboxRole = "cfo" | "proposer" | "delegate" | "auditor";
 export interface ActionInboxItem {
   id: string;
   severity: "critical" | "warn" | "info";
-  category: "execute" | "approval" | "frozen" | "incident" | "ttl" | "velocity" | "ap_due";
+  category: "execute" | "approval" | "frozen" | "incident" | "ttl" | "velocity" | "ap_due" | "budget";
   title: string;
   detail: string;
   targetTab: "transfers" | "subaccounts" | "close" | "governance";
@@ -32,6 +33,7 @@ export function deriveActionInboxItems(
   role: InboxRole,
   nowSec = vault.ledger.closeTimeSec,
   apBills: ApBillItem[] = [],
+  budgetRows: DepartmentBudgetRow[] = [],
 ): ActionInboxItem[] {
   const items: ActionInboxItem[] = [];
   if (vault.config.globalFrozen) {
@@ -93,6 +95,22 @@ export function deriveActionInboxItems(
         targetTab: "close",
         ctaLabel: "Review & Pay",
         laneId: bill.laneId,
+      });
+    }
+  }
+
+  if (role === "cfo" || role === "auditor") {
+    for (const b of budgetRows) {
+      if (b.status === "ON_TRACK") continue;
+      items.push({
+        id: `bud-${b.laneId}`,
+        severity: b.status === "OVER_BUDGET" ? "critical" : "warn",
+        category: "budget",
+        title: b.status === "OVER_BUDGET" ? `Department #${b.laneId} Over Monthly Budget (${b.utilizationPct}%)` : `Department #${b.laneId} Near Monthly Budget (${b.utilizationPct}%)`,
+        detail: `${b.label} committed ${formatUsdCents(b.committedTotalUsdCents)} vs ${formatUsdCents(b.monthlyBudgetUsdCents)} budget.`,
+        targetTab: "subaccounts",
+        ctaLabel: "Adjust Budget",
+        laneId: b.laneId,
       });
     }
   }

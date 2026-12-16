@@ -1,20 +1,49 @@
 "use client";
 
+import { useEffect, useMemo, useState } from "react";
 import { Printer, ShieldCheck, X } from "lucide-react";
-import { formatTokens, formatUsdCents, stroopsToUsdCentsCeil } from "@/domain/policyMath";
+import type { ApBillItem } from "@/domain/apPayroll";
+import { computeDepartmentBudgets, loadDepartmentBudgets } from "@/domain/budgets";
+import { buildConsolidatedGroupReport } from "@/domain/multiEntityReport";
+import { formatTokens, formatUsdCents, shortenAddr, stroopsToUsdCentsCeil } from "@/domain/policyMath";
 import type { ReconciliationSummary } from "@/domain/reconcileAndErp";
+import { deriveRunwaySnapshot } from "@/domain/runwayEngine";
+import { computeRwaYieldPlan, formatEurCents, loadRwaSweepPrefs } from "@/domain/rwaYieldLab";
+import type { SavedVaultEntity } from "@/domain/storageAdapter";
 import type { VaultState } from "@/domain/types";
+import { loadLiveEurRate } from "@/services/stellarFxService";
 
 export function BoardReportModal({
-  open, vault, recon, onClose,
+  open, vault, recon, apBills = [], allEntities, onClose,
 }: {
-  open: boolean; vault: VaultState; recon: ReconciliationSummary; onClose: () => void;
+  open: boolean; vault: VaultState; recon: ReconciliationSummary; apBills?: ApBillItem[];
+  allEntities?: Array<{ entity: SavedVaultEntity; vault: VaultState | null }>; onClose: () => void;
 }) {
-  if (!open) return null;
+  const [scope, setScope] = useState<"single" | "group">("single");
+  const [eurPerUsd, setEurPerUsd] = useState<number | null>(null);
+  useEffect(() => {
+    if (open) void loadLiveEurRate().then((r) => { if (r) setEurPerUsd(r.eurPerUsd); }).catch(() => {});
+  }, [open]);
+
   const xP = BigInt(Math.max(vault.xlmOracle.conservativeMicro, 0));
   const uP = BigInt(Math.max(vault.usdcOracle.conservativeMicro, 0));
   const totalUsd = stroopsToUsdCentsCeil(BigInt(vault.totalAllocXlmStroops || "0"), xP) +
     stroopsToUsdCentsCeil(BigInt(vault.totalAllocUsdcStroops || "0"), uP);
+
+  const budgetRows = useMemo(
+    () => computeDepartmentBudgets(vault, loadDepartmentBudgets(vault.vaultId), apBills),
+    [vault, apBills],
+  );
+  const rwaPlan = useMemo(
+    () => computeRwaYieldPlan(vault, deriveRunwaySnapshot(vault), loadRwaSweepPrefs(), eurPerUsd),
+    [vault, eurPerUsd],
+  );
+  const group = useMemo(
+    () => buildConsolidatedGroupReport(allEntities ?? [{ entity: { vaultId: vault.vaultId, name: "Active Treasury", network: "testnet", preset: "enterprise", pinned: true, addedAtIso: "" }, vault }], eurPerUsd),
+    [allEntities, vault, eurPerUsd],
+  );
+
+  if (!open) return null;
 
   return (
     <div role="dialog" aria-modal="true" aria-label="Executive Board & Auditor Pack" className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 print:static print:bg-white print:p-0">
@@ -26,7 +55,11 @@ export function BoardReportModal({
               Vault <span className="code-addr break-all">{vault.vaultId}</span> · Ledger #{vault.ledger.sequence.toLocaleString()} · Protocol {vault.ledger.protocolVersion}
             </p>
           </div>
-          <div className="flex gap-2 print:hidden">
+          <div className="flex flex-wrap gap-2 print:hidden">
+            <div className="inline-flex rounded-md border p-0.5" style={{ borderColor: "var(--border-hairline)" }}>
+              <button type="button" onClick={() => setScope("single")} className={`min-h-[44px] rounded px-2.5 font-medium ${scope === "single" ? "btn-primary" : "btn-secondary"}`}>Single Entity</button>
+              <button type="button" onClick={() => setScope("group")} className={`min-h-[44px] rounded px-2.5 font-medium ${scope === "group" ? "btn-primary" : "btn-secondary"}`}>Group ({group.loadedCount})</button>
+            </div>
             <button type="button" onClick={() => window.print()} className="btn-primary inline-flex min-h-[44px] items-center gap-1.5 px-3.5 font-medium">
               <Printer className="h-4 w-4" /><span>Print / Save Board PDF</span>
             </button>
@@ -37,28 +70,53 @@ export function BoardReportModal({
         </div>
 
         <div className="grid gap-3 sm:grid-cols-4">
-          <div className="subtle-panel p-3"><div style={{ color: "var(--ink-muted)" }}>Total Treasury NAV</div><div className="mt-0.5 text-base font-bold num-tabular">{formatUsdCents(totalUsd)}</div></div>
+          <div className="subtle-panel p-3">
+            <div style={{ color: "var(--ink-muted)" }}>{scope === "group" ? "Consolidated Group NAV" : "Total Treasury NAV"}</div>
+            <div className="mt-0.5 text-base font-bold num-tabular">
+              {formatUsdCents(scope === "group" ? group.totalUsdCents : totalUsd)}
+              {eurPerUsd !== null && <span className="ml-1 text-[11px] font-medium" style={{ color: "var(--ink-muted)" }}>({formatEurCents(Math.round((scope === "group" ? group.totalUsdCents : totalUsd) * eurPerUsd))})</span>}
+            </div>
+          </div>
           <div className="subtle-panel p-3"><div style={{ color: "var(--ink-muted)" }}>Reconciliation Rate</div><div className="mt-0.5 text-base font-bold num-tabular">{recon.reconciliationRatePct}%</div></div>
           <div className="subtle-panel p-3"><div style={{ color: "var(--ink-muted)" }}>CFO Quorum Rule</div><div className="mt-0.5 text-base font-bold num-tabular">{vault.config.quorumThreshold}w · {vault.config.timelockSecs}s TTL</div></div>
-          <div className="subtle-panel p-3"><div style={{ color: "var(--ink-muted)" }}>Policy Incidents</div><div className="mt-0.5 text-base font-bold num-tabular">{vault.incidents.length} logged</div></div>
+          <div className="subtle-panel p-3"><div style={{ color: "var(--ink-muted)" }}>Idle-Cash RWA ({rwaPlan.targetAsset})</div><div className="mt-0.5 text-base font-bold num-tabular">{formatUsdCents(rwaPlan.projectedAnnualYieldUsdCents)}/yr est.</div></div>
         </div>
 
+        {scope === "group" && (
+          <div className="space-y-2">
+            <div className="font-semibold text-sm">Consolidated Multi-Entity Balance Summary ({group.loadedCount} Loaded Entities)</div>
+            <table className="w-full text-left border-collapse">
+              <thead><tr style={{ color: "var(--ink-muted)" }}><th className="py-1.5 pr-3">Entity / Vault</th><th className="py-1.5 pr-3">Network</th><th className="py-1.5 pr-3">XLM / USDC</th><th className="py-1.5 text-right">NAV (USD / EUR)</th></tr></thead>
+              <tbody>
+                {group.rows.map((r) => (
+                  <tr key={`${r.network}-${r.vaultId}`} className="border-t" style={{ borderColor: "var(--border-hairline)" }}>
+                    <td className="py-2 pr-3 font-medium">{r.name} <span className="code-addr" style={{ color: "var(--ink-muted)" }}>({shortenAddr(r.vaultId, 4, 4)})</span></td>
+                    <td className="py-2 pr-3 uppercase">{r.network}</td>
+                    <td className="py-2 pr-3 num-tabular">{formatTokens(r.xlmStroops)} / {formatTokens(r.usdcStroops)}</td>
+                    <td className="py-2 text-right font-semibold num-tabular">{formatUsdCents(r.navUsdCents)}{r.navEurCents !== null ? ` (${formatEurCents(r.navEurCents)})` : ""}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
         <div className="space-y-2">
-          <div className="font-semibold text-sm">1. Department Balance Sheet (CAP-84 Muxed Sub-Accounts)</div>
+          <div className="font-semibold text-sm">Department Balance Sheet &amp; Budget Variance (CAP-84)</div>
           <table className="w-full text-left border-collapse">
             <thead>
               <tr style={{ color: "var(--ink-muted)" }}>
-                <th className="py-1.5 pr-3">Lane</th><th className="py-1.5 pr-3">XLM Balance</th>
-                <th className="py-1.5 pr-3">USDC Balance</th><th className="py-1.5 text-right">Status / Daily Cap</th>
+                <th className="py-1.5 pr-3">Lane</th><th className="py-1.5 pr-3">Committed Spend</th>
+                <th className="py-1.5 pr-3">Monthly Budget</th><th className="py-1.5 text-right">Variance (%)</th>
               </tr>
             </thead>
             <tbody>
-              {vault.lanes.map((l) => (
-                <tr key={l.laneId} className="border-t" style={{ borderColor: "var(--border-hairline)" }}>
-                  <td className="py-2 pr-3 font-medium">#{l.laneId} {l.label}</td>
-                  <td className="py-2 pr-3 num-tabular">{formatTokens(l.xlmBalanceStroops)} XLM</td>
-                  <td className="py-2 pr-3 num-tabular">{formatTokens(l.usdcBalanceStroops)} USDC</td>
-                  <td className="py-2 text-right num-tabular">{l.frozen ? "FROZEN" : "ACTIVE"} · {formatUsdCents(l.dailyCapUsdCents)}/d</td>
+              {budgetRows.map((b) => (
+                <tr key={b.laneId} className="border-t" style={{ borderColor: "var(--border-hairline)" }}>
+                  <td className="py-2 pr-3 font-medium">#{b.laneId} {b.label}</td>
+                  <td className="py-2 pr-3 num-tabular">{formatUsdCents(b.committedTotalUsdCents)}</td>
+                  <td className="py-2 pr-3 num-tabular">{formatUsdCents(b.monthlyBudgetUsdCents)}</td>
+                  <td className="py-2 text-right font-semibold num-tabular">{formatUsdCents(b.varianceUsdCents)} ({b.utilizationPct}%)</td>
                 </tr>
               ))}
             </tbody>
@@ -66,9 +124,9 @@ export function BoardReportModal({
         </div>
 
         <div className="subtle-panel p-3.5 space-y-1.5">
-          <div className="font-semibold inline-flex items-center gap-1.5"><ShieldCheck className="h-4 w-4" style={{ color: "var(--accent-ok)" }} /> Cryptographic Custody &amp; Formal Invariant Attestation</div>
+          <div className="font-semibold inline-flex items-center gap-1.5"><ShieldCheck className="h-4 w-4" style={{ color: "var(--accent-ok)" }} /> RWA Idle-Cash &amp; Cryptographic Custody Attestation</div>
           <p style={{ color: "var(--ink-secondary)" }}>
-            Enforced by audited Soroban contract <code>VellumVault</code> (WASM SHA-256 <code>f54de04ef2ce...97c5d</code>, <code>IMP-1..14</code> verified via 1,000-case proptest) with NIST FIPS-204 ML-DSA-65 root key <code className="code-addr">{vault.config.cfoPqPkHashHex.slice(0, 16)}...</code>.
+            Idle USDC above {rwaPlan.operatingBufferDays}d buffer: <strong>{formatUsdCents(rwaPlan.sweepableIdleUsdCents)}</strong> ({rwaPlan.issuerLabel} @ {rwaPlan.referenceApyPct}% ref = <strong>{formatUsdCents(rwaPlan.projectedAnnualYieldUsdCents)}/yr</strong>). Enforced by Soroban <code>VellumVault</code> (WASM <code className="code-addr break-all">{(vault.wasmHashHex ?? "f54de04ef2ce97c5d").slice(0, 16)}...</code>, ML-DSA-65 root <code className="code-addr break-all">{vault.config.cfoPqPkHashHex.slice(0, 16)}...</code>).
           </p>
         </div>
 

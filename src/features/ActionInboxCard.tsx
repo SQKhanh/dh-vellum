@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { ArrowRight, CheckCircle2, Inbox } from "lucide-react";
 import { deriveActionInboxItems, type InboxRole } from "@/domain/actionInbox";
 import type { ApBillItem } from "@/domain/apPayroll";
+import { BUDGETS_UPDATED_EVENT, computeDepartmentBudgets, loadDepartmentBudgets } from "@/domain/budgets";
 import type { VaultState } from "@/domain/types";
 import { AP_STORE_UPDATED_EVENT, defaultApStore } from "@/services/apStoreService";
 import type { AppTab } from "./CommandHeader";
@@ -15,14 +16,23 @@ export function ActionInboxCard({
   vault: VaultState; activeRole: InboxRole; onJump: (tab: AppTab) => void;
 }) {
   const [apBills, setApBills] = useState<ApBillItem[]>(() => defaultApStore().listApBills(vault.vaultId));
+  const [budgetsMap, setBudgetsMap] = useState<Record<number, number>>(() => loadDepartmentBudgets(vault.vaultId));
   useEffect(() => {
-    const sync = () => setApBills(defaultApStore().listApBills(vault.vaultId));
+    const sync = () => {
+      setApBills(defaultApStore().listApBills(vault.vaultId));
+      setBudgetsMap(loadDepartmentBudgets(vault.vaultId));
+    };
     sync();
     window.addEventListener(AP_STORE_UPDATED_EVENT, sync);
-    return () => window.removeEventListener(AP_STORE_UPDATED_EVENT, sync);
+    window.addEventListener(BUDGETS_UPDATED_EVENT, sync);
+    return () => {
+      window.removeEventListener(AP_STORE_UPDATED_EVENT, sync);
+      window.removeEventListener(BUDGETS_UPDATED_EVENT, sync);
+    };
   }, [vault.vaultId]);
 
-  const items = deriveActionInboxItems(vault, activeRole, vault.ledger.closeTimeSec, apBills);
+  const budgetRows = computeDepartmentBudgets(vault, budgetsMap, apBills);
+  const items = deriveActionInboxItems(vault, activeRole, vault.ledger.closeTimeSec, apBills, budgetRows);
   const roleLabel = activeRole === "cfo" ? "CFO" : activeRole === "proposer" ? "Proposer" : activeRole === "delegate" ? "Delegate" : "Auditor";
 
   return (

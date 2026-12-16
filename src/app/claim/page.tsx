@@ -28,7 +28,10 @@ function ClaimPortalInner() {
 
   const scan = useCallback(async (addr = targetAddr) => {
     const clean = addr.trim();
-    if (!/^G[A-Z2-7]{55}$/.test(clean)) return;
+    if (!/^G[A-Z2-7]{55}$/.test(clean)) {
+      setStatusMsg({ text: "Enter a valid 56-character Stellar G... address.", tone: "error" });
+      return;
+    }
     setBusy("scan");
     try {
       const [r, c] = await Promise.all([scanRecipientReadiness(clean, net), loadClaimableBalances(clean, net)]);

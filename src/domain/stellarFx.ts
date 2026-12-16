@@ -1,16 +1,17 @@
 import { formatUsdCents, stroopsToUsdCentsCeil } from "./policyMath";
-import type { AssetCode, VaultState } from "./types";
+import type { FxAssetCode, VaultState } from "./types";
 
 export interface SdexQuoteResult {
   quoteMode: "exact_send" | "exact_receive";
-  fromAsset: AssetCode;
-  toAsset: AssetCode;
+  fromAsset: FxAssetCode;
+  toAsset: FxAssetCode;
   sendAmount: string;
   receiveAmount: string;
   effectiveRate: number;
   oracleMidRate: number;
   slippageBps: number;
   oraclePremiumPct?: number;
+  quoteSourceLabel?: string;
   hopCount: number;
   sourcePathCount: number;
   network: "testnet" | "mainnet";

@@ -1,13 +1,18 @@
 "use client";
 
+import { useEffect, useMemo, useState } from "react";
 import type { InboxRole } from "@/domain/actionInbox";
 import { formatTokens, formatUsdCents, stroopsToUsdCentsCeil } from "@/domain/policyMath";
-import type { DeficitRebalanceSuggestion, MacroStressInput } from "@/domain/runwayEngine";
+import { deriveRunwaySnapshot, type DeficitRebalanceSuggestion, type MacroStressInput } from "@/domain/runwayEngine";
+import { formatEurCents } from "@/domain/rwaYieldLab";
 import type { VaultState } from "@/domain/types";
+import { defaultApStore } from "@/services/apStoreService";
+import { loadLiveEurRate } from "@/services/stellarFxService";
 import { ActionInboxCard } from "./ActionInboxCard";
 import type { AppTab } from "./CommandHeader";
 import { OverviewLaneList } from "./OverviewLaneList";
 import { RunwayLabCard } from "./RunwayLabCard";
+import { RwaYieldLabCard } from "./RwaYieldLabCard";
 import { PanelErrorBoundary } from "./shared/PanelErrorBoundary";
 import { Panel, StatusLabel, formatUtcMillis } from "./shared/StatusHelpers";
 import { TreasuryAnalyticsPanel } from "./TreasuryAnalyticsPanel";
@@ -18,6 +23,14 @@ export function OverviewPanel({
   vault: VaultState; activeRole: InboxRole; externalMacro?: MacroStressInput | null;
   onOpenTab: (t: AppTab) => void; onStageRebalance: (s: DeficitRebalanceSuggestion) => void;
 }) {
+  const [eurPerUsd, setEurPerUsd] = useState<number | null>(null);
+  useEffect(() => {
+    void loadLiveEurRate().then((r) => { if (r) setEurPerUsd(r.eurPerUsd); }).catch(() => {});
+  }, []);
+  const runwaySnap = useMemo(
+    () => deriveRunwaySnapshot(vault, externalMacro ?? undefined, defaultApStore().listRecurringTemplates(vault)),
+    [vault, externalMacro],
+  );
   const xP = BigInt(Math.max(vault.xlmOracle.conservativeMicro, 0));
   const uP = BigInt(Math.max(vault.usdcOracle.conservativeMicro, 0));
   const totalUsd = xP > 0n ? stroopsToUsdCentsCeil(BigInt(vault.totalAllocXlmStroops), xP) + stroopsToUsdCentsCeil(BigInt(vault.totalAllocUsdcStroops), uP) : 0;
@@ -37,7 +50,10 @@ export function OverviewPanel({
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div className="surface-panel p-4 space-y-1">
           <div className="text-xs" style={{ color: "var(--ink-secondary)" }}>Allocated Multi-Lane Reserve</div>
-          <div className="text-xl font-bold num-tabular">{formatUsdCents(totalUsd)}</div>
+          <div className="text-xl font-bold num-tabular">
+            {formatUsdCents(totalUsd)}
+            {eurPerUsd !== null && <span className="ml-2 text-xs font-medium" style={{ color: "var(--ink-muted)" }}>({formatEurCents(Math.round(totalUsd * eurPerUsd))})</span>}
+          </div>
           <div className="text-xs num-tabular" style={{ color: "var(--ink-muted)" }}>{formatTokens(vault.totalAllocXlmStroops)} XLM · {formatTokens(vault.totalAllocUsdcStroops)} USDC</div>
         </div>
         <div className="surface-panel p-4 space-y-1">
@@ -67,6 +83,10 @@ export function OverviewPanel({
 
       <PanelErrorBoundary panelName="Runway & Macro Lab">
         <RunwayLabCard vault={vault} externalMacro={externalMacro} onStageRebalance={onStageRebalance} />
+      </PanelErrorBoundary>
+
+      <PanelErrorBoundary panelName="Stellar RWA Yield Lab">
+        <RwaYieldLabCard vault={vault} runway={runwaySnap} />
       </PanelErrorBoundary>
 
       <div className="grid gap-5 lg:grid-cols-2">

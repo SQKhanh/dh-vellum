@@ -193,7 +193,7 @@ async function fetchFreshVaultState(vaultId: string, network: "testnet" | "mainn
 
   const isShowcase = network === "testnet" && vaultId === deployment.showcaseVaultId;
   const state: VaultState = {
-    vaultId, isShowcase,
+    vaultId, wasmHashHex: inst.wasmHashHex, isShowcase,
     config: {
       cfoPqPkHashHex: toHex(cfgRaw.cfo_pq_pk_hash), cfoPasskeyPkHex: cfgRaw.cfo_passkey_pk ? toHex(cfgRaw.cfo_passkey_pk) : null,
       webauthnRpIdHashHex: cfgRaw.webauthn_rp_id_hash ? toHex(cfgRaw.webauthn_rp_id_hash) : null,

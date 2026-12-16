@@ -7,6 +7,7 @@ import { runTreasuryCommand, type CommandExecution } from "@/domain/commandEngin
 import { deriveRunwaySnapshot } from "@/domain/runwayEngine";
 import type { SavedVaultEntity } from "@/domain/storageAdapter";
 import type { VaultState } from "@/domain/types";
+import { defaultApStore } from "@/services/apStoreService";
 
 export function CommandPaletteModal({
   open, vault, readOnlyInspect = false, savedVaults = [], apBills = [], onClose, onExecute,
@@ -20,7 +21,10 @@ export function CommandPaletteModal({
 
   const runway = useMemo(() => {
     if (!open) return null;
-    try { return deriveRunwaySnapshot(vault); } catch { return null; }
+    try {
+      const templates = defaultApStore().listRecurringTemplates(vault);
+      return deriveRunwaySnapshot(vault, undefined, templates);
+    } catch { return null; }
   }, [open, vault]);
   const results = useMemo(() => {
     if (!open || !runway) return [];

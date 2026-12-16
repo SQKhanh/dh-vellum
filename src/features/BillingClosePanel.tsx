@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { ApBillItem } from "@/domain/apPayroll";
 import type { ArInvoicePayload } from "@/domain/invoicePortal";
 import type { BatchDraftRow } from "@/domain/policyMath";
+import type { SavedVaultEntity } from "@/domain/storageAdapter";
 import type { AssetCode, VaultState } from "@/domain/types";
 import { defaultApStore } from "@/services/apStoreService";
 import { ApRecurringCard } from "./ApRecurringCard";
@@ -12,9 +13,10 @@ import { CloseAndReconcileCard } from "./CloseAndReconcileCard";
 import { PanelErrorBoundary } from "./shared/PanelErrorBoundary";
 
 export function BillingClosePanel({
-  vault, openBoardKey = 0, onStageBatch, onStageSingle, onToast,
+  vault, allEntities, openBoardKey = 0, onStageBatch, onStageSingle, onToast,
 }: {
   vault: VaultState;
+  allEntities?: Array<{ entity: SavedVaultEntity; vault: VaultState | null }>;
   openBoardKey?: number;
   onStageBatch: (rows: BatchDraftRow[]) => void;
   onStageSingle: (assetCode: AssetCode, amountStr: string) => void;
@@ -32,7 +34,7 @@ export function BillingClosePanel({
         <ApRecurringCard vault={vault} bills={apBills} onBillsChange={setApBills} onStageBatch={onStageBatch} onStageSingle={onStageSingle} onToast={onToast} />
       </PanelErrorBoundary>
       <PanelErrorBoundary panelName="Month-End Close & Reconciliation">
-        <CloseAndReconcileCard vault={vault} arInvoices={arInvoices} apBills={apBills} openBoardKey={openBoardKey} onToast={onToast} />
+        <CloseAndReconcileCard vault={vault} arInvoices={arInvoices} apBills={apBills} allEntities={allEntities} openBoardKey={openBoardKey} onToast={onToast} />
       </PanelErrorBoundary>
     </div>
   );

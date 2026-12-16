@@ -26,7 +26,7 @@ export type ClearSignGovAction =
   | { type: "SetAuditor"; auditor: string }
   | { type: "RotateCfoPqHash"; hash: Uint8Array }
   | { type: "SetCfoPasskey"; pk: Uint8Array | null; requireUv?: boolean }
-  | { type: "UpsertCfoSigner"; input: { kind: number; weight: number; active: boolean; addr: string | null } }
+  | { type: "UpsertCfoSigner"; input: { signerHash?: Uint8Array; kind: number; weight: number; active: boolean; addr: string | null } }
   | { type: "RemoveCfoSigner"; signerHash: Uint8Array }
   | { type: "SetQuorumThreshold"; threshold: number }
   | { type: "SetWebAuthnPolicy"; requireUv: boolean }
@@ -58,7 +58,7 @@ export function deriveRebalanceClearSign(
     summary: `Move ${amountStr} ${assetCode} atomically from #${from.laneId} ${from.label} to #${to.laneId} ${to.label} inside VellumVault.`,
     rows: [
       { field: `#${from.laneId} ${from.label} (${assetCode})`, before: formatTokens(fBal.toString()), after: sufficient ? formatTokens((fBal - amt).toString()) : "Insufficient balance" },
-      { field: `#${to.laneId} ${to.label} (${assetCode})`, before: formatTokens(tBal.toString()), after: formatTokens((tBal + amt).toString()) },
+      { field: `#${to.laneId} ${to.label} (${assetCode})`, before: formatTokens(tBal.toString()), after: sufficient ? formatTokens((tBal + amt).toString()) : "Blocked (insufficient source)" },
       { field: "Governance Auth", before: `Nonce #${vault.govNonce}`, after: `Nonce #${vault.govNonce + 1} (ML-DSA-65)` },
     ],
     securityNote: sufficient ? "Zero external funds leave the vault; INV-1 solvency holds across all lanes." : `Source lane lacks ${amountStr} ${assetCode}.`,
@@ -144,14 +144,27 @@ export function deriveGovernanceClearSign(vault: VaultState, action: ClearSignGo
       securityNote: "Assigns deterministic W... muxed deposit routing on Testnet.", tone: "ok",
     };
   }
+  const hexOf = (b?: Uint8Array) => (b ? Array.from(b).map((x) => x.toString(16).padStart(2, "0")).join("") : "");
+  const activeBefore = vault.cfoSigners.filter((s) => s.active).length;
+  const upsertDetail = (() => {
+    if (action.type !== "UpsertCfoSigner") return null;
+    const hHex = hexOf(action.input.signerHash);
+    const existing = vault.cfoSigners.find((s) => (hHex && s.signerHashHex === hHex) || (action.input.addr && s.addr === action.input.addr));
+    const delta = existing
+      ? (action.input.active === existing.active ? 0 : action.input.active ? 1 : -1)
+      : (action.input.active ? 1 : 0);
+    const afterCount = Math.max(0, activeBefore + delta);
+    const verb = existing ? (action.input.active ? "Updated" : "Deactivated") : "Added";
+    return { field: `${verb} Active Signers`, before: `${activeBefore}`, after: `${afterCount} (w=${action.input.weight}${action.input.active ? "" : ", inactive"})` };
+  })();
   const detailMap: Record<string, ClearSignDiffRow> = {
     SetProposer: { field: "Dedicated Proposer", before: shortenAddr(vault.config.proposer, 6, 6), after: shortenAddr(String((action as { proposer?: string }).proposer ?? ""), 6, 6) },
     SetAuditor: { field: "Read-Only Auditor", before: shortenAddr(vault.config.auditor, 6, 6), after: shortenAddr(String((action as { auditor?: string }).auditor ?? ""), 6, 6) },
     RotateCfoPqHash: { field: "Root ML-DSA-65 Hash", before: `${vault.config.cfoPqPkHashHex.slice(0, 12)}...`, after: "New 32B FIPS-204 Hash" },
     SetWebAuthnPolicy: { field: "WebAuthn Biometric UV", before: vault.config.requireWebauthnUv ? "REQUIRED" : "FLEXIBLE", after: (action as { requireUv?: boolean }).requireUv ? "REQUIRED" : "FLEXIBLE" },
     SetCfoPasskey: { field: "Hardware Passkey", before: vault.config.cfoPasskeyPkHex ? "Enrolled" : "Unbound", after: "Updated P-256 Key" },
-    UpsertCfoSigner: { field: "Active Signers", before: `${vault.cfoSigners.filter((s) => s.active).length}`, after: `${vault.cfoSigners.filter((s) => s.active).length + 1} (w+${(action as { input?: { weight?: number } }).input?.weight ?? 1})` },
-    RemoveCfoSigner: { field: "Active Signers", before: `${vault.cfoSigners.filter((s) => s.active).length}`, after: `${Math.max(1, vault.cfoSigners.filter((s) => s.active).length - 1)}` },
+    UpsertCfoSigner: upsertDetail ?? { field: "Active Signers", before: `${activeBefore}`, after: `${activeBefore}` },
+    RemoveCfoSigner: { field: "Active Signers", before: `${activeBefore}`, after: `${Math.max(1, activeBefore - 1)}` },
   };
   return {
     title: `Clear-Sign Governance Mutation: ${action.type}`,
