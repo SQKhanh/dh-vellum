@@ -29,8 +29,8 @@ export function GovernancePanel({
     setBusy(key);
     try {
       const r = await submitGovernAction({ vaultId: vault.vaultId, nonce: vault.govNonce, currentLedger: vault.ledger.sequence, action, cfoPq: signers.cfoPq });
-      onToast(`${label} confirmed (${r.hash.slice(0, 10)}...)`, "ok");
       await onRefresh();
+      onToast(`${label} confirmed (${r.hash.slice(0, 10)}...)`, "ok");
     } catch (e) {
       onToast(formatContractErrorMessage(e instanceof Error ? e.message : String(e)), "error");
     } finally {
@@ -42,8 +42,8 @@ export function GovernancePanel({
     setBusy("ttl");
     try {
       const r = await submitBumpTtl(vault.vaultId, vault.lanes.map((l) => l.laneId), vault.disbursements.map((d) => d.id));
-      onToast(`Extended Soroban ledger TTLs (${r.hash.slice(0, 10)}...)`, "ok");
       await onRefresh();
+      onToast(`Extended Soroban ledger TTLs (${r.hash.slice(0, 10)}...)`, "ok");
     } catch (e) {
       onToast(formatContractErrorMessage(e instanceof Error ? e.message : String(e)), "error");
     } finally {

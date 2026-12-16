@@ -40,9 +40,9 @@ export async function getSandboxSponsor(minXlm = 50): Promise<Keypair> {
 
 export { fetchAccountBalances };
 
-export async function prepareTxWithSponsor(op: xdr.Operation, sourcePublicKey?: string) {
+export async function prepareTxWithSponsor(op: xdr.Operation, sourcePublicKey?: string, explicitSponsor?: Keypair) {
   const server = getRpcServer();
-  const sponsor = await getSandboxSponsor(20);
+  const sponsor = explicitSponsor ?? (await getSandboxSponsor(20));
   if (sourcePublicKey !== undefined) {
     if (!StrKey.isValidEd25519PublicKey(sourcePublicKey)) throw new HttpGuardError(400, "Invalid sourcePublicKey");
     if (sourcePublicKey === sponsor.publicKey()) throw new HttpGuardError(403, "Source public key cannot match sponsor");
@@ -54,9 +54,9 @@ export async function prepareTxWithSponsor(op: xdr.Operation, sourcePublicKey?: 
   return { txXdrBase64: rpc.assembleTransaction(built, sim).build().toXDR(), latestLedger: latest.sequence, sponsorPublicKey: sponsor.publicKey() };
 }
 
-export async function submitAndConfirmTx(tx: Transaction, signWithSponsor: boolean): Promise<{ hash: string; returnValue: unknown }> {
+export async function submitAndConfirmTx(tx: Transaction, signWithSponsor: boolean, explicitSponsor?: Keypair): Promise<{ hash: string; returnValue: unknown }> {
   const server = getRpcServer();
-  if (signWithSponsor) tx.sign(await getSandboxSponsor(10));
+  if (signWithSponsor) tx.sign(explicitSponsor ?? (await getSandboxSponsor(10)));
   const sent = await server.sendTransaction(tx);
   if (sent.status === "ERROR") throw new HttpGuardError(400, "Transaction submission rejected by Soroban RPC");
   for (let i = 0; i < 30; i++) {

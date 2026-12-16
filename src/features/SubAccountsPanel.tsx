@@ -32,8 +32,8 @@ export function SubAccountsPanel({
     setBusy(key);
     try {
       const r = await fn();
-      onToast(`${label} confirmed (${r.hash.slice(0, 10)}...)`, "ok");
       await onRefresh();
+      onToast(`${label} confirmed (${r.hash.slice(0, 10)}...)`, "ok");
     } catch (e) {
       onToast(formatContractErrorMessage(e instanceof Error ? e.message : String(e)), "error");
     } finally {
@@ -74,27 +74,11 @@ export function SubAccountsPanel({
       <div className="grid gap-5 lg:grid-cols-2">
         <Panel title="Deposit to CAP-84 Muxed Sub-Account" subtitle="Credits W... muxed ledger balance directly in 1 atomic Soroban invocation.">
           <div className="grid gap-3 sm:grid-cols-3 text-xs">
-            <label className="space-y-1 font-medium">
-              <span>Target Lane</span>
-              <select value={depLane} onChange={(e) => setDepLane(Number(e.target.value))} className="field-input min-h-[44px] w-full px-2.5">
-                {vault.lanes.map((l) => <option key={l.laneId} value={l.laneId}>#{l.laneId} {l.label}</option>)}
-              </select>
-            </label>
-            <label className="space-y-1 font-medium">
-              <span>Asset</span>
-              <select value={depAsset} onChange={(e) => setDepAsset(e.target.value as AssetCode)} className="field-input min-h-[44px] w-full px-2.5">
-                <option value="XLM">XLM</option>
-                <option value="USDC">USDC</option>
-              </select>
-            </label>
-            <label className="space-y-1 font-medium">
-              <span>Amount</span>
-              <input value={depAmt} onChange={(e) => setDepAmt(e.target.value)} className="field-input num-tabular min-h-[44px] w-full px-2.5" />
-            </label>
+            <label className="space-y-1 font-medium"><span>Target Lane</span><select value={depLane} onChange={(e) => setDepLane(Number(e.target.value))} className="field-input min-h-[44px] w-full px-2.5">{vault.lanes.map((l) => <option key={l.laneId} value={l.laneId}>#{l.laneId} {l.label}</option>)}</select></label>
+            <label className="space-y-1 font-medium"><span>Asset</span><select value={depAsset} onChange={(e) => setDepAsset(e.target.value as AssetCode)} className="field-input min-h-[44px] w-full px-2.5"><option value="XLM">XLM</option><option value="USDC">USDC</option></select></label>
+            <label className="space-y-1 font-medium"><span>Amount</span><input value={depAmt} onChange={(e) => setDepAmt(e.target.value)} className="field-input num-tabular min-h-[44px] w-full px-2.5" /></label>
           </div>
-          <button type="button" disabled={!canDeposit || busy !== null} onClick={handleDeposit} className="btn-primary min-h-[44px] px-4 text-xs font-medium disabled:opacity-45">
-            {busy === "dep" ? "Depositing..." : "Fund Muxed W... Address"}
-          </button>
+          <button type="button" disabled={!canDeposit || busy !== null} onClick={handleDeposit} className="btn-primary min-h-[44px] px-4 text-xs font-medium disabled:opacity-45">{busy === "dep" ? "Depositing..." : "Fund Muxed W... Address"}</button>
         </Panel>
 
         <Panel title="Provision New Department Sub-Account" subtitle="Mints a new segregated CAP-84 department policy under CFO ML-DSA-65.">
@@ -103,16 +87,15 @@ export function SubAccountsPanel({
             <label className="space-y-1 font-medium"><span>Single Cap ($)</span><input value={newSingleUsd} onChange={(e) => setNewSingleUsd(e.target.value)} className="field-input num-tabular min-h-[44px] w-full px-2.5" /></label>
             <label className="space-y-1 font-medium"><span>Daily Cap ($)</span><input value={newDailyUsd} onChange={(e) => setNewDailyUsd(e.target.value)} className="field-input num-tabular min-h-[44px] w-full px-2.5" /></label>
           </div>
-          <button type="button" disabled={!canCfoWrite || busy !== null} onClick={handleCreateLane} className="btn-secondary min-h-[44px] px-4 text-xs font-medium disabled:opacity-45">
-            {busy === "create" ? "Provisioning..." : "Create Sub-Account (ML-DSA-65)"}
-          </button>
+          <button type="button" disabled={!canCfoWrite || busy !== null} onClick={handleCreateLane} className="btn-secondary min-h-[44px] px-4 text-xs font-medium disabled:opacity-45">{busy === "create" ? "Provisioning..." : "Create Sub-Account (ML-DSA-65)"}</button>
         </Panel>
       </div>
 
       <SubAccountCards
         vault={vault} canCfoWrite={canCfoWrite} busy={busy}
         onToggleFreeze={(id, frz) => signers && void exec(`frz-${id}`, () => submitGovernAction({ vaultId: vault.vaultId, nonce: vault.govNonce, currentLedger: vault.ledger.sequence, cfoPq: signers.cfoPq, action: { type: "SetLaneFrozen", laneId: id, frozen: frz } }), `${frz ? "Froze" : "Unfroze"} Lane #${id}`)}
-        onAddAllowlist={(id, addr) => signers && void exec(`alw-${id}`, () => submitGovernAction({ vaultId: vault.vaultId, nonce: vault.govNonce, currentLedger: vault.ledger.sequence, cfoPq: signers.cfoPq, action: { type: "SetAllowedRecipient", laneId: id, addr, allowed: true } }), `Updated Allowlist #${id}`)}
+        onSetAllowlist={(id, addr, allowed) => signers && void exec(`alw-${id}`, () => submitGovernAction({ vaultId: vault.vaultId, nonce: vault.govNonce, currentLedger: vault.ledger.sequence, cfoPq: signers.cfoPq, action: { type: "SetAllowedRecipient", laneId: id, addr, allowed } }), `${allowed ? "Added" : "Removed"} Allowlist #${id}`)}
+        onUpdatePolicy={(cfg) => signers && void exec(`pol-${cfg.laneId}`, () => submitGovernAction({ vaultId: vault.vaultId, nonce: vault.govNonce, currentLedger: vault.ledger.sequence, cfoPq: signers.cfoPq, action: { type: "UpdateLanePolicy", cfg } }), `Updated Policy #${cfg.laneId}`)}
       />
 
       <RebalanceLanesCard

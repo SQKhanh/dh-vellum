@@ -37,13 +37,13 @@ export function TransfersPanel({
 
   const canWriteSandbox = Boolean(signers && !vault.isShowcase);
   const isCfo = activeRole === "cfo";
+  const canPropose = canWriteSandbox && (activeRole === "proposer" || isCfo);
   const hasHardwareCosigner = Boolean((signers?.cosigner || freighterAddr) && !vault.isShowcase);
-  const canFastDelegate = (canWriteSandbox || Boolean(freighterAddr && !vault.isShowcase)) && activeRole !== "auditor";
+  const canFastDelegate = (canWriteSandbox || Boolean(freighterAddr && !vault.isShowcase)) && activeRole === "delegate";
 
   const delegateSecretForLane = () => {
-    if (!signers || !activeLane) return undefined;
+    if (!signers || !activeLane || activeRole !== "delegate") return undefined;
     if (activeLane.delegate === signers.delegate2.publicKey) return signers.delegate2.secret;
-    if (activeLane.delegate === signers.delegate1.publicKey) return signers.delegate1.secret;
     return signers.delegate1.secret;
   };
 
@@ -64,8 +64,8 @@ export function TransfersPanel({
     setBusy(key);
     try {
       const r = await fn();
-      onToast(`${label} confirmed (TX ${r.hash.slice(0, 10)}...)`, "ok");
       await onRefresh();
+      onToast(`${label} confirmed (TX ${r.hash.slice(0, 10)}...)`, "ok");
     } catch (e) {
       onToast(formatContractErrorMessage(e instanceof Error ? e.message : String(e)), "error");
     } finally {
@@ -74,20 +74,20 @@ export function TransfersPanel({
   };
 
   const handleFast = () => {
-    if (!activeLane) return;
+    if (!activeLane || !canFastDelegate) return;
     const canonicalMetaJson = canonicalInvoiceString({ invoiceRef, department: activeLane.label, vendor: toAddr, asset: assetCode, amount: amountStr, memo });
     void runAction("fast", async () => {
       await rememberInvoiceMetadata(canonicalMetaJson, { invoiceRef, department: activeLane.label, vendor: toAddr, asset: assetCode, amount: amountStr, memo });
       return submitDelegateFastTransfer({
         vaultId: vault.vaultId, laneId: activeLane.laneId, assetAddress: assetCode === "USDC" ? vault.config.usdcSac : vault.config.xlmSac,
         to: toAddr, amountStroops: tokensToStroops(amountStr), canonicalMetaJson,
-        delegateSecret: delegateSecretForLane(), freighterAddr: activeRole === "delegate" ? freighterAddr : null,
+        delegateSecret: delegateSecretForLane(), freighterAddr,
       });
     }, "Fast Path payout");
   };
 
   const handleCreateProposal = () => {
-    if (!activeLane || !signers) return;
+    if (!activeLane || !signers || !canPropose) return;
     const manifestJson = canonicalInvoiceString({ invoiceRef, department: activeLane.label, vendor: toAddr, asset: assetCode, amount: amountStr, memo });
     void runAction("prop", async () => {
       await rememberInvoiceMetadata(manifestJson, { invoiceRef, department: activeLane.label, vendor: toAddr, asset: assetCode, amount: amountStr, memo });
@@ -100,7 +100,7 @@ export function TransfersPanel({
   };
 
   const handleCreateBatch = () => {
-    if (!signers || !batchPreFlight.valid) return;
+    if (!signers || !batchPreFlight.valid || !canPropose) return;
     const manifestJson = JSON.stringify({ kind: "batch", count: batchPreFlight.resolvedItems.length, totalUsdCents: batchPreFlight.totalUsdCents, createdAt: Date.now() });
     void runAction("batch", () => submitCreateDisbursement({
       vaultId: vault.vaultId,
@@ -114,7 +114,7 @@ export function TransfersPanel({
       <div className="grid gap-5 lg:grid-cols-2">
         <SingleTransferCard
           vault={vault} activeLane={activeLane} laneId={laneId} assetCode={assetCode} toAddr={toAddr} amountStr={amountStr}
-          invoiceRef={invoiceRef} memo={memo} activeRole={activeRole} canWriteSandbox={canWriteSandbox} canFastDelegate={canFastDelegate}
+          invoiceRef={invoiceRef} memo={memo} canPropose={canPropose} canFastDelegate={canFastDelegate}
           busy={busy} preFlight={preFlight}
           onChangeLane={(id) => { setLaneId(id); const l = vault.lanes.find((x) => x.laneId === id); if (l?.allowedRecipients[0]) setToAddr(l.allowedRecipients[0]); }}
           onChangeAsset={setAssetCode} onChangeTo={setToAddr} onChangeAmount={setAmountStr}
@@ -125,8 +125,8 @@ export function TransfersPanel({
 
       <div className="grid gap-5 lg:grid-cols-2">
         <BatchPayrollCard
-          vault={vault} rows={batchRows} batchPreFlight={batchPreFlight} activeRole={activeRole}
-          canWriteSandbox={canWriteSandbox} busy={busy} onChangeRows={setBatchRows}
+          vault={vault} rows={batchRows} batchPreFlight={batchPreFlight} canPropose={canPropose}
+          busy={busy} onChangeRows={setBatchRows}
           onSubmitBatch={handleCreateBatch} onNotifyError={(m) => onToast(m, "error")}
         />
         <PreFlightPanel mode="batch" batch={batchPreFlight} />
@@ -138,6 +138,7 @@ export function TransfersPanel({
         onApprove={(id, mode: ApprovalAuthMode) => signers && void runAction(`${vault.disbursements.find((x) => x.id === id)?.items.length === 1 ? "p" : "b"}-${mode === "secp256r1" ? "passkey" : mode === "address" ? "addr" : mode === "ml_dsa_65" ? "pq" : "webauthn"}-${id}`, () => submitApproveDisbursement({ vaultId: vault.vaultId, disbursementId: id, currentLedger: vault.ledger.sequence, authMode: mode, cfoPq: signers.cfoPq, cfoPasskey: signers.cfoPasskey, cfoWebAuthn: signers.cfoWebAuthn, cosigner: signers.cosigner, freighterAddr }), `Approval (${mode})`)}
         onExecute={(id) => void runAction(`${vault.disbursements.find((x) => x.id === id)?.items.length === 1 ? "p" : "b"}-exec-${id}`, () => submitExecuteDisbursement(vault.vaultId, id), `Settlement #${id}`)}
         onCancel={(id) => signers && void runAction(`${vault.disbursements.find((x) => x.id === id)?.items.length === 1 ? "p" : "b"}-cancel-${id}`, () => submitGovernAction({ vaultId: vault.vaultId, nonce: vault.govNonce, currentLedger: vault.ledger.sequence, action: { type: "CancelProposal", proposalId: id }, cfoPq: signers.cfoPq }), `Cancelled #${id}`)}
+        onTimelockExpired={() => void onRefresh()}
       />
 
       <AgentCliCard vault={vault} />

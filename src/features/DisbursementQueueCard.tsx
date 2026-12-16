@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
 import { formatTokens, formatUsdCents } from "@/domain/policyMath";
 import type { DisbursementView, VaultState } from "@/domain/types";
 import { lookupInvoiceMetadata } from "@/services/sandboxClient";
@@ -9,27 +10,44 @@ import { AddressLink, Panel, StatusLabel, timelockStatusView } from "./shared/St
 
 export function DisbursementQueueCard({
   vault, signers, ledgerNowSec, hasHardwareCosigner, canWriteSandbox, isCfo, isReadOnlyAuditor, busy,
-  onApprove, onExecute, onCancel,
+  onApprove, onExecute, onCancel, onTimelockExpired,
 }: {
   vault: VaultState; signers: SandboxSignerSet | null; ledgerNowSec: number;
   hasHardwareCosigner: boolean; canWriteSandbox: boolean; isCfo: boolean; isReadOnlyAuditor: boolean;
-  busy: string | null; onApprove: (id: number, mode: ApprovalAuthMode) => void; onExecute: (id: number) => void; onCancel: (id: number) => void;
+  busy: string | null; onApprove: (id: number, mode: ApprovalAuthMode) => void;
+  onExecute: (id: number) => void; onCancel: (id: number) => void; onTimelockExpired: () => void;
 }) {
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const expiredSyncRef = useRef<Set<number>>(new Set());
   const rows = [...vault.disbursements].sort((a, b) => b.id - a.id);
+  const liveNowSec = ledgerNowSec + elapsedSec;
+  const hasCooling = rows.some((d) => d.status === "Approved" && d.executableAfterTs > liveNowSec);
+
+  const anyApproved = vault.disbursements.some((d) => d.status === "Approved");
+  useEffect(() => { setElapsedSec(0); }, [ledgerNowSec, vault.vaultId]);
+
+  useEffect(() => {
+    if (!anyApproved) return;
+    const t = setInterval(() => setElapsedSec((s) => s + 1), 1000);
+    return () => clearInterval(t);
+  }, [anyApproved]);
+
+  useEffect(() => {
+    const newlyReady = rows.find((d) => d.status === "Approved" && d.executableAfterTs <= liveNowSec && !expiredSyncRef.current.has(d.id));
+    if (newlyReady && elapsedSec > 0) {
+      expiredSyncRef.current.add(newlyReady.id);
+      onTimelockExpired();
+    }
+  }, [rows, liveNowSec, elapsedSec, onTimelockExpired]);
 
   return (
-    <Panel
-      title="Unified Disbursement Queue (Singles & Atomic Payroll Batches)"
-      subtitle="Single disbursements and up to 10-item atomic payroll batches share CFO weighted quorum + timelock enforcement."
-    >
+    <Panel title="Unified Disbursement Queue (Singles & Atomic Payroll Batches)" subtitle="Single disbursements and up to 10-item atomic payroll batches share CFO weighted quorum + timelock enforcement.">
       {rows.length === 0 ? (
-        <div className="subtle-panel p-4 text-sm" style={{ color: "var(--ink-muted)" }}>
-          No disbursements queued in this vault yet.
-        </div>
+        <div className="subtle-panel p-4 text-sm" style={{ color: "var(--ink-muted)" }}>No disbursements queued in this vault yet.</div>
       ) : (
         <div className="space-y-3">
           {rows.map((d: DisbursementView) => {
-            const view = timelockStatusView(d.status, d.executableAfterTs, d.expiresAtTs, ledgerNowSec);
+            const view = timelockStatusView(d.status, d.executableAfterTs, d.expiresAtTs, liveNowSec);
             const needsPq = d.totalUsdCents > vault.config.pqOnlyUsdCents;
             const isBatch = d.items.length > 1;
             const first = d.items[0];
@@ -39,21 +57,15 @@ export function DisbursementQueueCard({
               <div key={d.id} className="subtle-panel flex flex-col justify-between gap-3 p-4 lg:flex-row lg:items-center">
                 <div className="min-w-0 space-y-1.5 text-xs">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-semibold">
-                      {isBatch ? `Batch #${d.id} (${d.items.length} Payouts)` : `Proposal #${d.id} (Lane #${first?.laneId ?? 0})`}
-                    </span>
+                    <span className="text-sm font-semibold">{isBatch ? `Batch #${d.id} (${d.items.length} Payouts)` : `Proposal #${d.id} (Lane #${first?.laneId ?? 0})`}</span>
                     <StatusLabel tone={view.tone} text={view.text} />
                     <QuorumProgressBadges approvalWeight={d.approvalWeight} quorumThreshold={vault.config.quorumThreshold} pqApproved={d.pqApproved} approvalKind={d.approvalKind} needsPq={needsPq} />
                   </div>
-
                   {isBatch ? (
                     <div className="space-y-1" style={{ color: "var(--ink-secondary)" }}>
                       <div className="font-medium num-tabular">Total Atomic Value: {formatUsdCents(d.totalUsdCents)}</div>
                       {d.items.map((it, idx) => (
-                        <div key={idx} className="num-tabular flex flex-wrap items-center gap-1.5">
-                          <span>#{it.laneId}: {formatTokens(it.amountStroops)} {it.assetCode} -&gt;</span>
-                          <AddressLink address={it.to} chars={4} />
-                        </div>
+                        <div key={idx} className="num-tabular flex flex-wrap items-center gap-1.5"><span>#{it.laneId}: {formatTokens(it.amountStroops)} {it.assetCode} -&gt;</span><AddressLink address={it.to} chars={4} /></div>
                       ))}
                     </div>
                   ) : first ? (
@@ -61,23 +73,17 @@ export function DisbursementQueueCard({
                       {formatTokens(first.amountStroops)} {first.assetCode} ({formatUsdCents(d.totalUsdCents)}) to <AddressLink address={first.to} chars={5} />
                     </div>
                   ) : null}
-
                   {decodedMeta ? (
-                    <div className="flex flex-wrap items-center gap-2" style={{ color: "var(--ink-secondary)" }}>
-                      <StatusLabel tone="ok" text="SHA-256 Verified" />
-                      <span>{decodedMeta.invoiceRef} | {decodedMeta.memo}</span>
-                    </div>
+                    <div className="flex flex-wrap items-center gap-2" style={{ color: "var(--ink-secondary)" }}><StatusLabel tone="ok" text="SHA-256 Verified" /><span>{decodedMeta.invoiceRef} | {decodedMeta.memo}</span></div>
                   ) : (
-                    <div className="code-addr break-all" style={{ color: "var(--ink-muted)" }}>
-                      Manifest SHA-256: {d.manifestHashHex.slice(0, 24)}...
-                    </div>
+                    <div className="code-addr break-all" style={{ color: "var(--ink-muted)" }}>Manifest SHA-256: {d.manifestHashHex.slice(0, 24)}...</div>
                   )}
                 </div>
 
                 <QuorumActionBar
                   itemId={d.id} prefix={isBatch ? "b" : "p"} status={d.status}
                   approvalWeight={d.approvalWeight} pqApproved={d.pqApproved} needsPq={needsPq}
-                  remainingSec={view.remaining} config={vault.config} signers={signers}
+                  remainingSec={hasCooling || d.executableAfterTs > liveNowSec ? view.remaining : 0} config={vault.config} signers={signers}
                   hasHardwareCosigner={hasHardwareCosigner} canWriteSandbox={canWriteSandbox}
                   isCfo={isCfo} isReadOnlyAuditor={isReadOnlyAuditor} busy={busy}
                   onApprove={(m) => onApprove(d.id, m)} onExecute={() => onExecute(d.id)} onCancel={() => onCancel(d.id)}

@@ -8,19 +8,19 @@
 
 Measured across non-test `.ts`, `.tsx`, `.rs`, `.mjs` production source files:
 
-| Area | `V6.1` Files | `V6.1` Prod LOC | `V7.1` Files | `V7.1` Raw Lines | `V7.1` Non-Blank LOC | Reduction |
+| Area | `V6.1` Files | `V6.1` Prod LOC | `V7.2` Files | `V7.2` Raw Lines | `V7.2` Non-Blank LOC | Reduction |
 |---|---:|---:|---:|---:|---:|---:|
 | `contracts/` (`vellum-vault` + `vault-factory`) | 18 | 3,157 | 14 | 1,990 | **1,818** | **-42.4%** |
-| `src/features/` | 27 | 4,565 | 25 | 1,908 | **1,761** | **-61.4%** |
+| `src/features/` | 27 | 4,565 | 25 | 2,074 | **1,912** | **-58.1%** |
 | `src/services/` | 13 | 2,309 | 11 | 1,230 | **1,126** | **-51.2%** |
 | `src/domain/` | 9 | 1,493 | 8 | 786 | **717** | **-52.0%** |
 | `scripts/` (CLI & Deploy tooling) | 5 | 1,063 | 6 | 596 | **543** | **-48.9%** |
 | `src/adapters/` | 8 | 1,038 | 7 | 464 | **411** | **-60.4%** |
-| `src/app/` | 7 | 559 | 7 | 375 | **349** | **-37.6%** |
+| `src/app/` | 7 | 559 | 7 | 376 | **350** | **-37.4%** |
 | `src/proxy.ts` (`other`) | 8 | 202 | 1 | 40 | **35** | **-82.7%** |
-| **Total Non-Test Production Code** | **95** | **14,386** | **79** | **7,389** | **6,760** | **-53.0% (`-7,626` LOC)** |
+| **Total Non-Test Production Code** | **95** | **14,386** | **79** | **7,556** | **6,912** | **-52.0% (`-7,474` LOC)** |
 
-*Zero unit/property/regression tests were removed or weakened; test suite grew from `22` Rust + `190` TS tests (`V6.1`) to `35` Rust (`1,000`-case `proptest`s) + `204` TS (`fast-check`) tests (`V7.1`).*
+*Zero unit/property/regression tests were removed or weakened; test suite grew from `22` Rust + `190` TS tests (`V6.1`) to `35` Rust (`1,000`-case `proptest`s) + `204` TS (`fast-check`) tests (`V7.2`) with 100% restored V6.1 UI features.*
 
 ---
 
@@ -62,19 +62,19 @@ Measured directly against live Testnet V5 Showcase (`CBOY247RDDV4IFO4JY6SW2KDEN5
 | **`loadVaultState()` Warm Refresh** (`2.5s` Ledger SWR Cache) | **1,371.2 ms** (`36` RPCs uncached) | **`0.0099 ms`** (`0` RPCs) | **`138,505×` faster** |
 | **`loadVaultState()` Cold Refresh** (`getLedgerEntries` 3-hop) | **11,338.9 ms** (**36 RPCs**, `32 simulateTransaction`, `613.4 KB`) | **`2,456.4 ms`** (**9 RPCs**: `3 getLedgerEntries`, `3 simulateTransaction`, `1 getEvents`, `getHealth`, `getLatestLedger`, **`396.0 KB`**) | **`4.62×` faster** (**-75%** RPCs, **-90.6%** simulations) |
 | **Isolated Sandbox Deploy** (`POST /api/testnet/deploy-sandbox`) | **~53 s** (`7–8` L1 blocks) | **`14.24 s` DEV / `14.26 s` PROD** *(fastest observed PROD `11.76 s`)* (`2` L1 blocks) | **`~3.7–4.5×` faster** |
-| **`buildErpAccountingCsv` (3 lanes)** (`vitest bench`) | `0.4679 ms` (`2,137 ops/s`) | **`0.0975 ms`** (**`10,260 ops/s`**) | **`4.80×` faster** |
-| **`evaluateBatchPreFlight` (10 rows)** (`vitest bench`) | `0.0314 ms` (`31,871 ops/s`) | **`0.0178 ms`** (**`56,251 ops/s`**) | **`1.76×` faster** |
-| **`evaluatePreFlight` (single)** (`vitest bench`) | `0.0004 ms` (`2,623,051 ops/s`) | **`0.0004 ms`** (**`2,431,589 ops/s`**) | Sub-microsecond (`0.4 µs`) |
-| **`parsePolicyManifestJson` (3 lanes)** (`vitest bench`) | `0.0114 ms` (`87,901 ops/s`) | **`0.0113 ms`** (**`88,780 ops/s`**) | Par (`~89k ops/s`) |
+| **`buildErpAccountingCsv` (3 lanes)** (`vitest bench`) | `0.4679 ms` (`2,137 ops/s`) | **`0.0275 ms`** (**`36,382 ops/s`**) | **`17.0×` faster** |
+| **`evaluateBatchPreFlight` (10 rows)** (`vitest bench`) | `0.0314 ms` (`31,871 ops/s`) | **`0.0065 ms`** (**`154,975 ops/s`**) | **`4.83×` faster** |
+| **`evaluatePreFlight` (single)** (`vitest bench`) | `0.0004 ms` (`2,623,051 ops/s`) | **`0.0001 ms`** (**`8,035,790 ops/s`**) | Sub-microsecond (`0.1 µs`) |
+| **`parsePolicyManifestJson` (3 lanes)** (`vitest bench`) | `0.0114 ms` (`87,901 ops/s`) | **`0.0038 ms`** (**`262,784 ops/s`**) | **`3.0×` faster** |
 
 ---
 
-## 5. End-to-End & Security Verification Gates (`V7.1 AFTER`)
+## 5. End-to-End & Security Verification Gates (`V7.2 AFTER`)
 
 | Gate | Command | Result |
 |---|---|---|
-| TypeScript & Layer Firewall | `npx tsc --noEmit && npm run check:arch` | **0 TS errors**, **0 ESLint errors/warnings**, **0 depcruise violations** (`94` modules, `351` deps), **`29/29` Rust files `<= 300` LOC** |
+| TypeScript & Layer Firewall | `npx tsc --noEmit && npm run check:arch` | **0 TS errors**, **0 ESLint errors/warnings**, **0 depcruise violations** (`94` modules, `354` deps), **`29/29` Rust files `<= 300` LOC** |
 | TypeScript Unit & Property Suite | `npm test` | **13 files, 204/204 passed** (incl. `fast-check` + Red-Team #6 guards + `<0.5ms` `x402` Prepaid Voucher replay/floor/BigInt/close tests) |
 | Dependency Security | `npm audit --omit=dev` | **0 vulnerabilities** |
 | CLI Agent & Offline Recovery | `npm run agent:pay -- --dry-run` & `npm run verify:recovery -- --self-test --build-emergency-xdr --action UnfreezeLane --lane 103` | Live `LaneCfg #103` verified via `getLedgerEntries`; offline FIPS 204 `ML-DSA-65` recovery XDR verified |
-| Dual-Mode Playwright E2E | `npm run test:e2e` (`DEV` + `PROD` on port `3003`) | **DEV + PROD 100% pass**, `0` console/page errors, WCAG `>= 44px` tap targets, `0` horizontal overflow across **all 4 tabs at `390×844`**, Dynamic Nonce CSP verified, live Testnet batch+quorum+fast-path confirmed |
+| Dual-Mode Playwright E2E | `npm run test:e2e` (`DEV` + `PROD` on port `3003`) | **DEV (`16.83s` sandbox) + PROD (`17.74s` sandbox) 100% pass**, `0` console/page errors, WCAG `>= 44px` tap targets & `0` overflow across **all 4 tabs + `/methodology` at `390×844`**, Dynamic Nonce CSP verified, live 45s timelock countdown -> **`Execute Settlement`** settled on-chain! |

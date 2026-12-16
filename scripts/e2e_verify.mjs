@@ -75,10 +75,22 @@ async function testX402PrepaidVoucherFlow(vaultId) {
   assert.equal(ch.status, 402);
   const q = await ch.json();
   assert.equal(q.prepaidVoucherChannel?.protocol, "vellum-x402-voucher-v1");
+  assert.ok(q.challengeToken && q.recipient && q.minVoucherStepStroops === "1000000");
 
   const agent = Keypair.random();
-  const fakeHash = "a".repeat(64);
-  assert.ok(q.recipient && agent.publicKey() && fakeHash.length === 64);
+  const openMsg = Buffer.from(`vellum:x402:open-auth:v1|${q.challengeToken}|${vaultId}|${agent.publicKey()}`, "utf8");
+  const sigHex = Buffer.from(agent.sign(openMsg)).toString("hex");
+  assert.equal(agent.verify(openMsg, Buffer.from(sigHex, "hex")), true);
+
+  // Live API must verify challengeToken HMAC + Ed25519 signature BEFORE L1 lookup (returns 402 TX not confirmed, NOT 400/403)
+  const openTry = await fetch(`${BASE_URL}/api/x402/compute`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      mode: "open_channel", vaultId, laneId: 103, assetCode: "XLM",
+      txHash: "a".repeat(64), challengeToken: q.challengeToken, agentPublicKey: agent.publicKey(), signatureHex: sigHex,
+    }),
+  });
+  assert.equal(openTry.status, 402);
 }
 
 async function runMode(isProd) {
@@ -100,6 +112,9 @@ async function runMode(isProd) {
     await page.locator("text=Vellum Treasury OS").waitFor({ timeout: 30_000 });
     await page.locator("main > div.surface-panel button:has-text('Dismiss')").click();
     await page.locator("text=Atomic Batch #").waitFor({ timeout: 10_000 });
+    await page.locator("svg[aria-label='Cashflow Inflow and Outflow SVG']").waitFor();
+    await page.locator("svg[aria-label='XLM Cross-Oracle Spread Gauge SVG']").waitFor();
+    await page.locator("svg[aria-label='Circle USDC Peg Corridor SVG']").waitFor();
     await auditLayout(page, "Desktop-Light");
     if (isProd) await page.screenshot({ path: path.join(IMG_DIR, "overview-light.png"), fullPage: true });
 
@@ -130,12 +145,13 @@ async function runMode(isProd) {
       if (isProd && tab === "Overview") await page.screenshot({ path: path.join(IMG_DIR, "mobile-overview.png"), fullPage: true });
     }
     await page.locator("nav[aria-label='Workspace Tabs'] button:has-text('Overview')").click();
-    await page.setViewportSize({ width: 1440, height: 900 });
 
     const navPromise = page.waitForURL("**/methodology");
     await page.locator("a:has-text('Methodology')").click();
     await navPromise;
     await page.locator("text=Verified Showcase Seed Transactions").waitFor();
+    await auditLayout(page, "Mobile-390x844-Methodology");
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(BASE_URL, { waitUntil: "networkidle" });
     await page.locator("text=Vellum Treasury OS").waitFor();
 
@@ -146,20 +162,34 @@ async function runMode(isProd) {
     console.log(`[BENCH] Isolated Sandbox 2-Block Deploy E2E UI Ready: ${deploySec}s`);
 
     await page.locator("nav[aria-label='Workspace Tabs'] button:has-text('Transfers')").click();
+    await page.locator("div[aria-label='Active Role Selector'] button:has-text('Proposer')").click();
     await page.locator("button:has-text('Create Batch Proposal')").click();
     await page.locator("text=Batch #0 (2 Payouts)").waitFor({ timeout: 45_000 });
+
+    await page.locator("div[aria-label='Active Role Selector'] button:has-text('CFO Governance')").click();
     await page.locator("button:has-text('Sandbox P-256 (w=1)')").first().click();
     await page.locator("text=Quorum 1/1").first().waitFor({ timeout: 45_000 });
 
+    // Verify Delegate RBAC locks Proposer buttons while enabling Fast Path while 45s timelock cools
+    await page.locator("div[aria-label='Active Role Selector'] button:has-text('Department Delegate')").click();
+    assert.equal(await page.locator("button:has-text('Create Disbursement Proposal')").isDisabled(), true);
     await page.locator("button:has-text('Execute Fast Path Transfer')").click();
     await page.locator("text=Fast Path payout confirmed").waitFor({ timeout: 45_000 });
+
+    // Wait for live 45s timelock auto-tick -> Execute Settlement -> verify confirmed on Stellar Testnet
+    await page.locator("div[aria-label='Active Role Selector'] button:has-text('CFO Governance')").click();
+    const execBtn = page.locator("button:has-text('Execute Settlement')");
+    await execBtn.waitFor({ state: "visible", timeout: 75_000 });
+    await page.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent?.includes("Execute Settlement") && !b.disabled), { timeout: 60_000 });
+    await execBtn.click();
+    await page.locator("div.subtle-panel:has-text('Batch #0 (2 Payouts)') span:has-text('Executed')").waitFor({ timeout: 45_000 });
 
     const dep = JSON.parse(fs.readFileSync(path.join(ROOT, "src", "config", "testnet-deployment.json"), "utf8"));
     await testX402PrepaidVoucherFlow(dep.showcaseVaultId);
 
     assert.equal(errs.length, 0, `Browser errors detected: ${errs.join(" | ")}`);
     await browser.close();
-    console.log(`E2E ${isProd ? "PROD" : "DEV"} PASSED cleanly (0 errors, layout OK, sandbox ${deploySec}s).`);
+    console.log(`E2E ${isProd ? "PROD" : "DEV"} PASSED cleanly (0 errors, layout OK, 45s timelock + batch settled, sandbox ${deploySec}s).`);
   } finally {
     await stopProc(srv);
   }

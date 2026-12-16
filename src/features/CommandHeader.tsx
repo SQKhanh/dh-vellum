@@ -1,13 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { BookOpen, FlaskConical, Moon, RefreshCw, Shield, Sun, Wallet } from "lucide-react";
+import { BookOpen, FlaskConical, HelpCircle, Moon, RefreshCw, Shield, Sun, Wallet } from "lucide-react";
 import { shortenAddr } from "@/domain/policyMath";
 import type { VaultState } from "@/domain/types";
 import { useTheme } from "./shared/ThemeProvider";
 
 export type AppTab = "overview" | "transfers" | "subaccounts" | "governance";
-export type ActiveRole = "cfo" | "delegate" | "auditor";
+export type ActiveRole = "cfo" | "proposer" | "delegate" | "auditor";
 
 const TABS: Array<{ id: AppTab; label: string }> = [
   { id: "overview", label: "Overview" },
@@ -17,29 +17,30 @@ const TABS: Array<{ id: AppTab; label: string }> = [
 ];
 const ROLES: Array<{ id: ActiveRole; label: string }> = [
   { id: "cfo", label: "CFO Governance" },
+  { id: "proposer", label: "Proposer" },
   { id: "delegate", label: "Department Delegate" },
   { id: "auditor", label: "Treasury Auditor" },
 ];
 
 export function CommandHeader({
   vault, showcaseId, sandboxId, isSandboxMode, activeTab, activeRole,
-  freighterAddr, deploying, refreshing,
-  onSelectTab, onSelectRole, onSwitchVault, onDeploySandbox, onConnectFreighter, onRefresh,
+  freighterAddr, deploying, refreshing, tourOpen,
+  onSelectTab, onSelectRole, onSwitchVault, onDeploySandbox, onConnectFreighter, onRefresh, onToggleTour,
 }: {
   vault: VaultState; showcaseId: string; sandboxId: string | null; isSandboxMode: boolean;
-  activeTab: AppTab; activeRole: ActiveRole; freighterAddr: string | null; deploying: boolean; refreshing: boolean;
+  activeTab: AppTab; activeRole: ActiveRole; freighterAddr: string | null; deploying: boolean; refreshing: boolean; tourOpen: boolean;
   onSelectTab: (t: AppTab) => void; onSelectRole: (r: ActiveRole) => void;
-  onSwitchVault: (id: string) => void; onDeploySandbox: () => void; onConnectFreighter: () => void; onRefresh: () => void;
+  onSwitchVault: (id: string) => void; onDeploySandbox: () => void; onConnectFreighter: () => void; onRefresh: () => void; onToggleTour: () => void;
 }) {
   const { theme, toggleTheme } = useTheme();
   return (
     <header className="surface-panel p-4 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-lg" style={{ background: "var(--accent-soft)", color: "var(--accent-primary)" }}>
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg" style={{ background: "var(--accent-soft)", color: "var(--accent-primary)" }}>
             <Shield className="h-5 w-5" />
           </div>
-          <div>
+          <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-lg font-bold tracking-tight">Vellum Treasury OS</h1>
               <span className="pill">Protocol {vault.ledger.protocolVersion} · Testnet</span>
@@ -52,6 +53,9 @@ export function CommandHeader({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={onToggleTour} className={`inline-flex min-h-[44px] items-center gap-1 px-3 text-xs font-medium ${tourOpen ? "btn-primary" : "btn-secondary"}`}>
+            <HelpCircle className="h-4 w-4" /><span>? Tour</span>
+          </button>
           <Link href="/methodology" className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 text-xs font-medium">
             <BookOpen className="h-4 w-4" /><span>Methodology</span>
           </Link>

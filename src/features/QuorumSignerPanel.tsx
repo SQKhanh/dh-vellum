@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { shortenAddr } from "@/domain/policyMath";
 import type { VaultState } from "@/domain/types";
-import { addressSha256Bytes, type SandboxSignerSet } from "@/services/sandboxClient";
+import { addressSha256Bytes, hexToBytes, type SandboxSignerSet } from "@/services/sandboxClient";
 import type { GovActionInput } from "@/services/txBuilder";
 import { Panel, StatusLabel } from "./shared/StatusHelpers";
 
@@ -15,14 +15,14 @@ export function QuorumSignerPanel({
 }) {
   const [threshold, setThreshold] = useState(String(vault.config.quorumThreshold));
   const [newCosigner, setNewCosigner] = useState("");
-  const weight = 1;
+  const activePqCount = vault.cfoSigners.filter((x) => x.active && x.kindCode === 1).length;
 
   const addAddressSigner = async () => {
     const addr = newCosigner.trim() || signers?.cosigner?.publicKey || "";
     if (!addr) return onError("Enter a G... or C... cosigner address.");
     try {
       const h = await addressSha256Bytes(addr);
-      onGovern({ type: "UpsertCfoSigner", input: { signerHash: h, kind: 3, weight: Math.max(1, Number(weight) || 1), active: true, addr } }, `Added Cosigner ${shortenAddr(addr, 4, 4)}`, "upsert-signer");
+      onGovern({ type: "UpsertCfoSigner", input: { signerHash: h, kind: 3, weight: 1, active: true, addr } }, `Added Cosigner ${shortenAddr(addr, 4, 4)}`, "upsert-signer");
       setNewCosigner("");
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
@@ -38,11 +38,21 @@ export function QuorumSignerPanel({
       <div className="space-y-2 text-xs">
         {vault.cfoSigners.map((s) => (
           <div key={s.signerHashHex} className="subtle-panel p-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="space-y-0.5">
+            <div className="space-y-0.5 min-w-0">
               <div className="font-semibold">{s.kind} (w={s.weight})</div>
-              <div className="code-addr" style={{ color: "var(--ink-muted)" }}>{s.addr ? shortenAddr(s.addr, 8, 8) : `${s.signerHashHex.slice(0, 20)}...`}</div>
+              <div className="code-addr break-all" style={{ color: "var(--ink-muted)" }}>{s.addr ? shortenAddr(s.addr, 8, 8) : `${s.signerHashHex.slice(0, 20)}...`}</div>
             </div>
-            <StatusLabel tone={s.active ? "ok" : "neutral"} text={s.active ? "Active" : "Inactive"} />
+            <div className="flex items-center gap-2">
+              <StatusLabel tone={s.active ? "ok" : "neutral"} text={s.active ? "Active" : "Revoked"} />
+              <button
+                type="button"
+                disabled={!canCfoWrite || !s.active || busy !== null || (s.kindCode === 1 && activePqCount <= 1)}
+                onClick={() => onGovern({ type: "RemoveCfoSigner", signerHash: hexToBytes(s.signerHashHex) }, `Revoked Signer ${s.kind}`, `rev-${s.signerHashHex.slice(0, 6)}`)}
+                className="btn-secondary min-h-[44px] px-3 text-xs font-medium disabled:opacity-45"
+              >
+                Revoke
+              </button>
+            </div>
           </div>
         ))}
       </div>
@@ -63,7 +73,7 @@ export function QuorumSignerPanel({
         </label>
         <div className="sm:col-span-2">
           <button type="button" disabled={!canCfoWrite || busy !== null} onClick={() => void addAddressSigner()} className="btn-primary min-h-[44px] w-full px-3 font-medium disabled:opacity-45">
-            Add (w={weight})
+            Add (w=1)
           </button>
         </div>
       </div>

@@ -1,40 +1,45 @@
 "use client";
 
+import { useState } from "react";
 import type { AppTab } from "./CommandHeader";
 import { Panel, StatusLabel } from "./shared/StatusHelpers";
 
+const STEPS = [
+  { title: "1. Inspect Seeded Showcase Proofs", desc: "Review live CAP-84 W... lanes, Reflector + RedStone + Chainlink oracles, Policy Guard alerts, and ML-DSA-65 recovery proofs.", tab: "governance" as AppTab, cta: "Open Governance & Audits" },
+  { title: "2. Deploy Isolated Testnet Vault", desc: "Deploys an isolated sandbox in 2 L1 blocks via VaultFactory + fresh ephemeral ML-DSA-65, P-256, Proposer, and Delegate keys.", tab: "overview" as AppTab, cta: "Launch Isolated Sandbox" },
+  { title: "3. Execute Quorum, Timelock & x402", desc: "Switch to Proposer/CFO to approve 45s timelocked multi-lane batches, or switch to Department Delegate for Fast Path & x402.", tab: "transfers" as AppTab, cta: "Open Transfers & x402" },
+];
+
 export function OnboardingWalkthrough({
-  isSandboxMode, activeTab, onDeploySandbox, onOpenTab,
+  isSandboxMode, onDeploySandbox, onOpenTab, onClose,
 }: {
-  isSandboxMode: boolean; activeTab: AppTab; onDeploySandbox: () => void; onOpenTab: (t: AppTab) => void;
+  isSandboxMode: boolean; onDeploySandbox: () => void; onOpenTab: (t: AppTab) => void; onClose: () => void;
 }) {
+  const [stepIdx, setStepIdx] = useState(0);
+  const step = STEPS[stepIdx] ?? STEPS[0];
+
   return (
     <Panel
-      title="Evaluator Guided Flow (Protocol 30)"
-      subtitle="Verify seeded Testnet proofs first, then deploy an isolated 2-block sandbox with fresh ephemeral keys."
-      right={<StatusLabel tone={isSandboxMode ? "ok" : "neutral"} text={isSandboxMode ? "Interactive Sandbox Active" : "Read-Only Showcase"} />}
+      title={`Guided Evaluator Tour (${stepIdx + 1}/${STEPS.length})`}
+      subtitle={step.title}
+      right={<StatusLabel tone={isSandboxMode ? "ok" : "neutral"} text={isSandboxMode ? "Sandbox Active" : "Showcase Mode"} />}
     >
-      <div className="grid gap-3 md:grid-cols-3 text-xs">
-        <div className="subtle-panel p-3.5 space-y-2">
-          <div className="font-semibold">1. Inspect Seeded Showcase Proofs</div>
-          <p style={{ color: "var(--ink-secondary)" }}>Review live CAP-84 lanes, Reflector+RedStone dual oracles, atomic multi-asset batch, and Policy Guard alerts.</p>
-          <button type="button" onClick={() => onOpenTab(activeTab === "overview" ? "governance" : "overview")} className="btn-secondary min-h-[44px] px-3 text-xs font-medium">
-            {activeTab === "overview" ? "Open Governance & Audits" : "Return to Overview"}
-          </button>
-        </div>
-        <div className="subtle-panel p-3.5 space-y-2">
-          <div className="font-semibold">2. Deploy Isolated Testnet Vault</div>
-          <p style={{ color: "var(--ink-secondary)" }}>Deploys an isolated sandbox in 2 L1 blocks via VaultFactory + fresh ephemeral ML-DSA-65 &amp; P-256 keys.</p>
-          <button type="button" onClick={onDeploySandbox} className="btn-primary min-h-[44px] px-3 text-xs font-medium">
-            {isSandboxMode ? "Deploy Fresh Sandbox" : "Launch Isolated Sandbox"}
-          </button>
-        </div>
-        <div className="subtle-panel p-3.5 space-y-2">
-          <div className="font-semibold">3. Execute Quorum, Batch &amp; x402</div>
-          <p style={{ color: "var(--ink-secondary)" }}>Run automated Fast Path payouts, &lt;0.5ms x402 prepaid vouchers, or PQ timelocked multi-lane payroll.</p>
-          <button type="button" onClick={() => onOpenTab("transfers")} className="btn-secondary min-h-[44px] px-3 text-xs font-medium">
-            Open Transfers &amp; x402
-          </button>
+      <p className="text-xs" style={{ color: "var(--ink-secondary)" }}>{step.desc}</p>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <button
+          type="button"
+          onClick={() => (stepIdx === 1 ? onDeploySandbox() : onOpenTab(step.tab))}
+          className="btn-primary min-h-[44px] px-3.5 font-medium"
+        >
+          {step.cta}
+        </button>
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={onClose} className="btn-secondary min-h-[44px] px-3 font-medium">Skip</button>
+          {stepIdx < STEPS.length - 1 ? (
+            <button type="button" onClick={() => setStepIdx((i) => i + 1)} className="btn-secondary min-h-[44px] px-3 font-medium">Next</button>
+          ) : (
+            <button type="button" onClick={onClose} className="btn-primary min-h-[44px] px-3 font-medium">Done</button>
+          )}
         </div>
       </div>
     </Panel>

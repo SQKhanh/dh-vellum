@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { diffPolicyManifest, exportPolicyManifest, parsePolicyManifestJson } from "@/domain/policyManifest";
 import type { VaultState } from "@/domain/types";
 import { hexToBytes } from "@/services/sandboxClient";
@@ -15,6 +15,11 @@ export function PolicyCodePanel({
 }) {
   const baselineJson = useMemo(() => JSON.stringify(exportPolicyManifest(vault), null, 2), [vault]);
   const [draft, setDraft] = useState(baselineJson);
+  const [dirty, setDirty] = useState(false);
+
+  useEffect(() => {
+    if (!dirty) setDraft(baselineJson);
+  }, [baselineJson, dirty]);
 
   const parsed = useMemo(() => {
     try {
@@ -40,13 +45,13 @@ export function PolicyCodePanel({
       right={
         <div className="flex flex-wrap items-center gap-2">
           <StatusLabel tone={parsed.ok ? (parsed.diffs.length > 0 ? "warn" : "ok") : "danger"} text={parsed.ok ? `${parsed.diffs.length} Pending Diff(s)` : "Schema Error"} />
-          <button type="button" onClick={() => setDraft(baselineJson)} className="btn-secondary min-h-[44px] px-3 text-xs font-medium">Reset to On-Chain</button>
+          <button type="button" onClick={() => { setDirty(false); setDraft(baselineJson); }} className="btn-secondary min-h-[44px] px-3 text-xs font-medium">Reset to On-Chain</button>
         </div>
       }
     >
       <textarea
         value={draft}
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(e) => { setDirty(true); setDraft(e.target.value); }}
         rows={9}
         aria-label="Policy manifest JSON"
         className="field-input code-addr w-full p-3 text-xs"
@@ -57,10 +62,8 @@ export function PolicyCodePanel({
         <div className="space-y-2 text-xs">
           {parsed.diffs.map((d) => (
             <div key={d.id} className="subtle-panel p-3 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <strong>{d.scope}</strong> · {d.field}: <span style={{ color: "var(--ink-muted)" }}>{d.beforeVal}</span> -&gt; <strong>{d.afterVal}</strong>
-              </div>
-              <button type="button" disabled={!canCfoWrite || busy !== null} onClick={() => onGovern(toGovAction(d.payload), `${d.scope}: ${d.field}`, `pol-${d.id}`)} className="btn-primary min-h-[44px] px-3 text-xs font-medium disabled:opacity-45">
+              <div><strong>{d.scope}</strong> · {d.field}: <span style={{ color: "var(--ink-muted)" }}>{d.beforeVal}</span> -&gt; <strong>{d.afterVal}</strong></div>
+              <button type="button" disabled={!canCfoWrite || busy !== null} onClick={() => { setDirty(false); onGovern(toGovAction(d.payload), `${d.scope}: ${d.field}`, `pol-${d.id}`); }} className="btn-primary min-h-[44px] px-3 text-xs font-medium disabled:opacity-45">
                 Apply via ML-DSA-65
               </button>
             </div>

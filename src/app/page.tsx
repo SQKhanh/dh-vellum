@@ -25,6 +25,7 @@ export default function HomePage() {
   const [deploying, setDeploying] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [showBanner, setShowBanner] = useState(true);
+  const [tourOpen, setTourOpen] = useState(false);
   const [toast, setToast] = useState<{ msg: string; tone: "ok" | "error" } | null>(null);
 
   const notify = useCallback((msg: string, tone: "ok" | "error") => {
@@ -105,11 +106,11 @@ export default function HomePage() {
         <>
           <CommandHeader
             vault={vault} showcaseId={deployment.showcaseVaultId} sandboxId={sandboxId} isSandboxMode={!vault.isShowcase}
-            activeTab={activeTab} activeRole={activeRole} freighterAddr={freighterAddr} deploying={deploying} refreshing={refreshing}
+            activeTab={activeTab} activeRole={activeRole} freighterAddr={freighterAddr} deploying={deploying} refreshing={refreshing} tourOpen={tourOpen}
             onSelectTab={setActiveTab} onSelectRole={setActiveRole} onSwitchVault={setVaultId}
-            onDeploySandbox={() => void handleDeploySandbox()} onConnectFreighter={() => void handleConnectFreighter()} onRefresh={() => void refresh(vault.vaultId, true)}
+            onDeploySandbox={() => void handleDeploySandbox()} onConnectFreighter={() => void handleConnectFreighter()} onRefresh={() => void refresh(vault.vaultId, true)} onToggleTour={() => setTourOpen((v) => !v)}
           />
-          <OnboardingWalkthrough isSandboxMode={!vault.isShowcase} activeTab={activeTab} onDeploySandbox={() => void handleDeploySandbox()} onOpenTab={setActiveTab} />
+          {tourOpen && <OnboardingWalkthrough isSandboxMode={!vault.isShowcase} onDeploySandbox={() => void handleDeploySandbox()} onOpenTab={setActiveTab} onClose={() => setTourOpen(false)} />}
           {activeTab === "overview" && <OverviewPanel vault={vault} onOpenTab={setActiveTab} />}
           {activeTab === "transfers" && <TransfersPanel key={vault.vaultId} vault={vault} signers={signers} activeRole={activeRole} freighterAddr={freighterAddr} onRefresh={() => refresh(vault.vaultId, true)} onToast={notify} />}
           {activeTab === "subaccounts" && <SubAccountsPanel key={vault.vaultId} vault={vault} signers={signers} activeRole={activeRole} freighterAddr={freighterAddr} onRefresh={() => refresh(vault.vaultId, true)} onToast={notify} />}

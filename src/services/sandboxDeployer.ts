@@ -114,8 +114,8 @@ export async function deployIsolatedSandboxServer(body: DeploySandboxInput, trus
     new Address(XLM_SAC_TESTNET).toScVal(), new Address(USDC_SAC_TESTNET).toScVal(),
     ocfg, nativeToScVal(45n, { type: "u64" }), nativeToScVal(10_000n, { type: "i128" }), lanes, depScVal,
   );
-  const prep = await prepareTxWithSponsor(createOp);
-  const deployed = await submitAndConfirmTx(TransactionBuilder.fromXDR(prep.txXdrBase64, TESTNET_PASSPHRASE) as Transaction, true);
+  const prep = await prepareTxWithSponsor(createOp, undefined, sponsor);
+  const deployed = await submitAndConfirmTx(TransactionBuilder.fromXDR(prep.txXdrBase64, TESTNET_PASSPHRASE) as Transaction, true, sponsor);
   const vaultId = String(deployed.returnValue);
   registerVerifiedVault(vaultId);
   return { ok: true as const, vaultId, txHash: deployed.hash, seedTxHashes: [deployed.hash], usdcSeeded: usdcReady };

@@ -1,19 +1,18 @@
 "use client";
 
-import type { ActiveRole } from "./CommandHeader";
 import { formatTokens, isValidPositiveDecimal, tokensToStroops } from "@/domain/policyMath";
 import type { AssetCode, PreFlightDiff, SubAccountLane, VaultState } from "@/domain/types";
 import { Panel } from "./shared/StatusHelpers";
 
 export function SingleTransferCard({
   vault, activeLane, laneId, assetCode, toAddr, amountStr, invoiceRef, memo,
-  activeRole, canWriteSandbox, canFastDelegate, busy, preFlight,
+  canPropose, canFastDelegate, busy, preFlight,
   onChangeLane, onChangeAsset, onChangeTo, onChangeAmount, onChangeInvoiceRef, onChangeMemo,
   onSubmitFast, onSubmitProposal,
 }: {
   vault: VaultState; activeLane: SubAccountLane | null; laneId: number; assetCode: AssetCode;
-  toAddr: string; amountStr: string; invoiceRef: string; memo: string; activeRole: ActiveRole;
-  canWriteSandbox: boolean; canFastDelegate: boolean; busy: string | null; preFlight: PreFlightDiff | null;
+  toAddr: string; amountStr: string; invoiceRef: string; memo: string;
+  canPropose: boolean; canFastDelegate: boolean; busy: string | null; preFlight: PreFlightDiff | null;
   onChangeLane: (id: number) => void; onChangeAsset: (a: AssetCode) => void; onChangeTo: (v: string) => void;
   onChangeAmount: (v: string) => void; onChangeInvoiceRef: (v: string) => void; onChangeMemo: (v: string) => void;
   onSubmitFast: () => void; onSubmitProposal: () => void;
@@ -76,7 +75,7 @@ export function SingleTransferCard({
         </button>
         <button
           type="button"
-          disabled={!canWriteSandbox || activeRole === "auditor" || !validAmt || busy !== null}
+          disabled={!canPropose || !validAmt || busy !== null}
           onClick={onSubmitProposal}
           className="btn-secondary min-h-[44px] px-4 text-xs font-medium disabled:opacity-45"
         >
