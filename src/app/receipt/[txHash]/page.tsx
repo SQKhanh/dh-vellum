@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { AlertCircle, ArrowLeft, CheckCircle2, ExternalLink, Printer, Shield } from "lucide-react";
-import { explorerTxUrl } from "@/domain/links";
+import { explorerTxUrl, paystubReceiptPath } from "@/domain/links";
 import { shortenAddr } from "@/domain/policyMath";
 import type { NetworkId } from "@/domain/storageAdapter";
 import { CopyPill } from "@/features/shared/StatusHelpers";
@@ -118,14 +118,34 @@ function ReceiptInner() {
               </div>
             );
           })() : (
-            <div className="space-y-1.5">
-              <div className="font-semibold">Verified Ledger Operations ({receipt.operations.length})</div>
-              {receipt.operations.map((op) => (
-                <div key={op.id} className="subtle-panel p-3 flex flex-wrap items-center justify-between gap-2">
-                  <span><strong>{op.type}</strong>{op.contractFunction ? ` (${op.contractFunction})` : ""}</span>
-                  <span className="num-tabular">{op.amount ? `${op.amount} ${op.assetCode}` : op.assetCode}{op.to ? ` -> ${shortenAddr(op.to, 6, 6)}` : ""}</span>
+            <div className="space-y-3">
+              {receipt.transferItems.length > 1 && (
+                <div className="space-y-1.5">
+                  <div className="font-semibold">Consolidated Batch Transfers ({receipt.transferItems.length})</div>
+                  {receipt.transferItems.map((it) => (
+                    <div key={it.index} className="subtle-panel p-3 flex flex-wrap items-center justify-between gap-2">
+                      <div className="space-y-0.5">
+                        <div className="font-semibold num-tabular">Line #{it.index} · {it.amount} {it.assetCode}</div>
+                        <div className="code-addr text-[11px]" style={{ color: "var(--ink-muted)" }}>
+                          {it.from ? shortenAddr(it.from, 6, 6) : "Vault"} -&gt; {it.to ? shortenAddr(it.to, 6, 6) : "Recipient"}
+                        </div>
+                      </div>
+                      <Link href={paystubReceiptPath(receipt.txHash, it.index, network)} className="btn-secondary inline-flex min-h-[44px] items-center px-3 font-medium print:hidden">
+                        Private Paystub #{it.index}
+                      </Link>
+                    </div>
+                  ))}
                 </div>
-              ))}
+              )}
+              <div className="space-y-1.5">
+                <div className="font-semibold">Verified Ledger Operations ({receipt.operations.length})</div>
+                {receipt.operations.map((op) => (
+                  <div key={op.id} className="subtle-panel p-3 flex flex-wrap items-center justify-between gap-2">
+                    <span><strong>{op.type}</strong>{op.contractFunction ? ` (${op.contractFunction})` : ""}</span>
+                    <span className="num-tabular">{op.amount ? `${op.amount} ${op.assetCode}` : op.assetCode}{op.to ? ` -> ${shortenAddr(op.to, 6, 6)}` : ""}</span>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 

@@ -41,10 +41,15 @@ describe("Wave 7 Vellum OS 3.0 — Adapter & Service Integration Tests", () => {
     const rec = fs.readFileSync(path.join(process.cwd(), "src/app/receipt/[txHash]/page.tsx"), "utf8");
     expect(rec).toContain("hasItemParam");
     expect(rec).toContain("Invalid paystub line item index");
+    expect(rec).toContain("Consolidated Batch Transfers");
+    expect(rec).toContain("receipt.transferItems.length > 1");
 
     const app = fs.readFileSync(path.join(process.cwd(), "src/app/approve/page.tsx"), "utf8");
     expect(app).toContain("4_294_967_295");
     expect(app).toContain("msg.tone === \"error\"");
+    expect(app).toContain("deriveApprovePortalPermissions");
+    expect(app).toContain("Public Showcase Vault (Read-Only Audit Mode)");
+    expect(app).toContain("is not an active CFO signer on this vault");
 
     const pay = fs.readFileSync(path.join(process.cwd(), "src/app/pay/page.tsx"), "utf8");
     expect(pay).toContain("let cancelled = false");

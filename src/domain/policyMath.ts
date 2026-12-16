@@ -189,3 +189,46 @@ export function evaluateBatchPreFlight(params: {
   }
   return { valid: errors.length === 0 && resolvedItems.length >= minR && resolvedItems.length <= 10, totalUsdCents, requiresPq: totalUsdCents > params.pqOnlyUsdCents, errors, resolvedItems };
 }
+
+export interface ApprovePortalPermissions {
+  isReadOnlyShowcase: boolean;
+  canTransactTestnet: boolean;
+  isRegisteredFreighterCfo: boolean;
+  freighterConnectedUnregistered: boolean;
+  hasHardwareCosigner: boolean;
+  canWriteSandbox: boolean;
+  isCfo: boolean;
+  canExecuteSettlement: boolean;
+}
+
+/** Derives cross-device co-sign & permissionless execution flags for `/approve`. */
+export function deriveApprovePortalPermissions(params: {
+  vault: Pick<VaultState, "isShowcase" | "cfoSigners">;
+  network: "testnet" | "mainnet";
+  freighterAddr: string | null;
+  hasSandboxSigners: boolean;
+  hasLocalCosigner: boolean;
+}): ApprovePortalPermissions {
+  const { vault, network, freighterAddr, hasSandboxSigners, hasLocalCosigner } = params;
+  const isReadOnlyShowcase = vault.isShowcase;
+  const canTransactTestnet = !isReadOnlyShowcase && network === "testnet";
+  const cleanFreighter = freighterAddr?.trim() || "";
+  const isRegisteredFreighterCfo = Boolean(
+    canTransactTestnet &&
+    cleanFreighter &&
+    vault.cfoSigners.some((s) => s.active && s.kindCode === 3 && s.addr === cleanFreighter),
+  );
+  const freighterConnectedUnregistered = Boolean(canTransactTestnet && cleanFreighter && !isRegisteredFreighterCfo);
+  const hasHardwareCosigner = canTransactTestnet && (isRegisteredFreighterCfo || hasLocalCosigner);
+  const canWriteSandbox = canTransactTestnet && hasSandboxSigners;
+  return {
+    isReadOnlyShowcase,
+    canTransactTestnet,
+    isRegisteredFreighterCfo,
+    freighterConnectedUnregistered,
+    hasHardwareCosigner,
+    canWriteSandbox,
+    isCfo: canWriteSandbox || isRegisteredFreighterCfo,
+    canExecuteSettlement: canTransactTestnet,
+  };
+}

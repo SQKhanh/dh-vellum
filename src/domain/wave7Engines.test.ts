@@ -5,7 +5,9 @@ import { sanitizeApBills } from "./apPayroll";
 import { decodePdfBytesToText, extractInvoiceFieldsFromText, isValidUtcIsoDate } from "./invoiceParser";
 import { encodeInvoiceToken } from "./invoicePortal";
 import { approvePortalPath, paystubReceiptPath } from "./links";
-import { spotOracleMicro, stroopsToUsdCentsCeil } from "./policyMath";
+import {
+  deriveApprovePortalPermissions, isNonPqApprovalDisabled, spotOracleMicro, stroopsToUsdCentsCeil,
+} from "./policyMath";
 import { reconcileTreasuryLedger } from "./reconcileAndErp";
 import { deriveRunwaySnapshot } from "./runwayEngine";
 import { computeRwaYieldPlan } from "./rwaYieldLab";
@@ -84,6 +86,10 @@ describe("Wave 7 Vellum OS 3.0 — Pure Domain Units & Property Tests", () => {
     expect(negAndFeb30.dueDateIso).toBeUndefined();
 
     expect(extractInvoiceFieldsFromText("Amount Due -$50.00").amountStr).toBeUndefined();
+    expect(extractInvoiceFieldsFromText("Amount Due: -$50.00 USDC").amountStr).toBeUndefined();
+    expect(extractInvoiceFieldsFromText("Amount Due: - $50.00 USDC").amountStr).toBeUndefined();
+    expect(extractInvoiceFieldsFromText("Total: -$1,200.00 XLM").amountStr).toBeUndefined();
+    expect(extractInvoiceFieldsFromText("Amount Due: $50.00 USDC").amountStr).toBe("50.00");
     expect(extractInvoiceFieldsFromText("Total: 1,,,000.50 USDC").amountStr).toBeUndefined();
     expect(extractInvoiceFieldsFromText("999999999999999999999999999999 USDC").amountStr).toBeUndefined();
     expect(isValidUtcIsoDate("2026-02-30")).toBe(false);
@@ -116,5 +122,49 @@ describe("Wave 7 Vellum OS 3.0 — Pure Domain Units & Property Tests", () => {
     const res = parseWorkspaceBundleStrict(raw);
     expect(res.payload.arInvoiceTokensByVault[vid]).toBeUndefined();
     expect(Number.isFinite(Date.parse(res.payload.exportedAtIso))).toBe(true);
+  });
+
+  it("derives cross-device /approve permissions without sandbox signers ([MAJOR-1], [MINOR-2])", () => {
+    const FREIGHTER_CFO = "GBW7D27VB4KJ5QD52E5KY2ATAUQKXN47RVNDZMFWDP7YZECRXHH5QTYN";
+    const RANDOM_WALLET = "GD2W5A6M7Z3F7G3YQ2F4U5B2K4X5S7Q2P5M3T7Q5P4L6G7R5J3N2V7P5";
+    const baseVault = makeMockVaultState({
+      isShowcase: false,
+      cfoSigners: [
+        { signerHashHex: "11".repeat(32), kindCode: 1, kind: "ML-DSA-65", weight: 2, active: true, addr: null },
+        { signerHashHex: "22".repeat(32), kindCode: 3, kind: "Hardware Address", weight: 1, active: true, addr: FREIGHTER_CFO },
+        { signerHashHex: "33".repeat(32), kindCode: 3, kind: "Hardware Address", weight: 1, active: false, addr: RANDOM_WALLET },
+      ],
+    });
+
+    const dev2Valid = deriveApprovePortalPermissions({
+      vault: baseVault, network: "testnet", freighterAddr: FREIGHTER_CFO,
+      hasSandboxSigners: false, hasLocalCosigner: false,
+    });
+    expect(dev2Valid.isRegisteredFreighterCfo).toBe(true);
+    expect(dev2Valid.freighterConnectedUnregistered).toBe(false);
+    expect(dev2Valid.hasHardwareCosigner).toBe(true);
+    expect(dev2Valid.canWriteSandbox).toBe(false);
+    expect(dev2Valid.isCfo).toBe(true);
+    expect(dev2Valid.canExecuteSettlement).toBe(true);
+    expect(isNonPqApprovalDisabled({ canWrite: dev2Valid.hasHardwareCosigner, isCfo: dev2Valid.isCfo, needsPq: false, pqApproved: false, busy: false })).toBe(false);
+
+    const dev2Unregistered = deriveApprovePortalPermissions({
+      vault: baseVault, network: "testnet", freighterAddr: RANDOM_WALLET,
+      hasSandboxSigners: false, hasLocalCosigner: false,
+    });
+    expect(dev2Unregistered.isRegisteredFreighterCfo).toBe(false);
+    expect(dev2Unregistered.freighterConnectedUnregistered).toBe(true);
+    expect(dev2Unregistered.hasHardwareCosigner).toBe(false);
+    expect(dev2Unregistered.isCfo).toBe(false);
+    expect(dev2Unregistered.canExecuteSettlement).toBe(true);
+
+    const showcasePerms = deriveApprovePortalPermissions({
+      vault: { ...baseVault, isShowcase: true }, network: "testnet", freighterAddr: FREIGHTER_CFO,
+      hasSandboxSigners: false, hasLocalCosigner: false,
+    });
+    expect(showcasePerms.isReadOnlyShowcase).toBe(true);
+    expect(showcasePerms.canTransactTestnet).toBe(false);
+    expect(showcasePerms.hasHardwareCosigner).toBe(false);
+    expect(showcasePerms.canExecuteSettlement).toBe(false);
   });
 });

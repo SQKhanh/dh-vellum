@@ -23,11 +23,13 @@ export function QuorumProgressBadges({
 export function QuorumActionBar({
   itemId, prefix, status, approvalWeight, pqApproved, needsPq, remainingSec,
   config, signers, hasHardwareCosigner, canWriteSandbox, isCfo, isReadOnlyAuditor, busy,
+  canExecuteOverride = false,
   onApprove, onExecute, onCancel,
 }: {
   itemId: number; prefix: string; status: ProposalStatus; approvalWeight: number; pqApproved: boolean;
   needsPq: boolean; remainingSec: number; config: VaultConfigView; signers: SandboxSignerSet | null;
   hasHardwareCosigner: boolean; canWriteSandbox: boolean; isCfo: boolean; isReadOnlyAuditor: boolean;
+  canExecuteOverride?: boolean;
   busy: string | null; onApprove: (mode: ApprovalAuthMode) => void; onExecute: () => void; onCancel: () => void;
 }) {
   const canApprove = status === "Pending" && (canWriteSandbox || hasHardwareCosigner);
@@ -39,11 +41,11 @@ export function QuorumActionBar({
     <div className="flex flex-wrap items-center gap-2">
       {canApprove && (
         <>
-          <button type="button" disabled={nonPqDisabled} onClick={() => onApprove("secp256r1")} className="btn-secondary min-h-[44px] px-3 text-xs font-medium disabled:opacity-45">
+          <button type="button" disabled={!canWriteSandbox || nonPqDisabled} onClick={() => onApprove("secp256r1")} className="btn-secondary min-h-[44px] px-3 text-xs font-medium disabled:opacity-45">
             {busy === `${prefix}-passkey-${itemId}` ? "Approving..." : "Sandbox P-256 (w=1)"}
           </button>
           {signers?.cfoWebAuthn && (
-            <button type="button" disabled={nonPqDisabled} onClick={() => onApprove("webauthn")} className="btn-secondary min-h-[44px] px-3 text-xs font-medium disabled:opacity-45">
+            <button type="button" disabled={!canWriteSandbox || nonPqDisabled} onClick={() => onApprove("webauthn")} className="btn-secondary min-h-[44px] px-3 text-xs font-medium disabled:opacity-45">
               {busy === `${prefix}-webauthn-${itemId}` ? "Approving..." : "WebAuthn (w=1)"}
             </button>
           )}
@@ -61,7 +63,7 @@ export function QuorumActionBar({
         <StatusLabel tone="warn" text={`Quorum raised to ${config.quorumThreshold} — Cancel & Re-propose`} />
       )}
       {status === "Approved" && !needsRepropose && (
-        <button type="button" disabled={!canWriteSandbox || isReadOnlyAuditor || !canExecute || busy !== null} onClick={onExecute} className="btn-primary min-h-[44px] px-3.5 text-xs font-medium disabled:opacity-45">
+        <button type="button" disabled={!(canWriteSandbox || canExecuteOverride) || isReadOnlyAuditor || !canExecute || busy !== null} onClick={onExecute} className="btn-primary min-h-[44px] px-3.5 text-xs font-medium disabled:opacity-45">
           {busy === `${prefix}-exec-${itemId}` ? "Settling..." : remainingSec > 0 ? `Unlocks in ${remainingSec}s` : "Execute Settlement"}
         </button>
       )}

@@ -66,8 +66,10 @@ export function extractInvoiceFieldsFromText(rawText: string): ParsedInvoiceFiel
   if (addr?.[1]) { out.vendorAddress = addr[1]; out.extractedSignals += 1; }
 
   for (const m of text.matchAll(CRYPTO_AMT_RX)) {
-    const prefix = m.index !== undefined && m.index > 0 ? text[m.index - 1] : "";
-    const parsed = prefix === "-" ? null : parsePositiveStructuredAmount(m[1], m[2], 7);
+    let k = (m.index ?? 0) - 1;
+    while (k >= 0 && (text[k] === "$" || text[k] === " " || text[k] === "\t")) k -= 1;
+    const negBefore = k >= 0 && text[k] === "-" && (k === 0 || !/[A-Za-z]/.test(text[k - 1]));
+    const parsed = negBefore ? null : parsePositiveStructuredAmount(m[1], m[2], 7);
     if (parsed) {
       out.amountStr = parsed;
       out.assetCode = m[3].toUpperCase() === "USDC" ? "USDC" : "XLM";

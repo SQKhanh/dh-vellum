@@ -6,7 +6,9 @@ import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ArrowLeft, CheckCircle2, ExternalLink, RefreshCw, Shield, ShieldAlert } from "lucide-react";
 import { evaluateBatchFraudShield, evaluateSingleFraudShield } from "@/domain/fraudShield";
 import { explorerContractUrl, explorerTxUrl } from "@/domain/links";
-import { formatTokens, formatUsdCents, shortenAddr, spotOracleMicro, stroopsToUsdCentsCeil } from "@/domain/policyMath";
+import {
+  deriveApprovePortalPermissions, formatTokens, formatUsdCents, shortenAddr, spotOracleMicro, stroopsToUsdCentsCeil,
+} from "@/domain/policyMath";
 import type { NetworkId } from "@/domain/storageAdapter";
 import type { VaultState } from "@/domain/types";
 import { QuorumActionBar, QuorumProgressBadges } from "@/features/shared/QuorumActionBar";
@@ -37,7 +39,7 @@ function ApprovePortalInner() {
     try {
       const state = await loadVaultState(vaultId, { forceRefresh: true, network });
       setVault(state);
-      if (network === "testnet") setSigners(loadSandboxSigners(vaultId));
+      setSigners(network === "testnet" && !state.isShowcase ? loadSandboxSigners(vaultId) : null);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Failed to load proposal from Soroban RPC");
     }
@@ -46,6 +48,16 @@ function ApprovePortalInner() {
   useEffect(() => { void loadLive(); }, [loadLive]);
 
   const disb = useMemo(() => vault?.disbursements.find((d) => d.id === disbId) ?? null, [vault, disbId]);
+  const perms = useMemo(
+    () => (vault ? deriveApprovePortalPermissions({ vault, network, freighterAddr, hasSandboxSigners: Boolean(signers), hasLocalCosigner: Boolean(signers?.cosigner) }) : null),
+    [vault, network, freighterAddr, signers],
+  );
+  useEffect(() => {
+    if (!vault || !disb || disb.status !== "Approved" || disb.executableAfterTs <= vault.ledger.closeTimeSec) return;
+    const waitMs = Math.min(120_000, Math.max(4_000, (disb.executableAfterTs - vault.ledger.closeTimeSec + 4) * 1000));
+    const timer = setTimeout(() => void loadLive(), waitMs);
+    return () => clearTimeout(timer);
+  }, [vault, disb, loadLive]);
   const shield = useMemo(() => {
     if (!vault || !disb) return null;
     if (disb.items.length === 1) {
@@ -159,24 +171,52 @@ function ApprovePortalInner() {
             </div>
           )}
 
-          {network === "testnet" && (disb.status === "Pending" || disb.status === "Approved") && (
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              {!freighterAddr && (
-                <button type="button" onClick={() => void connectFreighterWallet().then(setFreighterAddr).catch((e) => setMsg({ text: e instanceof Error ? e.message : "Freighter unavailable", tone: "error" }))} className="btn-secondary inline-flex min-h-[44px] items-center px-3 font-medium">
-                  Connect Freighter Cosigner
-                </button>
-              )}
-              <QuorumActionBar
-                itemId={disb.id} prefix={isBatch ? "b" : "p"} status={disb.status}
-                approvalWeight={disb.approvalWeight} pqApproved={disb.pqApproved} needsPq={disb.totalUsdCents > vault.config.pqOnlyUsdCents}
-                remainingSec={disb.status === "Approved" && disb.executableAfterTs > vault.ledger.closeTimeSec ? disb.executableAfterTs - vault.ledger.closeTimeSec : 0}
-                config={vault.config} signers={signers} hasHardwareCosigner={Boolean(freighterAddr || signers?.cosigner)}
-                canWriteSandbox={Boolean(signers)} isCfo={Boolean(signers)} isReadOnlyAuditor={false} busy={busy}
-                onApprove={(m: ApprovalAuthMode) => (signers || freighterAddr) && void runAction(`app-${m}`, () => submitApproveDisbursement({ vaultId: vault.vaultId, disbursementId: disb.id, currentLedger: vault.ledger.sequence, authMode: m, cfoPq: signers?.cfoPq ?? { publicKeyHex: "", secretKeyHex: "" }, cfoPasskey: signers?.cfoPasskey ?? { publicKeyHex: "", privateKeyJwk: {} }, cfoWebAuthn: signers?.cfoWebAuthn, cosigner: signers?.cosigner, freighterAddr }), `Co-Signed (${m})`)}
-                onExecute={() => void runAction("exec", () => submitExecuteDisbursement(vault.vaultId, disb.id), `Executed #${disb.id}`)}
-                onCancel={() => signers && void runAction("cancel", () => submitGovernAction({ vaultId: vault.vaultId, nonce: vault.govNonce, currentLedger: vault.ledger.sequence, action: { type: "CancelProposal", proposalId: disb.id }, cfoPq: signers.cfoPq }), `Cancelled #${disb.id}`)}
-              />
-            </div>
+          {(disb.status === "Pending" || disb.status === "Approved") && perms && (
+            perms.isReadOnlyShowcase || !perms.canTransactTestnet ? (
+              <div className="subtle-panel p-3.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <div className="font-semibold">{perms.isReadOnlyShowcase ? "Public Showcase Vault (Read-Only Audit Mode)" : "Mainnet Audit View (Read-Only)"}</div>
+                  <div style={{ color: "var(--ink-secondary)" }}>
+                    {perms.isReadOnlyShowcase
+                      ? "Co-signing and settlement are disabled on the public Showcase vault. Deploy your own Sandbox Org on the Console to test multi-device Freighter co-signing."
+                      : "Cross-device Testnet relay writes are disabled on Mainnet audit links."}
+                  </div>
+                </div>
+                <Link href="/" className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 font-medium"><ArrowLeft className="h-3.5 w-3.5" /><span>Open Console</span></Link>
+              </div>
+            ) : (
+              <div className="space-y-2.5 pt-1">
+                {perms.freighterConnectedUnregistered && freighterAddr && (
+                  <div role="alert" className="subtle-panel p-3 flex flex-wrap items-center justify-between gap-2" style={{ color: "var(--accent-warn)" }}>
+                    <span>Connected Freighter wallet ({shortenAddr(freighterAddr, 6, 6)}) is not an active CFO signer on this vault.</span>
+                    <button type="button" onClick={() => void connectFreighterWallet().then(setFreighterAddr).catch((e) => setMsg({ text: e instanceof Error ? e.message : "Freighter unavailable", tone: "error" }))} className="btn-secondary inline-flex min-h-[44px] items-center px-3 text-xs font-medium">
+                      Switch Wallet
+                    </button>
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {!freighterAddr && (
+                    <button type="button" onClick={() => void connectFreighterWallet().then(setFreighterAddr).catch((e) => setMsg({ text: e instanceof Error ? e.message : "Freighter unavailable", tone: "error" }))} className="btn-secondary inline-flex min-h-[44px] items-center px-3 font-medium">
+                      Connect Freighter Cosigner
+                    </button>
+                  )}
+                  {freighterAddr && perms.isRegisteredFreighterCfo && (
+                    <StatusLabel tone="ok" text={`Freighter CFO Verified (${shortenAddr(freighterAddr, 6, 6)})`} />
+                  )}
+                  <QuorumActionBar
+                    itemId={disb.id} prefix={isBatch ? "b" : "p"} status={disb.status}
+                    approvalWeight={disb.approvalWeight} pqApproved={disb.pqApproved} needsPq={disb.totalUsdCents > vault.config.pqOnlyUsdCents}
+                    remainingSec={disb.status === "Approved" && disb.executableAfterTs > vault.ledger.closeTimeSec ? disb.executableAfterTs - vault.ledger.closeTimeSec : 0}
+                    config={vault.config} signers={signers} hasHardwareCosigner={perms.hasHardwareCosigner}
+                    canWriteSandbox={perms.canWriteSandbox} isCfo={perms.isCfo} isReadOnlyAuditor={false}
+                    canExecuteOverride={perms.canExecuteSettlement} busy={busy}
+                    onApprove={(m: ApprovalAuthMode) => (signers || perms.isRegisteredFreighterCfo) && void runAction(`app-${m}`, () => submitApproveDisbursement({ vaultId: vault.vaultId, disbursementId: disb.id, currentLedger: vault.ledger.sequence, authMode: m, cfoPq: signers?.cfoPq ?? { publicKeyHex: "", secretKeyHex: "" }, cfoPasskey: signers?.cfoPasskey ?? { publicKeyHex: "", privateKeyJwk: {} }, cfoWebAuthn: signers?.cfoWebAuthn, cosigner: signers?.cosigner, freighterAddr: perms.isRegisteredFreighterCfo ? freighterAddr : null }), `Co-Signed (${m})`)}
+                    onExecute={() => void runAction("exec", () => submitExecuteDisbursement(vault.vaultId, disb.id), `Executed #${disb.id}`)}
+                    onCancel={() => signers && void runAction("cancel", () => submitGovernAction({ vaultId: vault.vaultId, nonce: vault.govNonce, currentLedger: vault.ledger.sequence, action: { type: "CancelProposal", proposalId: disb.id }, cfoPq: signers.cfoPq }), `Cancelled #${disb.id}`)}
+                  />
+                </div>
+              </div>
+            )
           )}
 
           {msg && (
