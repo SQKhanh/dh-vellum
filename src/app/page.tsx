@@ -5,9 +5,11 @@ import { AlertCircle, CheckCircle2, Info } from "lucide-react";
 import deployment from "@/config/testnet-deployment.json";
 import type { CommandExecution } from "@/domain/commandEngine";
 import { buildAuditPackCsv, buildErpAccountingCsv } from "@/domain/exports";
+import type { BatchDraftRow } from "@/domain/policyMath";
 import type { DeficitRebalanceSuggestion, MacroStressInput } from "@/domain/runwayEngine";
 import type { NetworkId, SavedVaultEntity } from "@/domain/storageAdapter";
 import type { AssetCode, VaultState } from "@/domain/types";
+import { BillingClosePanel } from "@/features/BillingClosePanel";
 import { CommandHeader, type ActiveRole, type AppTab } from "@/features/CommandHeader";
 import { CommandPaletteModal } from "@/features/CommandPaletteModal";
 import { GovernancePanel } from "@/features/GovernancePanel";
@@ -56,6 +58,7 @@ export default function HomePage() {
   const [externalMacro, setExternalMacro] = useState<MacroStressInput | null>(null);
   const [stagedRebalance, setStagedRebalance] = useState<DeficitRebalanceSuggestion | null>(null);
   const [prefillPay, setPrefillPay] = useState<{ key: number; assetCode: AssetCode; amountStr: string } | null>(null);
+  const [prefillBatch, setPrefillBatch] = useState<{ key: number; rows: BatchDraftRow[] } | null>(null);
   const [toast, setToast] = useState<{ msg: string; tone: "ok" | "error" } | null>(null);
   const gPressedAt = useRef<number>(0);
 
@@ -110,7 +113,7 @@ export default function HomePage() {
       if (k === "g") { gPressedAt.current = Date.now(); return; }
       if (Date.now() - gPressedAt.current < 900) {
         gPressedAt.current = 0;
-        const tabMap: Record<string, AppTab> = { o: "overview", t: "transfers", s: "subaccounts", g: "governance" };
+        const tabMap: Record<string, AppTab> = { o: "overview", t: "transfers", s: "subaccounts", i: "close", g: "governance" };
         if (tabMap[k]) { e.preventDefault(); setActiveTab(tabMap[k]); }
       }
     };
@@ -136,6 +139,7 @@ export default function HomePage() {
       setSigners(res.signers);
       setWizardOpen(false);
       setPrefillPay(null);
+      setPrefillBatch(null);
       setExternalMacro(null);
       setStagedRebalance(null);
       await refresh(res.vaultId, "testnet", true);
@@ -198,7 +202,7 @@ export default function HomePage() {
           />
           <VaultSwitcherBar
             entities={entities} activeVaultId={vaultId} network={network} vaultCacheByKey={vaultCacheByKey}
-            onSelectVault={(ent) => { const reg = defaultVaultRegistry(); reg.setNetwork(ent.network); reg.setActiveVaultId(ent.vaultId); setPrefillPay(null); setExternalMacro(null); setStagedRebalance(null); setNetwork(ent.network); setVaultId(ent.vaultId); }}
+            onSelectVault={(ent) => { const reg = defaultVaultRegistry(); reg.setNetwork(ent.network); reg.setActiveVaultId(ent.vaultId); setPrefillPay(null); setPrefillBatch(null); setExternalMacro(null); setStagedRebalance(null); setNetwork(ent.network); setVaultId(ent.vaultId); }}
             onChangeNetwork={(net) => { defaultVaultRegistry().setNetwork(net); setToast(null); setNetwork(net); }}
             onAddCustomVault={(id, name) => {
               const reg = defaultVaultRegistry();
@@ -223,12 +227,22 @@ export default function HomePage() {
           )}
           {activeTab === "transfers" && (
             <PanelErrorBoundary panelName="Transfers">
-              <TransfersPanel key={vault.vaultId} vault={vault} signers={readOnlyInspect ? null : signers} activeRole={activeRole} freighterAddr={readOnlyInspect ? null : freighterAddr} readOnlyInspect={readOnlyInspect} prefill={prefillPay} onRefresh={() => refresh(vault.vaultId, network, true)} onToast={notify} />
+              <TransfersPanel key={vault.vaultId} vault={vault} signers={readOnlyInspect ? null : signers} activeRole={activeRole} freighterAddr={readOnlyInspect ? null : freighterAddr} readOnlyInspect={readOnlyInspect} prefill={prefillPay} prefillBatch={prefillBatch} onRefresh={() => refresh(vault.vaultId, network, true)} onToast={notify} />
             </PanelErrorBoundary>
           )}
           {activeTab === "subaccounts" && (
             <PanelErrorBoundary panelName="Sub-Accounts">
               <SubAccountsPanel key={vault.vaultId} vault={vault} signers={readOnlyInspect ? null : signers} activeRole={activeRole} freighterAddr={readOnlyInspect ? null : freighterAddr} readOnlyInspect={readOnlyInspect} stagedRebalance={stagedRebalance} onRefresh={() => refresh(vault.vaultId, network, true)} onToast={notify} />
+            </PanelErrorBoundary>
+          )}
+          {activeTab === "close" && (
+            <PanelErrorBoundary panelName="Close & Billing">
+              <BillingClosePanel
+                key={vault.vaultId} vault={vault}
+                onStageBatch={(rows) => { setPrefillBatch({ key: Date.now(), rows }); setActiveTab("transfers"); }}
+                onStageSingle={(assetCode, amountStr) => { setPrefillPay({ key: Date.now(), assetCode, amountStr }); setActiveTab("transfers"); }}
+                onToast={notify}
+              />
             </PanelErrorBoundary>
           )}
           {activeTab === "governance" && (

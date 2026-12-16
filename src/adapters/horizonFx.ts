@@ -69,6 +69,8 @@ export async function fetchHorizonSdexQuote(params: {
   oracleMidRate: number;
   network?: "testnet" | "mainnet";
 }): Promise<SdexQuoteResult> {
+  const sendNum = Number(params.sendAmount);
+  if (!Number.isFinite(sendNum) || sendNum <= 0) throw new Error("Send amount must be greater than zero");
   const network = params.network ?? "testnet";
   const { horizonUrl } = rpcConfigFor(network);
   const issuer = usdcIssuerFor(network);
@@ -84,7 +86,6 @@ export async function fetchHorizonSdexQuote(params: {
   const recs = body._embedded?.records ?? [];
   if (recs.length === 0) throw new Error(`No SDEX liquidity path found for ${params.fromAsset} -> ${params.toAsset}`);
   const best = [...recs].sort((a, b) => Number(b.destination_amount) - Number(a.destination_amount))[0];
-  const sendNum = Math.max(1e-7, Number(params.sendAmount));
   const recvNum = Number(best.destination_amount);
   const effectiveRate = recvNum / sendNum;
   const slippageBps = params.oracleMidRate > 0

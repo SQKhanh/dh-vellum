@@ -29,20 +29,24 @@ export interface FraudShieldReport {
   balanceDiffs: ClearSignBalanceDiff[];
 }
 
+const normAddr = (s: string) => s.trim().toUpperCase();
+
 export function collectKnownAddresses(vault: VaultState): Array<{ address: string; label: string }> {
   const byAddr = new Map<string, string>();
   for (const l of vault.lanes) {
-    for (const r of l.allowedRecipients) if (!byAddr.has(r)) byAddr.set(r, `Allowlisted (#${l.laneId} ${l.label})`);
+    for (const r of l.allowedRecipients) { const a = normAddr(r); if (a && !byAddr.has(a)) byAddr.set(a, `Allowlisted (#${l.laneId} ${l.label})`); }
   }
   for (const d of vault.disbursements) {
-    for (const it of d.items) if (!byAddr.has(it.to)) byAddr.set(it.to, `Historical Recipient (Disb #${d.id})`);
+    for (const it of d.items) { const a = normAddr(it.to); if (a && !byAddr.has(a)) byAddr.set(a, `Historical Recipient (Disb #${d.id})`); }
   }
-  if (vault.config.proposer) byAddr.set(vault.config.proposer, "Vault Proposer");
-  if (vault.config.auditor) byAddr.set(vault.config.auditor, "Vault Auditor");
+  if (vault.config.proposer) byAddr.set(normAddr(vault.config.proposer), "Vault Proposer");
+  if (vault.config.auditor) byAddr.set(normAddr(vault.config.auditor), "Vault Auditor");
   return Array.from(byAddr.entries()).map(([address, label]) => ({ address, label }));
 }
 
-export function isPoisoningMatch(candidate: string, known: string): boolean {
+export function isPoisoningMatch(rawCandidate: string, rawKnown: string): boolean {
+  const candidate = normAddr(rawCandidate);
+  const known = normAddr(rawKnown);
   if (!candidate || !known || candidate === known) return false;
   if (!/^G[A-Z2-7]{55}$/.test(candidate) || !/^G[A-Z2-7]{55}$/.test(known)) return false;
   return (
@@ -51,7 +55,8 @@ export function isPoisoningMatch(candidate: string, known: string): boolean {
   );
 }
 
-export function detectAddressPoisoning(targetAddr: string, vault: VaultState, rowIndex?: number): FraudAlert | null {
+export function detectAddressPoisoning(rawTarget: string, vault: VaultState, rowIndex?: number): FraudAlert | null {
+  const targetAddr = normAddr(rawTarget);
   const known = collectKnownAddresses(vault);
   const hit = known.find((k) => isPoisoningMatch(targetAddr, k.address));
   if (!hit) return null;
@@ -99,7 +104,8 @@ export function evaluateSingleFraudShield(params: {
   amountStr: string;
   usdCents: number;
 }): FraudShieldReport {
-  const { vault, laneId, assetCode, recipient, amountStr, usdCents } = params;
+  const { vault, laneId, assetCode, amountStr, usdCents } = params;
+  const recipient = normAddr(params.recipient);
   const alerts: FraudAlert[] = [];
   const lane = vault.lanes.find((l) => l.laneId === laneId);
   const stroops = tokensToStroops(amountStr);
@@ -173,7 +179,8 @@ export function evaluateBatchFraudShield(
   const xP = BigInt(Math.max(vault.xlmOracle.conservativeMicro, 0));
   const uP = BigInt(Math.max(vault.usdcOracle.conservativeMicro, 0));
 
-  rows.forEach((row, idx) => {
+  rows.forEach((rawRow, idx) => {
+    const row = { ...rawRow, to: normAddr(rawRow.to) };
     const stroops = tokensToStroops(row.amountStr);
     const usdCents = stroopsToUsdCentsCeil(stroops, row.assetCode === "USDC" ? uP : xP);
     const key = `${row.laneId}:${row.to}:${row.assetCode}:${stroops.toString()}`;

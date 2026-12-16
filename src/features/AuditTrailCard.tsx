@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Download } from "lucide-react";
 import { buildAuditPackCsv, buildAuditPackJson, buildErpAccountingCsv } from "@/domain/exports";
@@ -79,9 +80,14 @@ export function AuditTrailCard({
           {filtered.map((ev) => (
             <div key={ev.id} className="subtle-panel p-2.5 flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0 break-all"><StatusLabel tone="neutral" text={ev.kind} /> <span className="ml-1.5">{ev.detail}</span></div>
-              <a href={explorerTxUrl(ev.txHash, network)} target="_blank" rel="noreferrer" className="code-addr inline-flex min-h-[44px] items-center underline shrink-0" style={{ color: "var(--accent-primary)" }}>
-                L#{ev.ledger} · {ev.txHash.slice(0, 8)}...
-              </a>
+              <div className="flex items-center gap-3 shrink-0">
+                <Link href={`/receipt/${ev.txHash}?net=${network}`} className="inline-flex min-h-[44px] items-center underline" style={{ color: "var(--accent-primary)" }}>
+                  Share Receipt
+                </Link>
+                <a href={explorerTxUrl(ev.txHash, network)} target="_blank" rel="noreferrer" className="code-addr inline-flex min-h-[44px] items-center underline" style={{ color: "var(--accent-primary)" }}>
+                  L#{ev.ledger} · {ev.txHash.slice(0, 8)}...
+                </a>
+              </div>
             </div>
           ))}
         </div>

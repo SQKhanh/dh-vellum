@@ -47,7 +47,8 @@ export function runAttackPathSimulation(vault: VaultState): AttackPathReport {
 
   const depegGuarded = vault.oracleCfg.minUsdcMicro >= 97_000_000 && vault.oracleCfg.maxUsdcMicro <= 103_000_000;
   const resilientOracles = !vault.oracleCfg.strictDualOracle && vault.oracleCfg.maxDeviationBps <= 500;
-  const minTtlDays = vault.ttlEntries.length > 0 ? Math.min(...vault.ttlEntries.map((t) => t.estimatedDaysRemaining)) : 30;
+  const validTtls = vault.ttlEntries.map((t) => t.estimatedDaysRemaining).filter((d) => Number.isFinite(d));
+  const minTtlDays = validTtls.length > 0 ? Math.min(...validTtls) : 30;
   const rolesDistinct = vault.config.proposer !== vault.config.auditor &&
     !vault.lanes.some((l) => l.delegate === vault.config.proposer || l.delegate === vault.config.auditor);
 

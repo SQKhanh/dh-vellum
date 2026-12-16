@@ -71,7 +71,7 @@ export function CrossBorderFxCard({
     if (!activeSourceAddr) throw new Error("Connect Freighter or Sandbox Vault first");
     const r = await submitClaimableUsdcEscrow({
       vaultId: vault.vaultId, sourceAddress: activeSourceAddr, recipient: escrowRecip,
-      amountStr: escrowAmt, refundDelaySecs: Number(refundSecs) || 3600,
+      amountStr: escrowAmt, refundDelaySecs: refundSecs.trim() === "" ? 3600 : Number(refundSecs),
       sourceSecret: signers?.depositor.secret, freighterAddr,
     });
     onToast(`Claimable USDC Balance created (${r.hash.slice(0, 10)}...)`, "ok");
@@ -100,7 +100,7 @@ export function CrossBorderFxCard({
           <div className="grid gap-2 sm:grid-cols-[1fr_1.2fr_auto] items-end">
             <label className="space-y-1">
               <span>Sell ➔ Buy</span>
-              <select value={fromAsset} onChange={(e) => setFromAsset(e.target.value as AssetCode)} className="field-input min-h-[44px] w-full px-2">
+              <select value={fromAsset} onChange={(e) => { setFromAsset(e.target.value as AssetCode); setQuoteData(null); }} className="field-input min-h-[44px] w-full px-2">
                 <option value="XLM">XLM ➔ USDC</option>
                 <option value="USDC">USDC ➔ XLM</option>
               </select>

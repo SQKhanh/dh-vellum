@@ -63,6 +63,7 @@ export function formatTokens(stroopsStr: string, decimals = 2): string {
 }
 
 export function formatUsdCents(cents: number): string {
+  if (!Number.isFinite(cents)) return "$0.00";
   const neg = cents < 0;
   const abs = Math.round(neg ? -cents : cents);
   return `${neg ? "-$" : "$"}${fmtCommas(BigInt(Math.floor(abs / 100)))}.${String(abs % 100).padStart(2, "0")}`;

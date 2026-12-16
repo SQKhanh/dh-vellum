@@ -7,7 +7,7 @@ import type { AssetCode, VaultState } from "./types";
 
 export interface CommandExecution {
   type: "navigate" | "prefill_pay" | "stress_macro" | "theme" | "export_audit" | "export_erp" | "open_wizard" | "open_shortcuts";
-  tab?: "overview" | "transfers" | "subaccounts" | "governance";
+  tab?: "overview" | "transfers" | "subaccounts" | "close" | "governance";
   assetCode?: AssetCode; amountStr?: string; xlmShockPct?: number; theme?: "light" | "dark"; path?: string;
 }
 
@@ -117,9 +117,10 @@ export function runTreasuryCommand(rawQuery: string, vault: VaultState, runway: 
     ...(readOnlyInspect ? [] : [{ id: "act-org", kind: "action" as const, title: "Create New Organization Treasury (3-Step Wizard)", subtitle: "Pick Startup / DAO / Enterprise preset & deploy isolated vault", badge: "Wizard", action: { type: "open_wizard" as const } }]),
     { id: "act-erp", kind: "action", title: "Download Double-Entry ERP Accounting CSV", subtitle: "RFC 4180 guarded Debit == Credit journal", badge: "Export", action: { type: "export_erp" } },
     { id: "act-audit", kind: "action", title: "Download Complete Treasury Audit CSV", subtitle: "Lanes, disbursements, incidents & digests", badge: "Export", action: { type: "export_audit" } },
+    { id: "act-invoice", kind: "action", title: "Create AR Invoice Link (/pay) & Month-End Close", subtitle: "Open /pay checkout builder, AP bills, QuickBooks/Xero & Board Pack", badge: "Close", action: { type: "navigate", tab: "close" } },
     { id: "act-rebal", kind: "action", title: "Jump to Sub-Accounts & Cross-Lane Rebalance", subtitle: "Move XLM/USDC reserves across CAP-84 W... compartments", badge: "Navigate", action: { type: "navigate", tab: "subaccounts" } },
     { id: "act-dark", kind: "action", title: "Toggle Dark / Light Theme", subtitle: "Switch workspace surface theme", badge: "Theme", action: { type: "theme" } },
-    { id: "act-keys", kind: "action", title: "View Keyboard Shortcuts (?)", subtitle: "G O / G T / G S / G G / Cmd+K", badge: "Shortcuts", action: { type: "open_shortcuts" } },
+    { id: "act-keys", kind: "action", title: "View Keyboard Shortcuts (?)", subtitle: "G O / G T / G S / G I / G G / Cmd+K", badge: "Shortcuts", action: { type: "open_shortcuts" } },
   ];
 
   for (const act of staticActions) {

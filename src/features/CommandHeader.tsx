@@ -7,13 +7,14 @@ import { shortenAddr } from "@/domain/policyMath";
 import type { VaultState } from "@/domain/types";
 import { useTheme } from "./shared/ThemeProvider";
 
-export type AppTab = "overview" | "transfers" | "subaccounts" | "governance";
+export type AppTab = "overview" | "transfers" | "subaccounts" | "close" | "governance";
 export type ActiveRole = "cfo" | "proposer" | "delegate" | "auditor";
 
 const TABS: Array<{ id: AppTab; label: string }> = [
   { id: "overview", label: "Overview" },
   { id: "transfers", label: "Transfers" },
   { id: "subaccounts", label: "Sub-Accounts" },
+  { id: "close", label: "Close & Billing" },
   { id: "governance", label: "Governance" },
 ];
 const ROLES: Array<{ id: ActiveRole; label: string }> = [

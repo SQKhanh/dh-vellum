@@ -25,11 +25,12 @@ import { useVaultNetwork } from "./shared/StatusHelpers";
 import { SingleTransferCard } from "./SingleTransferCard";
 
 export function TransfersPanel({
-  vault, signers, activeRole, freighterAddr, readOnlyInspect = false, prefill, onRefresh, onToast,
+  vault, signers, activeRole, freighterAddr, readOnlyInspect = false, prefill, prefillBatch, onRefresh, onToast,
 }: {
   vault: VaultState; signers: SandboxSignerSet | null; activeRole: ActiveRole;
   freighterAddr: string | null; readOnlyInspect?: boolean;
   prefill?: { key: number; assetCode: AssetCode; amountStr: string } | null;
+  prefillBatch?: { key: number; rows: BatchDraftRow[] } | null;
   onRefresh: () => Promise<void>; onToast: (msg: string, tone: "ok" | "error") => void;
 }) {
   const [laneId, setLaneId] = useState<number>(() => vault.lanes[0]?.laneId ?? 101);
@@ -40,9 +41,13 @@ export function TransfersPanel({
   const [invoiceRef, setInvoiceRef] = useState("INV-2026-0412");
   const [memo, setMemo] = useState("Operating vendor payout");
   const network = useVaultNetwork();
-  const [batchRows, setBatchRows] = useState<BatchDraftRow[]>(() => buildDefaultBatchRows(vault));
+  const [batchRows, setBatchRows] = useState<BatchDraftRow[]>(() => prefillBatch?.rows ?? buildDefaultBatchRows(vault));
   const [readinessMap, setReadinessMap] = useState<Record<string, HorizonAccountReadiness>>({});
   const [busy, setBusy] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (prefillBatch && prefillBatch.rows.length >= 2) setBatchRows(prefillBatch.rows);
+  }, [prefillBatch]);
 
   useEffect(() => {
     const addrs = [toAddr, ...batchRows.map((r) => r.to)];

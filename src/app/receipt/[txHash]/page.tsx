@@ -1,0 +1,112 @@
+"use client";
+
+import Link from "next/link";
+import { useParams, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
+import { AlertCircle, ArrowLeft, CheckCircle2, ExternalLink, Printer, Shield } from "lucide-react";
+import { explorerTxUrl } from "@/domain/links";
+import { shortenAddr } from "@/domain/policyMath";
+import type { NetworkId } from "@/domain/storageAdapter";
+import { CopyPill } from "@/features/shared/StatusHelpers";
+import { loadCryptographicReceipt, type CryptographicReceiptView } from "@/services/receiptService";
+
+function ReceiptInner() {
+  const params = useParams<{ txHash: string }>();
+  const searchParams = useSearchParams();
+  const txHash = String(params?.txHash ?? "").trim();
+  const network: NetworkId = searchParams.get("net") === "mainnet" ? "mainnet" : "testnet";
+  const [receipt, setReceipt] = useState<CryptographicReceiptView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setError(null);
+    loadCryptographicReceipt(txHash, network)
+      .then(setReceipt)
+      .catch((e) => setError(e instanceof Error ? e.message : "Failed to verify receipt"));
+  }, [txHash, network]);
+
+  return (
+    <main className="mx-auto max-w-3xl px-4 py-8 sm:px-6 space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg" style={{ background: "var(--accent-soft)", color: "var(--accent-primary)" }}>
+            <Shield className="h-5 w-5" />
+          </div>
+          <div className="min-w-0">
+            <h1 className="text-2xl font-bold tracking-tight">Cryptographic Payment Receipt</h1>
+            <p className="text-xs" style={{ color: "var(--ink-secondary)" }}>Live Stellar {network.toUpperCase()} Horizon Proof-of-Settlement</p>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => window.print()} className="btn-primary inline-flex min-h-[44px] items-center gap-1.5 px-3.5 text-xs font-medium">
+            <Printer className="h-4 w-4" /><span>Print / Save PDF</span>
+          </button>
+          <Link href="/" className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3.5 text-xs font-medium">
+            <ArrowLeft className="h-4 w-4" /><span>Console</span>
+          </Link>
+        </div>
+      </div>
+
+      {error ? (
+        <section role="alert" className="surface-panel p-6 space-y-2 text-xs">
+          <div className="flex items-center gap-2 font-semibold text-sm" style={{ color: "var(--accent-danger)" }}>
+            <AlertCircle className="h-5 w-5 shrink-0" /><span>Receipt Verification Failed</span>
+          </div>
+          <p style={{ color: "var(--ink-secondary)" }}>{error}</p>
+        </section>
+      ) : !receipt ? (
+        <section className="surface-panel p-8 text-center text-xs" style={{ color: "var(--ink-secondary)" }}>
+          Verifying cryptographic ledger proof on Horizon ({network})...
+        </section>
+      ) : (
+        <section className="surface-panel p-6 space-y-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3" style={{ borderColor: "var(--border-hairline)" }}>
+            <div className="flex items-center gap-2 font-bold text-sm" style={{ color: receipt.successful ? "var(--accent-ok)" : "var(--accent-danger)" }}>
+              <CheckCircle2 className="h-5 w-5 shrink-0" />
+              <h2 className="text-xl font-bold">{receipt.successful ? "VERIFIED SETTLEMENT RECEIPT" : "FAILED TRANSACTION"}</h2>
+            </div>
+            <span className="pill">Ledger #{receipt.ledger.toLocaleString()}</span>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="subtle-panel p-3"><div style={{ color: "var(--ink-muted)" }}>Timestamp (UTC)</div><div className="mt-0.5 font-semibold num-tabular">{receipt.createdAtIso}</div></div>
+            <div className="subtle-panel p-3"><div style={{ color: "var(--ink-muted)" }}>Source Account &amp; Fee</div><div className="mt-0.5 font-semibold code-addr">{shortenAddr(receipt.sourceAccount, 6, 6)} · {receipt.feeChargedStroops} stroops</div></div>
+          </div>
+
+          <div className="subtle-panel p-3 space-y-1.5">
+            <div style={{ color: "var(--ink-muted)" }}>Transaction Digest (SHA-256)</div>
+            <div className="code-addr break-all font-medium">{receipt.txHash}</div>
+            <div className="flex flex-wrap gap-2 pt-1 print:hidden">
+              <CopyPill label="Copy TX Hash" value={receipt.txHash} />
+              <a href={explorerTxUrl(receipt.txHash, network)} target="_blank" rel="noreferrer" className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 font-medium">
+                <span>Verify on Stellar Expert</span><ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="font-semibold">Verified Ledger Operations ({receipt.operations.length})</div>
+            {receipt.operations.map((op) => (
+              <div key={op.id} className="subtle-panel p-3 flex flex-wrap items-center justify-between gap-2">
+                <span><strong>{op.type}</strong>{op.contractFunction ? ` (${op.contractFunction})` : ""}</span>
+                <span className="num-tabular">{op.amount ? `${op.amount} ${op.assetCode}` : op.assetCode}{op.to ? ` -> ${shortenAddr(op.to, 6, 6)}` : ""}</span>
+              </div>
+            ))}
+          </div>
+
+          <div className="border-t pt-3 text-[11px]" style={{ borderColor: "var(--border-hairline)", color: "var(--ink-muted)" }}>
+            Vellum Treasury OS Proof Standard · Soroban Protocol 30 · CAP-84 Segregated Sub-Accounts · FIPS-204 ML-DSA-65 Audit Compatible
+          </div>
+        </section>
+      )}
+    </main>
+  );
+}
+
+export default function ReceiptPage() {
+  return (
+    <Suspense fallback={<main className="mx-auto max-w-3xl px-4 py-10 text-xs">Loading receipt...</main>}>
+      <ReceiptInner />
+    </Suspense>
+  );
+}

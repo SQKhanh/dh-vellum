@@ -75,6 +75,9 @@ const jsonSafe = (v: unknown): unknown =>
 export async function processRelayPayload(body: {
   mode?: "prepare" | "submit"; opXdrBase64?: string; sourcePublicKey?: string; txXdrBase64?: string; signedByFreighter?: boolean;
 }) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw new HttpGuardError(400, "Relay payload must be a JSON object");
+  }
   if (body.mode === "prepare") {
     if (typeof body.opXdrBase64 !== "string" || !body.opXdrBase64 || body.opXdrBase64.length > 16_384) throw new HttpGuardError(400, "Missing or oversized opXdrBase64");
     if (body.sourcePublicKey !== undefined && !StrKey.isValidEd25519PublicKey(body.sourcePublicKey)) throw new HttpGuardError(400, "Invalid sourcePublicKey");

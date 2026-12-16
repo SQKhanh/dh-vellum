@@ -10,7 +10,7 @@ export interface ActionInboxItem {
   category: "execute" | "approval" | "frozen" | "incident" | "ttl" | "velocity";
   title: string;
   detail: string;
-  targetTab: "transfers" | "subaccounts" | "governance";
+  targetTab: "transfers" | "subaccounts" | "close" | "governance";
   ctaLabel: string;
   disbursementId?: number;
   laneId?: number;

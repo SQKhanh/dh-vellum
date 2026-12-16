@@ -45,13 +45,17 @@ async function waitHealth(timeoutMs = 90_000) {
 }
 
 async function verifySecurityHeaders(isProd) {
-  const res = await fetch(BASE_URL);
-  assert.equal(res.status, 200);
-  assert.equal(res.headers.get("x-content-type-options"), "nosniff");
-  assert.equal(res.headers.get("x-frame-options"), "DENY");
-  if (isProd) {
-    const csp = res.headers.get("content-security-policy") || "";
-    assert.ok(csp.includes("nonce-") && !csp.includes("'unsafe-eval'"), `Bad prod CSP: ${csp}`);
+  for (const p of ["", "/pay", `/receipt/${"a".repeat(64)}`]) {
+    const res = await fetch(`${BASE_URL}${p}`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(res.headers.get("x-frame-options"), "DENY");
+    assert.equal(res.headers.get("access-control-allow-origin"), null);
+    assert.equal(res.headers.get("x-powered-by"), null);
+    if (isProd) {
+      const csp = res.headers.get("content-security-policy") || "";
+      assert.ok(csp.includes("nonce-") && !csp.includes("'unsafe-eval'") && !csp.includes("script-src 'self' 'unsafe-inline'"), `Bad prod CSP on ${p}: ${csp}`);
+    }
   }
 }
 
@@ -174,13 +178,39 @@ async function runMode(isProd) {
     await page.locator("text=HTTP 402 | X-PAYMENT-402:").waitFor({ timeout: 15_000 });
     if (isProd) await page.screenshot({ path: path.join(IMG_DIR, "transfers-queue.png"), fullPage: true });
 
+    await page.locator("nav[aria-label='Workspace Tabs'] button:has-text('Close & Billing')").click();
+    await page.locator("button:has-text('Create Shareable /pay Link')").click();
+    await page.locator("a:has-text('Open /pay Portal')").waitFor();
+    const payHref = await page.locator("a:has-text('Open /pay Portal')").getAttribute("href");
+    await page.locator("button:has-text('Save AP Bill')").click();
+    await Promise.all([page.waitForEvent("download"), page.locator("button:has-text('QuickBooks Online CSV')").click()]);
+    await page.locator("button:has-text('Stitch Full Horizon History')").click();
+    await page.locator("button:has-text('Open Executive Board Pack')").click();
+    await page.locator("text=Vellum Executive Board").waitFor();
+    await page.locator("button[aria-label='Close board report']").click();
+
     await page.setViewportSize({ width: 390, height: 844 });
-    for (const tab of ["Overview", "Transfers", "Sub-Accounts", "Governance"]) {
+    for (const tab of ["Overview", "Transfers", "Sub-Accounts", "Close & Billing", "Governance"]) {
       await page.locator(`nav[aria-label='Workspace Tabs'] button:has-text('${tab}')`).click();
       await auditLayout(page, `Mobile-390x844-${tab}`);
       if (isProd && tab === "Overview") await page.screenshot({ path: path.join(IMG_DIR, "mobile-overview.png"), fullPage: true });
     }
-    await page.locator("nav[aria-label='Workspace Tabs'] button:has-text('Overview')").click();
+    if (payHref) {
+      await page.goto(`${BASE_URL}${payHref}`, { waitUntil: "networkidle" });
+      await page.locator("text=Invoice INV-2026-042").waitFor();
+      await auditLayout(page, "Mobile-390x844-PayPortal");
+    }
+    await page.goto(`${BASE_URL}/pay?i=TAMPERED_BAD_TOKEN`, { waitUntil: "networkidle" });
+    await page.locator("text=Invalid Payment Invoice Link").waitFor();
+    const dep = JSON.parse(fs.readFileSync(path.join(ROOT, "src", "config", "testnet-deployment.json"), "utf8"));
+    const sampleHash = Object.values(dep.seedTxHashes || {})[0];
+    if (sampleHash) {
+      await page.goto(`${BASE_URL}/receipt/${sampleHash}?net=testnet`, { waitUntil: "networkidle" });
+      await page.locator("text=VERIFIED SETTLEMENT RECEIPT").waitFor({ timeout: 20_000 });
+      await auditLayout(page, "Mobile-390x844-Receipt");
+    }
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    await page.locator("text=Vellum Treasury OS").waitFor();
     await page.locator("button[aria-label='Open Command Palette']").click();
     await auditLayout(page, "Mobile-390x844-CommandPalette");
     await page.locator("button[aria-label='Close command palette']").click();
@@ -226,7 +256,6 @@ async function runMode(isProd) {
     await execBtn.click();
     await page.locator("div.subtle-panel:has-text('Batch #0 (2 Payouts)') span:has-text('Executed')").waitFor({ timeout: 45_000 });
 
-    const dep = JSON.parse(fs.readFileSync(path.join(ROOT, "src", "config", "testnet-deployment.json"), "utf8"));
     await testX402PrepaidVoucherFlow(dep.showcaseVaultId);
 
     assert.equal(errs.length, 0, `Browser errors detected: ${errs.join(" | ")}`);

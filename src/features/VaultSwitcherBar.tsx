@@ -94,7 +94,7 @@ export function VaultSwitcherBar({
           <button type="button" onClick={() => setShowConnect((v) => !v)} className="btn-secondary min-h-[44px] px-3 font-medium">
             + Track C... Contract
           </button>
-          <button type="button" onClick={onOpenWizard} className="btn-primary inline-flex min-h-[44px] items-center gap-1.5 px-3 font-medium">
+          <button type="button" disabled={network === "mainnet"} onClick={onOpenWizard} className="btn-primary inline-flex min-h-[44px] items-center gap-1.5 px-3 font-medium disabled:opacity-45">
             <Plus className="h-3.5 w-3.5" /><span>New Org Vault</span>
           </button>
         </div>

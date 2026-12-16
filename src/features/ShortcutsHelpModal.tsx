@@ -7,6 +7,7 @@ const SHORTCUTS = [
   { keys: "G then O", desc: "Jump to Overview & Runway Lab" },
   { keys: "G then T", desc: "Jump to Transfers & Batch Payroll" },
   { keys: "G then S", desc: "Jump to Sub-Accounts & Cross-Lane Rebalance" },
+  { keys: "G then I", desc: "Jump to Close, AR Invoicing (/pay) & AP Payroll" },
   { keys: "G then G", desc: "Jump to Governance & Audit Exports" },
   { keys: "?", desc: "Toggle Keyboard Shortcuts Legend" },
   { keys: "Esc", desc: "Close open Palette, Wizard, or Shortcuts overlay" },
