@@ -1,3 +1,4 @@
+import { escapeCsvCell } from "./exports";
 import { formatTokens } from "./policyMath";
 import type { AssetCode, VaultState } from "./types";
 
@@ -27,11 +28,6 @@ export interface LaneBankStatement {
   closingUsdcStroops: string;
   entries: LaneStatementEntry[];
 }
-
-const sanitizeCsvCell = (raw: string): string => {
-  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
-  return `"${safe.replace(/"/g, '""')}"`;
-};
 
 /** Reconciles chronological lane inflows & outflows directly against live CAP-84 W... closing balances. */
 export function deriveLaneBankStatement(
@@ -118,13 +114,13 @@ export function buildLaneStatementCsv(stmt: LaneBankStatement): string {
   const header = ["Ledger", "Type", "Direction", "Asset", "Delta", "RunningBalance", "Detail", "TxHash"].join(",");
   const rows = stmt.entries.map((e) => [
     String(e.ledger),
-    sanitizeCsvCell(e.kind),
+    escapeCsvCell(e.kind),
     e.direction,
     e.assetCode,
     formatTokens(e.deltaStroops, 7),
     formatTokens(e.runningBalanceStroops, 7),
-    sanitizeCsvCell(e.detail),
-    e.txHash,
+    escapeCsvCell(e.detail),
+    escapeCsvCell(e.txHash),
   ].join(","));
   return [header, ...rows].join("\n");
 }

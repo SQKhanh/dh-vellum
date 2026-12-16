@@ -69,13 +69,13 @@ Measured directly against live Testnet V5 Showcase (`CBOY247RDDV4IFO4JY6SW2KDEN5
 
 ---
 
-## 5. End-to-End & Security Verification Gates (`Vellum OS 5.0 — Wave 9 Complete: Pillars 19–21 & RT14 Fixes`)
+## 5. End-to-End & Security Verification Gates (`Vellum OS 5.0.1 — Wave 9 Complete + RT15 Zero-Defect`)
 
 | Gate | Command | Result |
 |---|---|---|
-| Anti-Slop Design & UI Audit | `node kill_ai_slop_scan.mjs src` | **`0` slop signals** across `154` files under `src` (`5.0`) |
-| TypeScript & Layer Firewall | `npx tsc --noEmit && npm run check:arch` | **0 TS errors**, **0 ESLint errors/warnings**, **0 depcruise violations** (`179` modules, `939` deps), **`129/129` non-test TS/TSX/MJS files under `src/` & `scripts/` `<= 300` LOC (max `266` in `src/app/page.tsx`)**, **`29/29` Rust files `<= 300` LOC**, `0` scattered `localStorage` (`5.0`) |
-| TypeScript Unit & Property Suite | `npm test` | **31 files, 269/269 passed** (incl. `fast-check` properties + Wave 9 engines/services/features tests for `coldApprovalPacket`, `verifyMlDsa65Digest`, `laneStatement` + CSV guard, `deriveThreeScenarioMatrix`, `probeVaultLedgerPulse`, `adaptivePolicy` fractional USDC donor & Anchor `$100M` clamping) (`5.0`) |
+| Anti-Slop Design & UI Audit | `node kill_ai_slop_scan.mjs src` | **`0` slop signals** across `154` files under `src` (`5.0.1`) |
+| TypeScript & Layer Firewall | `npx tsc --noEmit && npm run check:arch` | **0 TS errors**, **0 ESLint errors/warnings**, **0 depcruise violations** (`179` modules, `940` deps), **`130/130` non-test TS/TSX/MJS files under `src/` & `scripts/` `<= 300` LOC (max `282` in `scripts/e2e_verify.mjs`, `281` in `src/app/page.tsx`)**, **`29/29` Rust files `<= 300` LOC**, `0` scattered `localStorage` (`5.0.1`) |
+| TypeScript Unit & Property Suite | `npm test` | **31 files, 270/270 passed** (incl. `fast-check` properties + Wave 9 engines/services/features tests + `[RT15-LOW]` leading-whitespace/newline CSV formula injection neutralization via unified `escapeCsvCell`) (`5.0.1`) |
 | Production Build & Dependency Audit | `npm run build && npm audit --omit=dev` | **9/9 routes compiled (`0` errors)**, **0 vulnerabilities** (`5.0`) |
 | CLI Agent, Cold ML-DSA-65 & TTL Hygiene | `npm run agent:pay -- --dry-run` & `npm run verify:recovery -- --self-test --sign-disbursement --disb-id 2 --expiry-ledger 6500000 --json` | Live `LaneCfg #103` verified; offline FIPS 204 `ML-DSA-65` disbursement packet signing verified; Showcase Vault `CBOY24...4THF` Soroban TTL extended (`extendFootprintTtl` + `bump_ttl` TX `b9905444e8129a4adffd164a987cf5ec7420687dbb668fcb22139452c294db11`, min `liveUntil = 8,285,327` / **`~115.7d`** at ledger `6285330`) (`5.0`) |
 | Dual-Mode Playwright E2E | `npm run test:e2e` (`DEV` + `PROD` on port `3003`) | **DEV (`21.03s` sandbox) + PROD (`next build` + `15.83s` sandbox) 100% pass**, `0` console/page/hydration errors, WCAG tap targets & `0` overflow across **all 5 tabs + Progressive Disclosure `Overview` switcher + 4-step 60s CFO Walkthrough + Per-Lane Bank Statement drawer + Cold `ML-DSA-65` `/approve` import + `/pay` + `/pay?i=TAMPERED` + `/claim` + `/verify` + `/receipt/[txHash]?item=0` + `/receipt/[txHash]` + `/methodology` at `390×844`**, Dynamic Nonce CSP & Clear-Sign live 45s timelock -> **`Execute Settlement`** settled on-chain! (`5.0`) |

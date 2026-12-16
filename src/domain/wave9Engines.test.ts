@@ -131,6 +131,36 @@ describe("Wave 9 Vellum OS 5.0 — RT14 Fixes & Pillars 19–21 Domain Tests", (
     );
   });
 
+  it("neutralizes leading-whitespace and newline CSV formula injection payloads via escapeCsvCell ([RT15-LOW])", () => {
+    const payloads = [
+      " =cmd|'/C calc'!A0",
+      "\n=1+1",
+      "  +2+3",
+      " -2+3",
+      " @SUM(1+1)",
+    ];
+    const base = makeMockVaultState();
+    const events: LedgerEventItem[] = payloads.map((detail, i) => ({
+      id: `rt15-csv-${i}`,
+      ledger: 6100 + i,
+      txHash: "d".repeat(64),
+      kind: "Policy Transfer",
+      laneId: 101,
+      secondaryLaneId: null,
+      muxedAddress: base.lanes[0].muxedAddress,
+      assetCode: "USDC",
+      amountStroops: "10000000",
+      detail,
+    }));
+    const stmt = deriveLaneBankStatement({ ...base, recentEvents: events }, 101, "ALL");
+    expect(stmt).not.toBeNull();
+    const csv = buildLaneStatementCsv(stmt!);
+    for (const payload of payloads) {
+      expect(csv).toContain(`"'${payload}"`);
+      expect(csv).not.toContain(`,"${payload}",`);
+    }
+  });
+
   it("computes consistent 3-Scenario Side-by-Side Boardroom Stress Matrix ([21.3])", () => {
     const v = makeMockVaultState();
     const matrix = deriveThreeScenarioMatrix(v, loadRwaSweepPrefs());
