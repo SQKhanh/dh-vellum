@@ -1,230 +1,85 @@
 "use client";
 
-import {
-  formatTokens,
-  formatUsdCents,
-  stroopsToUsdCentsCeil,
-} from "@/domain/policyMath";
+import { formatTokens, formatUsdCents, stroopsToUsdCentsCeil } from "@/domain/policyMath";
 import type { VaultState } from "@/domain/types";
-import type { NavSection } from "./CommandHeader";
+import type { AppTab } from "./CommandHeader";
 import { OverviewLaneList } from "./OverviewLaneList";
+import { Panel, StatusLabel, formatUtcMillis } from "./shared/StatusHelpers";
 import { TreasuryAnalyticsPanel } from "./TreasuryAnalyticsPanel";
-import { AddressLink, StatusLabel, formatUtcMillis } from "./shared/StatusHelpers";
 
-export function OverviewPanel({
-  vault,
-  onNavigate,
-}: {
-  vault: VaultState;
-  onNavigate: (tab: NavSection) => void;
-}) {
-  const xlmPriceMicro = BigInt(Math.max(vault.xlmOracle.conservativeMicro, 0));
-  const usdcPriceMicro = BigInt(Math.max(vault.usdcOracle.conservativeMicro, 0));
-  const totalTreasuryUsd =
-    stroopsToUsdCentsCeil(BigInt(vault.totalAllocXlmStroops), xlmPriceMicro) +
-    stroopsToUsdCentsCeil(BigInt(vault.totalAllocUsdcStroops), usdcPriceMicro);
-  const pendingSingle = vault.proposals.filter(
-    (p) => p.status === "Pending" || p.status === "Approved",
-  ).length;
-  const pendingBatches = vault.batches.filter(
-    (b) => b.status === "Pending" || b.status === "Approved",
-  ).length;
-  const pendingCount = pendingSingle + pendingBatches;
-  const hasUnalloc =
-    BigInt(vault.unallocatedXlmStroops) > 0n || BigInt(vault.unallocatedUsdcStroops) > 0n;
-  const minTtlDays = vault.ttlEntries.reduce(
-    (m, t) => Math.min(m, t.estimatedDaysRemaining),
-    999,
-  );
+export function OverviewPanel({ vault, onOpenTab }: { vault: VaultState; onOpenTab: (t: AppTab) => void }) {
+  const xP = BigInt(Math.max(vault.xlmOracle.conservativeMicro, 0));
+  const uP = BigInt(Math.max(vault.usdcOracle.conservativeMicro, 0));
+  const totalUsd = xP > 0n ? stroopsToUsdCentsCeil(BigInt(vault.totalAllocXlmStroops), xP) + stroopsToUsdCentsCeil(BigInt(vault.totalAllocUsdcStroops), uP) : 0;
+  const openQueue = vault.disbursements.filter((d) => d.status === "Pending" || d.status === "Approved");
+  const sampleBatch = vault.disbursements.find((d) => d.items.length > 1) ?? null;
 
   return (
     <div className="space-y-5">
-      <section className="surface-panel p-5 sm:p-6">
-        <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-center">
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <StatusLabel
-                tone={vault.config.globalFrozen ? "danger" : "ok"}
-                text={vault.config.globalFrozen ? "Global Pause Active" : "Treasury Operational"}
-              />
-              <StatusLabel
-                tone={
-                  vault.xlmOracle.mode === "DUAL_OK"
-                    ? "ok"
-                    : vault.xlmOracle.mode === "UNAVAILABLE"
-                      ? "danger"
-                      : "warn"
-                }
-                text={
-                  vault.xlmOracle.mode === "DUAL_OK"
-                    ? "Dual Oracle Verified"
-                    : vault.xlmOracle.mode === "UNAVAILABLE"
-                      ? "Oracle Halted"
-                      : "Single-Oracle +10% Haircut"
-                }
-              />
-              {(vault.usdcOracle.conservativeMicro <= 0 ||
-                vault.usdcOracle.mode === "UNAVAILABLE") && (
-                <StatusLabel tone="danger" text="USDC Oracle Paused / Depegged" />
-              )}
-              <span className="text-xs" style={{ color: "var(--ink-muted)" }}>
-                Stellar Testnet Protocol {vault.ledger.protocolVersion}
-              </span>
-            </div>
-
-            <h1 className="text-3xl font-bold tracking-tight num-tabular sm:text-4xl">
-              {formatUsdCents(totalTreasuryUsd)}
-            </h1>
-            <p className="text-sm" style={{ color: "var(--ink-secondary)" }}>
-              Segregated across {vault.lanes.length} CAP-84 sub-accounts (
-              <span className="num-tabular font-medium">
-                {formatTokens(vault.totalAllocXlmStroops)} XLM
-              </span>{" "}
-              and{" "}
-              <span className="num-tabular font-medium">
-                {formatTokens(vault.totalAllocUsdcStroops)} USDC
-              </span>
-              )
-            </p>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3 sm:min-w-[320px]">
-            {[
-              { label: "Action Queue", value: String(pendingCount) },
-              {
-                label: "XLM Oracle Price",
-                value:
-                  vault.xlmOracle.conservativeMicro > 0
-                    ? `$${(vault.xlmOracle.conservativeMicro / 1e8).toFixed(4)}`
-                    : "Unavailable",
-              },
-              { label: "Policy Incidents", value: String(vault.incidents.length) },
-              {
-                label: "Min State TTL",
-                value: minTtlDays === 999 ? "Active" : `${minTtlDays}d`,
-              },
-            ].map((item) => (
-              <div key={item.label} className="subtle-panel px-3.5 py-2.5">
-                <div className="text-xs" style={{ color: "var(--ink-muted)" }}>
-                  {item.label}
-                </div>
-                <div className="mt-1 text-lg font-semibold num-tabular">{item.value}</div>
-              </div>
-            ))}
-          </div>
+      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="surface-panel p-4 space-y-1">
+          <div className="text-xs" style={{ color: "var(--ink-secondary)" }}>Allocated Multi-Lane Reserve</div>
+          <div className="text-xl font-bold num-tabular">{formatUsdCents(totalUsd)}</div>
+          <div className="text-xs num-tabular" style={{ color: "var(--ink-muted)" }}>{formatTokens(vault.totalAllocXlmStroops)} XLM · {formatTokens(vault.totalAllocUsdcStroops)} USDC</div>
         </div>
-
-        {vault.isShowcase && (
-          <div
-            className="subtle-panel mt-4 p-3 text-xs sm:text-sm"
-            style={{ backgroundColor: "var(--accent-tint)", color: "var(--ink-primary)" }}
-          >
-            <strong>Reference Showcase Vault (Read-Only Demo State):</strong> Pre-seeded on Stellar
-            Testnet. Click <strong>Launch Isolated Sandbox Vault</strong> in the top bar to deploy
-            your own isolated treasury and sign live transactions.
-          </div>
-        )}
+        <div className="surface-panel p-4 space-y-1">
+          <div className="text-xs" style={{ color: "var(--ink-secondary)" }}>Unallocated Vault Float</div>
+          <div className="text-xl font-bold num-tabular">{formatTokens(vault.unallocatedXlmStroops)} XLM</div>
+          <div className="text-xs num-tabular" style={{ color: "var(--ink-muted)" }}>{formatTokens(vault.unallocatedUsdcStroops)} USDC available to allocate</div>
+        </div>
+        <div className="surface-panel p-4 space-y-1">
+          <div className="text-xs" style={{ color: "var(--ink-secondary)" }}>Dual-Oracle XLM / USDC</div>
+          <div className="text-xl font-bold num-tabular">${(vault.xlmOracle.conservativeMicro / 1e8).toFixed(4)} / ${(vault.usdcOracle.conservativeMicro / 1e8).toFixed(4)}</div>
+          <StatusLabel tone={vault.xlmOracle.mode === "UNAVAILABLE" ? "danger" : vault.xlmOracle.mode === "RESILIENT_HAIRCUT" ? "warn" : "ok"} text={vault.xlmOracle.mode} />
+        </div>
+        <div className="surface-panel p-4 space-y-1">
+          <div className="text-xs" style={{ color: "var(--ink-secondary)" }}>Disbursements &amp; Protocol 30</div>
+          <div className="text-xl font-bold num-tabular">{vault.disbursements.length} Total ({openQueue.length} Open)</div>
+          <div className="text-xs" style={{ color: "var(--ink-muted)" }}>{formatUtcMillis(vault.ledger.closeTimeMs)}</div>
+        </div>
       </section>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <OverviewLaneList lanes={vault.lanes} onManage={() => onNavigate("subaccounts")} />
+      <OverviewLaneList vault={vault} onOpenTab={onOpenTab} />
 
-        <section className="surface-panel min-w-0 p-5 lg:col-span-5">
-          <div className="mb-4 flex items-center justify-between gap-2">
-            <h2 className="text-xl font-semibold">Action Required & Telemetry</h2>
-            <button
-              type="button"
-              onClick={() => onNavigate("transfers")}
-              className="inline-flex min-h-[44px] items-center text-xs font-medium underline sm:min-h-0"
-              style={{ color: "var(--accent)" }}
-            >
-              Open Queue
-            </button>
-          </div>
-
-          <div className="space-y-3">
-            {hasUnalloc && (
-              <div className="subtle-panel flex items-center justify-between gap-3 p-3">
-                <div className="text-xs">
-                  <div className="font-semibold">Unallocated Deposit Detected</div>
-                  <div className="num-tabular" style={{ color: "var(--ink-secondary)" }}>
-                    {formatTokens(vault.unallocatedXlmStroops)} XLM /{" "}
-                    {formatTokens(vault.unallocatedUsdcStroops)} USDC awaits CFO reconciliation
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onNavigate("subaccounts")}
-                  className="btn-secondary min-h-[44px] px-3 text-xs font-medium"
-                >
-                  Reconcile
-                </button>
-              </div>
-            )}
-
-            {vault.batches.slice(0, 2).map((b) => (
-              <div key={`b-${b.id}`} className="subtle-panel flex items-center justify-between gap-3 p-3">
-                <div>
-                  <div className="text-xs font-semibold">
-                    Atomic Batch #{b.id} ({b.items.length} payouts)
-                  </div>
-                  <div className="mt-0.5 text-xs num-tabular" style={{ color: "var(--ink-secondary)" }}>
-                    {formatUsdCents(b.totalUsdCents)} | Weight {b.approvalWeight}/
-                    {vault.config.quorumThreshold}
-                  </div>
-                </div>
-                <StatusLabel
-                  tone={b.status === "Executed" ? "ok" : b.status === "Approved" ? "warn" : "neutral"}
-                  text={b.status}
-                />
-              </div>
-            ))}
-
-            {vault.proposals.slice(0, 2).map((p) => (
-              <div key={p.id} className="subtle-panel flex items-center justify-between gap-3 p-3">
-                <div>
-                  <div className="text-xs font-semibold">
-                    Proposal #{p.id} (Lane #{p.laneId})
-                  </div>
-                  <div className="mt-0.5 text-xs num-tabular" style={{ color: "var(--ink-secondary)" }}>
-                    {formatTokens(p.amountStroops)} {p.assetCode} ({formatUsdCents(p.usdCentsAtProposal)})
-                  </div>
-                </div>
-                <StatusLabel
-                  tone={
-                    p.status === "Executed"
-                      ? "ok"
-                      : p.status === "Approved"
-                        ? "warn"
-                        : "neutral"
-                  }
-                  text={p.status}
-                />
-              </div>
-            ))}
-
-            <div className="subtle-panel space-y-1.5 p-3 text-xs">
-              <div className="font-semibold">Stellar Protocol 30 Telemetry</div>
+      <div className="grid gap-5 lg:grid-cols-2">
+        <Panel
+          title="Atomic Multi-Asset Payroll Proof"
+          subtitle="All-or-nothing Soroban settlement debiting multiple departments in 1 TX."
+          right={<button type="button" onClick={() => onOpenTab("transfers")} className="btn-secondary min-h-[44px] px-3 text-xs font-medium">Open Disbursements</button>}
+        >
+          {sampleBatch ? (
+            <div className="subtle-panel p-4 space-y-2 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span style={{ color: "var(--ink-muted)" }}>Vault Contract</span>
-                <AddressLink address={vault.vaultId} chars={5} />
+                <span className="text-sm font-semibold">Atomic Batch #{sampleBatch.id} ({sampleBatch.items.length} Payouts)</span>
+                <StatusLabel tone={sampleBatch.status === "Executed" ? "ok" : "warn"} text={sampleBatch.status} />
               </div>
-              <div className="flex flex-wrap justify-between gap-2">
-                <span style={{ color: "var(--ink-muted)" }}>Ledger Close (CAP-88)</span>
-                <span className="code-addr num-tabular">
-                  #{vault.ledger.sequence} | {formatUtcMillis(vault.ledger.closeTimeMs)}
-                </span>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span style={{ color: "var(--ink-muted)" }}>Oracle Spread (XLM)</span>
-                <span className="num-tabular font-medium">
-                  {(vault.xlmOracle.spreadBps / 100).toFixed(2)}% (limit{" "}
-                  {(vault.oracleCfg.maxDeviationBps / 100).toFixed(2)}%)
-                </span>
+              <div style={{ color: "var(--ink-secondary)" }}>
+                Total Value: <strong className="num-tabular">{formatUsdCents(sampleBatch.totalUsdCents)}</strong> · Auth: {sampleBatch.approvalKind ?? "Pending"}
               </div>
             </div>
-          </div>
-        </section>
+          ) : (
+            <div className="subtle-panel p-4 text-xs" style={{ color: "var(--ink-muted)" }}>Create a multi-row payroll batch on the Transfers tab to verify atomic settlement.</div>
+          )}
+        </Panel>
+
+        <Panel
+          title="Policy Guard Alerts (Non-Fatal CAP-84)"
+          subtitle="Blocked delegate attempts record immutable incidents & auto-freeze compromised lanes."
+          right={<button type="button" onClick={() => onOpenTab("governance")} className="btn-secondary min-h-[44px] px-3 text-xs font-medium">Inspect Audit Log</button>}
+        >
+          {vault.incidents.length === 0 ? (
+            <div className="subtle-panel p-4 text-xs" style={{ color: "var(--ink-muted)" }}>Zero policy violations recorded on this vault.</div>
+          ) : (
+            <div className="space-y-2">
+              {vault.incidents.slice(-2).reverse().map((inc) => (
+                <div key={inc.id} className="subtle-panel p-3 flex items-center justify-between gap-2 text-xs">
+                  <span><strong>Incident #{inc.id}</strong> (Lane #{inc.laneId}): {inc.reasonLabel}</span>
+                  <StatusLabel tone="warn" text={`Code #${inc.reasonCode}`} />
+                </div>
+              ))}
+            </div>
+          )}
+        </Panel>
       </div>
 
       <TreasuryAnalyticsPanel vault={vault} />

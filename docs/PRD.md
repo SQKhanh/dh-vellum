@@ -1,7 +1,7 @@
 # Product Requirements Document (PRD) — `Vellum`
 
-> **Product:** **Vellum** (`SQKhanh/dh-vellum`)  
-> **Category:** Programmable Corporate Treasury & Sub-Ledger OS for Stellar (`V4` Multi-Asset + Weighted M-of-N + Atomic Batch Payouts)  
+> **Product:** **Vellum V7** (`SQKhanh/dh-vellum`)  
+> **Category:** Programmable Corporate Treasury & Sub-Ledger OS for Stellar (`V5` Unified Disbursements + Weighted M-of-N + `<0.5ms` x402 Channels)  
 > **Network:** Stellar Testnet (`protocolVersion: 30`, `soroban-sdk 30.0.0`, `@stellar/stellar-sdk 17.5.0`).
 
 ---

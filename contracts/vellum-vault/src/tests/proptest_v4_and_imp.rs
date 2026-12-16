@@ -9,13 +9,16 @@ use soroban_sdk::{
 };
 
 use crate::auth;
-use crate::proposals::STATUS_EXECUTED;
+use crate::disburse::STATUS_EXECUTED;
 use crate::tests::mocks::{
     p256_keypair, sign_approval_p256, sign_approval_pq, sign_gov, MockRedStone, MockReflector,
 };
+use crate::tests::test_helpers::{
+    act_remove_signer, act_set_quorum, rd_disb, rd_lane, single_item,
+};
 use crate::types::{
-    ApprovalAuth, BatchItem, CfoSignerInput, GovernanceAction, LaneConfig, LaneInit, OracleCfg,
-    VellumError, SIGNER_KIND_ADDRESS, SIGNER_KIND_MLDSA65, SIGNER_KIND_P256,
+    ApprovalAuth, CfoSignerRecord, DisbursementItem, GovernanceAction, LaneConfig, LaneInit,
+    OracleCfg, VellumError, SIGNER_KIND_ADDRESS, SIGNER_KIND_MLDSA65, SIGNER_KIND_P256,
 };
 use crate::{VellumVault, VellumVaultClient};
 
@@ -114,7 +117,7 @@ proptest! {
         f.v.deposit_to_lane(&f.dep, MuxedAddress::new(f.vid.clone(), 102), &f.xlm, &10_000_000_000);
 
         let (_pq2_sk, _pq2_pk, pq2_hash) = pq_from_seed(&env, 44);
-        let add2 = GovernanceAction::UpsertCfoSigner(CfoSignerInput {
+        let add2 = GovernanceAction::UpsertCfoSigner(CfoSignerRecord {
             signer_hash: pq2_hash, kind: SIGNER_KIND_MLDSA65, weight: 2, active: true, addr: None,
         });
         f.v.govern(&0, &500, &add2, &f.pq_pk, &sign_gov(&env, &f.vid, &f.pq_sk, 0, 500, &add2));
@@ -122,51 +125,51 @@ proptest! {
 
         let mut nonce = 1u64;
         if is_batch {
-            let bid = f.v.create_batch_proposal(&vec![
+            let bid = f.v.create_disbursement(&vec![
                 &env,
-                BatchItem { lane_id: 101, asset: f.xlm.clone(), to: f.vendor.clone(), amount: 4_000_000_000 },
-                BatchItem { lane_id: 102, asset: f.xlm.clone(), to: f.vendor.clone(), amount: 3_000_000_000 },
+                DisbursementItem { lane_id: 101, asset: f.xlm.clone(), to: f.vendor.clone(), amount: 4_000_000_000 },
+                DisbursementItem { lane_id: 102, asset: f.xlm.clone(), to: f.vendor.clone(), amount: 3_000_000_000 },
             ], &meta);
-            let pre: BytesN<32> = env.as_contract(&f.vid, || env.crypto().sha256(&auth::build_batch_approval_preimage(&env, bid, 500)).into());
+            let pre: BytesN<32> = env.as_contract(&f.vid, || env.crypto().sha256(&auth::build_approval_preimage(&env, bid, 500)).into());
             let (sig, _) = f.p256_sk.sign_prehash(&pre.to_array()).unwrap();
             let auth_b = ApprovalAuth::Secp256r1(f.p256_pk.clone(), BytesN::from_array(&env, &sig.normalize_s().unwrap_or(sig).to_bytes().into()));
-            let exec_at = f.v.approve_batch_proposal(&bid, &500, &auth_b);
+            let exec_at = f.v.approve_disbursement(&bid, &500, &auth_b);
             if revoke_signer {
-                let rm = GovernanceAction::RemoveCfoSigner(env.crypto().sha256(&f.p256_pk.clone().into()).into());
+                let rm = act_remove_signer(env.crypto().sha256(&f.p256_pk.clone().into()).into());
                 f.v.govern(&nonce, &500, &rm, &f.pq_pk, &sign_gov(&env, &f.vid, &f.pq_sk, nonce, 500, &rm));
                 nonce += 1;
             }
             if raise_threshold {
-                let th = GovernanceAction::SetQuorumThreshold(2);
+                let th = act_set_quorum(2);
                 f.v.govern(&nonce, &500, &th, &f.pq_pk, &sign_gov(&env, &f.vid, &f.pq_sk, nonce, 500, &th));
             }
             env.ledger().set_timestamp(exec_at + 1);
             let p_micro = i128::from(xlm_cents_after) * 1_000_000;
             f.refl.set_price(&Symbol::new(&env, "XLM"), &(p_micro * 1_000_000), &exec_at);
             f.rs.set_price(&String::from_str(&env, "XLM"), &(p_micro as u128), &(exec_at * 1000));
-            let res = f.v.try_execute_batch_proposal(&bid);
+            let res = f.v.try_execute_disbursement(&bid);
             let should_succeed = !revoke_signer && !raise_threshold && (700 * i128::from(xlm_cents_after) <= 10_000);
             prop_assert_eq!(res.is_ok(), should_succeed);
         } else {
-            let pid = f.v.propose_transfer(&101, &f.xlm, &f.vendor, &7_000_000_000, &meta);
-            let exec_at = f.v.approve_proposal(&pid, &500, &sign_approval_p256(&env, &f.vid, &f.p256_sk, &f.p256_pk, pid, 500));
+            let pid = f.v.create_disbursement(&single_item(&env, 101, &f.xlm, &f.vendor, 7_000_000_000), &meta);
+            let exec_at = f.v.approve_disbursement(&pid, &500, &sign_approval_p256(&env, &f.vid, &f.p256_sk, &f.p256_pk, pid, 500));
             if revoke_signer {
-                let rm = GovernanceAction::RemoveCfoSigner(env.crypto().sha256(&f.p256_pk.clone().into()).into());
+                let rm = act_remove_signer(env.crypto().sha256(&f.p256_pk.clone().into()).into());
                 f.v.govern(&nonce, &500, &rm, &f.pq_pk, &sign_gov(&env, &f.vid, &f.pq_sk, nonce, 500, &rm));
                 nonce += 1;
             }
             if raise_threshold {
-                let th = GovernanceAction::SetQuorumThreshold(2);
+                let th = act_set_quorum(2);
                 f.v.govern(&nonce, &500, &th, &f.pq_pk, &sign_gov(&env, &f.vid, &f.pq_sk, nonce, 500, &th));
             }
             env.ledger().set_timestamp(exec_at + 1);
             let p_micro = i128::from(xlm_cents_after) * 1_000_000;
             f.refl.set_price(&Symbol::new(&env, "XLM"), &(p_micro * 1_000_000), &exec_at);
             f.rs.set_price(&String::from_str(&env, "XLM"), &(p_micro as u128), &(exec_at * 1000));
-            let res = f.v.try_execute_proposal(&pid);
+            let res = f.v.try_execute_disbursement(&pid);
             let should_succeed = !revoke_signer && !raise_threshold && (700 * i128::from(xlm_cents_after) <= 10_000);
             prop_assert_eq!(res.is_ok(), should_succeed);
-            if res.is_ok() { prop_assert_eq!(f.v.get_proposal(&pid).status, STATUS_EXECUTED); }
+            if res.is_ok() { prop_assert_eq!(rd_disb(&env, &f.vid, pid).status, STATUS_EXECUTED); }
         }
     }
 
@@ -183,7 +186,7 @@ proptest! {
 
         let pass_hash: BytesN<32> = env.crypto().sha256(&f.p256_pk.into()).into();
         let fake_addr = Address::generate(&env);
-        let up_act = GovernanceAction::UpsertCfoSigner(CfoSignerInput {
+        let up_act = GovernanceAction::UpsertCfoSigner(CfoSignerRecord {
             signer_hash: pass_hash,
             kind: kind_override,
             weight: 1,
@@ -195,14 +198,14 @@ proptest! {
 
         let bad_target = match target_sel { 0 => f.vid.clone(), 1 => f.xlm.clone(), 2 => f.usdc, _ => Address::generate(&env) };
         let meta = BytesN::from_array(&env, &[2u8; 32]);
-        let prop_res = f.v.try_propose_transfer(&101, &f.xlm, &bad_target, &100_000_000, &meta);
+        let prop_res = f.v.try_create_disbursement(&single_item(&env, 101, &f.xlm, &bad_target, 100_000_000), &meta);
         prop_assert_eq!(prop_res.is_err(), target_sel < 3);
 
         let out = f.v.delegate_fast_transfer(&101, &f.xlm, &f.vendor, &breach_amt, &meta);
         prop_assert!(!out.executed && out.tripped);
-        prop_assert!(f.v.get_lane(&101).frozen);
-        prop_assert!(!f.v.get_lane(&102).frozen);
-        prop_assert_eq!(f.v.try_propose_transfer(&101, &f.xlm, &f.vendor, &10_000_000, &meta), Err(Ok(VellumError::LaneFrozen)));
+        prop_assert!(rd_lane(&env, &f.vid, 101).frozen);
+        prop_assert!(!rd_lane(&env, &f.vid, 102).frozen);
+        prop_assert_eq!(f.v.try_create_disbursement(&single_item(&env, 101, &f.xlm, &f.vendor, 10_000_000), &meta), Err(Ok(VellumError::LaneFrozen)));
         let _ = sign_approval_pq as fn(&Env, &Address, &ExpandedSigningKey<MlDsa65>, &BytesN<1952>, u64, u32) -> _;
     }
 }

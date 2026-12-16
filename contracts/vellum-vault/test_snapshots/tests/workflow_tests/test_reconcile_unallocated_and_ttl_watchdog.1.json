@@ -1248,7 +1248,7 @@
                           },
                           {
                             "key": {
-                              "symbol": "next_batch_id"
+                              "symbol": "next_disbursement_id"
                             },
                             "val": {
                               "u64": "0"
@@ -1257,14 +1257,6 @@
                           {
                             "key": {
                               "symbol": "next_incident_id"
-                            },
-                            "val": {
-                              "u64": "0"
-                            }
-                          },
-                          {
-                            "key": {
-                              "symbol": "next_proposal_id"
                             },
                             "val": {
                               "u64": "0"

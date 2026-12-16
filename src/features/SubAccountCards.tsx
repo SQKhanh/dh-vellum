@@ -1,190 +1,83 @@
 "use client";
 
-import { useState } from "react";
-import { formatTokens, formatUsdCents } from "@/domain/policyMath";
-import type { SubAccountLane } from "@/domain/types";
+import { Lock, Unlock } from "lucide-react";
+import { formatTokens, formatUsdCents, shortenAddr } from "@/domain/policyMath";
+import type { VaultState } from "@/domain/types";
 import { QrCodeBox } from "./shared/QrCodeBox";
-import { AddressLink, StatusLabel } from "./shared/StatusHelpers";
+import { AddressLink, CopyPill, Panel, StatusLabel } from "./shared/StatusHelpers";
 
 export function SubAccountCards({
-  lanes,
-  canGov,
-  busy,
-  onToggleFreeze,
-  onUpdatePolicy,
-  onAllowVendor,
-  onRemoveVendor,
-  onRotateDelegate,
+  vault, canCfoWrite, busy, onToggleFreeze, onAddAllowlist,
 }: {
-  lanes: SubAccountLane[];
-  canGov: boolean;
-  busy: string | null;
-  onToggleFreeze: (laneId: number, currentFrozen: boolean) => void;
-  onUpdatePolicy: (lane: SubAccountLane, singleUsdStr: string, dailyUsdStr: string) => void;
-  onAllowVendor: (laneId: number, addr: string) => void;
-  onRemoveVendor: (laneId: number, addr: string) => void;
-  onRotateDelegate: (laneId: number, delegateAddr: string) => void;
+  vault: VaultState; canCfoWrite: boolean; busy: string | null;
+  onToggleFreeze: (laneId: number, frozen: boolean) => void; onAddAllowlist: (laneId: number, addr: string) => void;
 }) {
-  const [qrLaneId, setQrLaneId] = useState<number | null>(lanes[0]?.laneId ?? null);
-  const [editLaneId, setEditLaneId] = useState<number | null>(null);
-  const [singleUsd, setSingleUsd] = useState<string>("25");
-  const [dailyUsd, setDailyUsd] = useState<string>("100");
-  const [vendorAddr, setVendorAddr] = useState<string>("");
-  const [delegateAddr, setDelegateAddr] = useState<string>("");
-
-  const openEditor = (lane: SubAccountLane) => {
-    if (editLaneId === lane.laneId) {
-      setEditLaneId(null);
-      return;
-    }
-    setEditLaneId(lane.laneId);
-    setSingleUsd(String(Math.round(lane.singleTxCapUsdCents / 100)));
-    setDailyUsd(String(Math.round(lane.dailyCapUsdCents / 100)));
-    setVendorAddr("");
-    setDelegateAddr(lane.delegate);
-  };
-
   return (
-    <section className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-      {lanes.map((lane) => (
-        <div key={lane.laneId} className="surface-panel min-w-0 space-y-3 p-5">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <div className="text-base font-semibold">
-                #{lane.laneId} {lane.label}
-              </div>
-              <div className="text-xs" style={{ color: "var(--ink-muted)" }}>
-                Delegate: <AddressLink address={lane.delegate} chars={5} />
-              </div>
-            </div>
-            <StatusLabel
-              tone={lane.frozen ? "danger" : "ok"}
-              text={lane.frozen ? "ISOLATED" : "ACTIVE"}
-            />
-          </div>
-
-          <div className="subtle-panel space-y-1.5 p-3 text-xs">
-            <div className="flex justify-between">
-              <span style={{ color: "var(--ink-muted)" }}>XLM Balance</span>
-              <span className="font-semibold num-tabular">
-                {formatTokens(lane.xlmBalanceStroops)} XLM
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span style={{ color: "var(--ink-muted)" }}>USDC Balance</span>
-              <span className="font-semibold num-tabular">
-                {formatTokens(lane.usdcBalanceStroops)} USDC
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span style={{ color: "var(--ink-muted)" }}>Limits (Single / Daily)</span>
-              <span className="num-tabular">
-                {formatUsdCents(lane.singleTxCapUsdCents)} /{" "}
-                {formatUsdCents(lane.dailyCapUsdCents)} ({lane.dailyTxCount}/{lane.maxTxPerDay} tx)
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span style={{ color: "var(--ink-muted)" }}>Allowlisted Vendors</span>
-              <span>{lane.allowedRecipients.length} verified address(es)</span>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="code-addr" style={{ color: "var(--ink-secondary)" }}>
-              {lane.muxedAddress.slice(0, 12)}...{lane.muxedAddress.slice(-8)}
-            </span>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => setQrLaneId(qrLaneId === lane.laneId ? null : lane.laneId)}
-                className="btn-secondary min-h-[44px] px-3 text-xs"
-              >
-                {qrLaneId === lane.laneId ? "Hide QR" : "Show QR"}
-              </button>
-              <button
-                type="button"
-                disabled={!canGov || busy !== null}
-                onClick={() => openEditor(lane)}
-                className="btn-secondary min-h-[44px] px-3 text-xs disabled:opacity-45"
-              >
-                {editLaneId === lane.laneId ? "Close Policy" : "Edit Policy"}
-              </button>
-              <button
-                type="button"
-                disabled={!canGov || busy !== null}
-                onClick={() => onToggleFreeze(lane.laneId, lane.frozen)}
-                className="btn-secondary min-h-[44px] px-3 text-xs disabled:opacity-45"
-              >
-                {lane.frozen ? "Unfreeze" : "Freeze"}
-              </button>
-            </div>
-          </div>
-
-          {qrLaneId === lane.laneId && (
-            <div className="flex items-center gap-3 pt-1">
-              <QrCodeBox value={lane.muxedAddress} size={96} />
-              <div className="text-xs" style={{ color: "var(--ink-muted)" }}>
-                CAP-84 virtual sub-account routing into Lane #{lane.laneId}.
-              </div>
-            </div>
-          )}
-
-          {editLaneId === lane.laneId && (
-            <div className="subtle-panel space-y-2.5 p-3 text-xs">
-              <div className="font-semibold">Sub-Account Policy &amp; Access</div>
-              <div className="grid grid-cols-2 gap-2">
-                <label className="space-y-1">
-                  <span>Single-Tx Cap (USD)</span>
-                  <input type="number" min="0.01" step="0.01" value={singleUsd} onChange={(e) => setSingleUsd(e.target.value)} className="field-input min-h-[44px] w-full px-2 text-xs num-tabular" />
-                </label>
-                <label className="space-y-1">
-                  <span>Daily Cap (USD)</span>
-                  <input type="number" min="0.01" step="0.01" value={dailyUsd} onChange={(e) => setDailyUsd(e.target.value)} className="field-input min-h-[44px] w-full px-2 text-xs num-tabular" />
-                </label>
-              </div>
-              <button type="button" disabled={!canGov || busy !== null} onClick={() => onUpdatePolicy(lane, singleUsd, dailyUsd)} className="btn-secondary min-h-[44px] w-full px-3 text-xs">
-                Save USD Caps
-              </button>
-              {lane.allowedRecipients.length > 0 && (
-                <div className="space-y-1.5 pt-1">
-                  <div style={{ color: "var(--ink-muted)" }}>Current Allowlisted Vendors</div>
-                  {lane.allowedRecipients.map((addr) => (
-                    <div key={addr} className="flex items-center justify-between gap-2">
-                      <AddressLink address={addr} chars={6} />
-                      <button
-                        type="button"
-                        disabled={!canGov || busy !== null}
-                        onClick={() => onRemoveVendor(lane.laneId, addr)}
-                        className="btn-secondary min-h-[44px] shrink-0 px-3 text-xs"
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  ))}
+    <div className="space-y-5">
+      <div className="grid gap-4 lg:grid-cols-3">
+        {vault.lanes.map((lane) => (
+          <Panel
+            key={lane.laneId}
+            title={`#${lane.laneId} ${lane.label}`}
+            subtitle={`Cap ${formatUsdCents(lane.singleTxCapUsdCents)} tx / ${formatUsdCents(lane.dailyCapUsdCents)} day (${lane.maxTxPerDay} tx/d)`}
+            right={<StatusLabel tone={lane.frozen ? "danger" : "ok"} text={lane.frozen ? "Frozen" : "Active"} />}
+          >
+            <div className="flex items-start justify-between gap-3 text-xs">
+              <div className="space-y-1.5 min-w-0">
+                <div className="font-semibold num-tabular">{formatTokens(lane.xlmBalanceStroops)} XLM · {formatTokens(lane.usdcBalanceStroops)} USDC</div>
+                <div style={{ color: "var(--ink-secondary)" }}>Delegate: <AddressLink address={lane.delegate} chars={5} /></div>
+                <div style={{ color: "var(--ink-muted)" }}>Session expiry ledger #{lane.expiresAtLedger.toLocaleString()}</div>
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  <CopyPill label="Muxed W..." value={lane.muxedAddress} />
+                  <button
+                    type="button"
+                    disabled={!canCfoWrite || busy !== null}
+                    onClick={() => onToggleFreeze(lane.laneId, !lane.frozen)}
+                    className="btn-secondary inline-flex min-h-[44px] items-center gap-1 px-2.5 text-xs font-medium disabled:opacity-45"
+                  >
+                    {lane.frozen ? <Unlock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+                    <span>{lane.frozen ? "Unfreeze" : "Freeze"}</span>
+                  </button>
                 </div>
+              </div>
+              <QrCodeBox value={lane.muxedAddress} size={84} />
+            </div>
+
+            <div className="border-t pt-2.5 text-xs space-y-1.5" style={{ borderColor: "var(--border-hairline)" }}>
+              <div className="font-medium">Allowlist ({lane.allowedRecipients.length})</div>
+              {lane.allowedRecipients.map((r) => (
+                <div key={r} className="code-addr truncate" style={{ color: "var(--ink-secondary)" }}>{shortenAddr(r, 8, 8)}</div>
+              ))}
+              {canCfoWrite && (
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={() => {
+                    const addr = window.prompt(`Add allowlisted G.../C... address for Lane #${lane.laneId}:`)?.trim();
+                    if (addr) onAddAllowlist(lane.laneId, addr);
+                  }}
+                  className="btn-secondary min-h-[44px] w-full px-3 text-xs font-medium mt-1"
+                >
+                  + Add Allowlisted Recipient
+                </button>
               )}
-              <label className="block space-y-1">
-                <span>Add Allowlisted Recipient (G... or C...)</span>
-                <div className="flex gap-2">
-                  <input value={vendorAddr} onChange={(e) => setVendorAddr(e.target.value)} placeholder="G..." className="field-input code-addr min-h-[44px] w-full px-2 text-xs" />
-                  <button type="button" disabled={!canGov || !vendorAddr.trim() || busy !== null} onClick={() => onAllowVendor(lane.laneId, vendorAddr.trim())} className="btn-secondary min-h-[44px] shrink-0 px-3 text-xs">
-                    Add
-                  </button>
-                </div>
-              </label>
-              <label className="block space-y-1">
-                <span>Operational Delegate Key</span>
-                <div className="flex gap-2">
-                  <input value={delegateAddr} onChange={(e) => setDelegateAddr(e.target.value)} className="field-input code-addr min-h-[44px] w-full px-2 text-xs" />
-                  <button type="button" disabled={!canGov || !delegateAddr.trim() || busy !== null} onClick={() => onRotateDelegate(lane.laneId, delegateAddr.trim())} className="btn-secondary min-h-[44px] shrink-0 px-3 text-xs">
-                    Rotate
-                  </button>
-                </div>
-              </label>
             </div>
-          )}
-        </div>
-      ))}
-    </section>
+          </Panel>
+        ))}
+      </div>
+
+      {vault.incidents.length > 0 && (
+        <Panel title="On-Chain Security Incidents" subtitle="Non-fatal violations logged immutably; compromised lanes auto-freeze.">
+          <div className="space-y-2 text-xs">
+            {vault.incidents.slice().reverse().map((inc) => (
+              <div key={inc.id} className="subtle-panel p-3 flex flex-wrap items-center justify-between gap-2">
+                <span><strong>Incident #{inc.id}</strong> (Lane #{inc.laneId}) · {inc.reasonLabel} -&gt; {shortenAddr(inc.to, 5, 5)}</span>
+                <StatusLabel tone="danger" text={`Reason #${inc.reasonCode}`} />
+              </div>
+            ))}
+          </div>
+        </Panel>
+      )}
+    </div>
   );
 }

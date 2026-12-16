@@ -1,242 +1,83 @@
 "use client";
 
-import { useState, type Dispatch, type SetStateAction } from "react";
-import {
-  buildDefaultBatchRows,
-  parseBatchCsvRows,
-  type BatchDraftRow,
-  type BatchPreFlightResult,
-} from "@/domain/batchMath";
+import { Plus, Trash2 } from "lucide-react";
+import { parseBatchCsvRows, type BatchDraftRow, type BatchPreFlightResult } from "@/domain/policyMath";
 import type { AssetCode, VaultState } from "@/domain/types";
-import type { SandboxSignerSet } from "@/services/txBuilder";
-import { submitCreateBatchProposal } from "@/services/txBuilderV4";
+import type { ActiveRole } from "./CommandHeader";
+import { Panel } from "./shared/StatusHelpers";
 
 export function BatchPayrollCard({
-  vault,
-  rows,
-  onChangeRows,
-  preFlight,
-  canOperateProposer,
-  signers,
-  freighterAddr,
-  useFreighter,
-  onTxSuccess,
-  onError,
+  vault, rows, batchPreFlight, activeRole, canWriteSandbox, busy,
+  onChangeRows, onSubmitBatch, onNotifyError,
 }: {
-  vault: VaultState;
-  rows: BatchDraftRow[];
-  onChangeRows: Dispatch<SetStateAction<BatchDraftRow[]>>;
-  preFlight: BatchPreFlightResult;
-  canOperateProposer: boolean;
-  signers: SandboxSignerSet | null;
-  freighterAddr: string | null;
-  useFreighter: boolean;
-  onTxSuccess: (label: string, hash: string) => Promise<void> | void;
-  onError: (msg: string) => void;
+  vault: VaultState; rows: BatchDraftRow[]; batchPreFlight: BatchPreFlightResult;
+  activeRole: ActiveRole; canWriteSandbox: boolean; busy: string | null;
+  onChangeRows: (r: BatchDraftRow[]) => void; onSubmitBatch: () => void; onNotifyError: (msg: string) => void;
 }) {
-  const [csvOpen, setCsvOpen] = useState(false);
-  const [csvInput, setCsvInput] = useState("");
-  const [memo, setMemo] = useState("Bi-weekly Engineering & Ops Payroll Run");
-  const [busy, setBusy] = useState(false);
+  const update = (i: number, patch: Partial<BatchDraftRow>) =>
+    onChangeRows(rows.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
 
-  const updateRow = (idx: number, patch: Partial<BatchDraftRow>) => {
-    onChangeRows((prev) => prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
+  const addRow = () => {
+    const l = vault.lanes[rows.length % Math.max(1, vault.lanes.length)] ?? vault.lanes[0];
+    if (!l || rows.length >= 10) return;
+    onChangeRows([...rows, { laneId: l.laneId, assetCode: "XLM", to: l.allowedRecipients[0] ?? "", amountStr: "10" }]);
   };
 
-  const handleImportCsv = () => {
+  const loadDemoCsv = () => {
+    const [l1, l2] = [vault.lanes[0], vault.lanes[1] ?? vault.lanes[0]];
+    if (!l1 || !l2) return;
     try {
-      const parsed = parseBatchCsvRows(csvInput);
-      if (parsed.length < 2 || parsed.length > 10) {
-        onError("CSV must parse into 2 to 10 valid rows (laneId,asset,recipient,amount).");
-        return;
-      }
-      onChangeRows(parsed);
-      setCsvOpen(false);
+      const sample = [
+        "laneId,asset,recipient,amount",
+        `${l1.laneId},XLM,${l1.allowedRecipients[0] ?? ""},25`,
+        `${l2.laneId},${Number(l2.usdcBalanceStroops) > 0 ? "USDC" : "XLM"},${l2.allowedRecipients[0] ?? l1.allowedRecipients[0] ?? ""},${Number(l2.usdcBalanceStroops) > 0 ? "4.00" : "20"}`,
+      ].join("\n");
+      onChangeRows(parseBatchCsvRows(sample));
     } catch (e) {
-      onError(e instanceof Error ? e.message : "Invalid CSV batch input");
-    }
-  };
-
-  const handleSubmit = async () => {
-    if (!canOperateProposer || !preFlight.valid) return;
-    setBusy(true);
-    try {
-      const manifestJson = JSON.stringify({
-        memo,
-        itemCount: preFlight.resolvedItems.length,
-        totalUsdCents: preFlight.totalUsdCents,
-        items: preFlight.resolvedItems.map((it) => ({
-          laneId: it.laneId,
-          assetCode: it.assetCode,
-          to: it.to,
-          amountStroops: it.amountStroops.toString(),
-        })),
-      });
-      const res = await submitCreateBatchProposal({
-        vaultId: vault.vaultId,
-        items: preFlight.resolvedItems.map((it) => ({
-          laneId: it.laneId,
-          asset: it.assetAddress,
-          to: it.to,
-          amount: it.amountStroops,
-        })),
-        manifestJson,
-        proposerSecret: useFreighter ? undefined : signers?.proposer.secret,
-        freighterAddr: useFreighter ? freighterAddr : undefined,
-      });
-      await onTxSuccess(
-        `Atomic Batch Payroll (${preFlight.resolvedItems.length} rows) queued`,
-        res.hash,
-      );
-    } catch (e) {
-      onError(e instanceof Error ? e.message : "Batch proposal creation failed");
-    } finally {
-      setBusy(false);
+      onNotifyError(e instanceof Error ? e.message : "CSV parse error");
     }
   };
 
   return (
-    <section className="surface-panel min-w-0 space-y-4 p-5 lg:col-span-7">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-xl font-semibold">Atomic Multi-Lane Batch Payroll (2 to 10 Rows)</h2>
-          <p className="text-xs" style={{ color: "var(--ink-muted)" }}>
-            Settles mixed XLM and Circle USDC vendor disbursements in a single atomic transaction
-          </p>
-        </div>
+    <Panel
+      title="Atomic Multi-Asset Payroll Builder (2..10 Rows)"
+      subtitle="Executes multiple departments & XLM+USDC payouts in 1 atomic Soroban transaction."
+      right={
         <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => setCsvOpen((v) => !v)}
-            className="btn-secondary min-h-[44px] px-3 text-xs"
-          >
-            {csvOpen ? "Hide CSV Importer" : "Paste CSV"}
-          </button>
-          <button
-            type="button"
-            disabled={rows.length >= 10}
-            onClick={() =>
-              onChangeRows((prev) => [...prev, buildDefaultBatchRows(vault)[0]])
-            }
-            className="btn-secondary min-h-[44px] px-3 text-xs disabled:opacity-45"
-          >
-            + Add Row ({rows.length}/10)
+          <button type="button" onClick={loadDemoCsv} className="btn-secondary min-h-[44px] px-3 text-xs font-medium">Load Demo Payroll CSV</button>
+          <button type="button" disabled={rows.length >= 10} onClick={addRow} className="btn-secondary inline-flex min-h-[44px] items-center gap-1 px-3 text-xs font-medium disabled:opacity-45">
+            <Plus className="h-3.5 w-3.5" /><span>Add Row</span>
           </button>
         </div>
+      }
+    >
+      <div className="space-y-2.5 text-xs">
+        {rows.map((row, i) => (
+          <div key={i} className="subtle-panel grid gap-2 p-3 sm:grid-cols-12 items-center">
+            <select value={row.laneId} onChange={(e) => update(i, { laneId: Number(e.target.value) })} aria-label={`Row ${i + 1} Lane`} className="field-input min-h-[44px] px-2 sm:col-span-3">
+              {vault.lanes.map((l) => <option key={l.laneId} value={l.laneId}>#{l.laneId} {l.label}</option>)}
+            </select>
+            <select value={row.assetCode} onChange={(e) => update(i, { assetCode: e.target.value as AssetCode })} aria-label={`Row ${i + 1} Asset`} className="field-input min-h-[44px] px-2 sm:col-span-2">
+              <option value="XLM">XLM</option>
+              <option value="USDC">USDC</option>
+            </select>
+            <input value={row.to} onChange={(e) => update(i, { to: e.target.value.trim() })} aria-label={`Row ${i + 1} Recipient`} className="field-input code-addr min-h-[44px] px-2 sm:col-span-4" placeholder="G..." />
+            <input value={row.amountStr} onChange={(e) => update(i, { amountStr: e.target.value })} aria-label={`Row ${i + 1} Amount`} className="field-input num-tabular min-h-[44px] px-2 sm:col-span-2" />
+            <button type="button" disabled={rows.length <= 2} onClick={() => onChangeRows(rows.filter((_, idx) => idx !== i))} aria-label={`Remove row ${i + 1}`} className="btn-secondary inline-flex min-h-[44px] items-center justify-center sm:col-span-1 disabled:opacity-40">
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ))}
       </div>
 
-      {csvOpen && (
-        <div className="subtle-panel space-y-2 p-3 text-xs">
-          <label className="block font-medium" htmlFor="batch-csv-box">
-            CSV format: laneId, asset (XLM or USDC), recipient, amount
-          </label>
-          <textarea
-            id="batch-csv-box"
-            rows={3}
-            value={csvInput}
-            onChange={(e) => setCsvInput(e.target.value)}
-            placeholder={`101,XLM,${vault.lanes[0]?.allowedRecipients[0] ?? "G..."},15\n102,USDC,${vault.lanes[1]?.allowedRecipients[0] ?? "G..."},2.50`}
-            className="field-input code-addr w-full p-2 text-xs"
-          />
-          <button
-            type="button"
-            onClick={handleImportCsv}
-            className="btn-primary min-h-[44px] px-3 text-xs font-medium"
-          >
-            Apply CSV Rows
-          </button>
-        </div>
-      )}
-
-      <div className="space-y-2">
-        {rows.map((row, idx) => {
-          const lane = vault.lanes.find((l) => l.laneId === row.laneId) ?? vault.lanes[0];
-          return (
-            <div key={idx} className="subtle-panel grid grid-cols-1 gap-2 p-2.5 sm:grid-cols-12">
-              <select
-                value={row.laneId}
-                onChange={(e) => {
-                  const id = Number(e.target.value);
-                  const found = vault.lanes.find((l) => l.laneId === id);
-                  updateRow(idx, { laneId: id, to: found?.allowedRecipients[0] ?? row.to });
-                }}
-                className="field-input min-h-[44px] px-2 text-xs sm:col-span-3"
-                aria-label={`Row ${idx + 1} lane`}
-              >
-                {vault.lanes.map((l) => (
-                  <option key={l.laneId} value={l.laneId}>
-                    #{l.laneId} {l.label}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={row.assetCode}
-                onChange={(e) => updateRow(idx, { assetCode: e.target.value as AssetCode })}
-                className="field-input min-h-[44px] px-2 text-xs sm:col-span-2"
-                aria-label={`Row ${idx + 1} asset`}
-              >
-                <option value="XLM">XLM</option>
-                <option value="USDC">USDC</option>
-              </select>
-              <select
-                value={row.to}
-                onChange={(e) => updateRow(idx, { to: e.target.value })}
-                className="field-input code-addr min-h-[44px] px-2 text-xs sm:col-span-4"
-                aria-label={`Row ${idx + 1} vendor`}
-              >
-                {(lane?.allowedRecipients ?? []).map((addr) => (
-                  <option key={addr} value={addr}>
-                    {addr.slice(0, 6)}...{addr.slice(-6)}
-                  </option>
-                ))}
-              </select>
-              <div className="flex gap-1.5 sm:col-span-3">
-                <input
-                  type="number"
-                  step="any"
-                  min="0.0000001"
-                  value={row.amountStr}
-                  onChange={(e) => updateRow(idx, { amountStr: e.target.value })}
-                  className="field-input min-h-[44px] w-full px-2 text-xs num-tabular"
-                  aria-label={`Row ${idx + 1} amount`}
-                />
-                {rows.length > 2 && (
-                  <button
-                    type="button"
-                    onClick={() => onChangeRows((prev) => prev.filter((_, i) => i !== idx))}
-                    className="btn-secondary min-h-[44px] min-w-[44px] px-2.5 text-xs sm:min-w-0"
-                  >
-                    Del
-                  </button>
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      {!preFlight.valid && (
-        <div className="rounded-md p-2.5 text-xs" style={{ backgroundColor: "var(--state-danger-bg)", color: "var(--state-danger)" }}>
-          {preFlight.errors[0]}
-        </div>
-      )}
-
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <input
-          value={memo}
-          onChange={(e) => setMemo(e.target.value)}
-          className="field-input min-h-[44px] flex-1 px-3 text-xs"
-          placeholder="Payroll manifest label (SHA-256 hashed)"
-        />
-        <button
-          type="button"
-          disabled={!canOperateProposer || !preFlight.valid || busy}
-          onClick={handleSubmit}
-          className="btn-primary min-h-[44px] px-4 text-sm font-medium disabled:opacity-45"
-        >
-          {busy ? "Queuing Batch..." : "Create Batch Proposal"}
-        </button>
-      </div>
-    </section>
+      <button
+        type="button"
+        disabled={!canWriteSandbox || activeRole === "auditor" || !batchPreFlight.valid || busy !== null}
+        onClick={onSubmitBatch}
+        className="btn-primary min-h-[44px] px-4 text-xs font-medium disabled:opacity-45"
+      >
+        {busy === "batch" ? "Creating Atomic Batch..." : "Create Batch Proposal"}
+      </button>
+    </Panel>
   );
 }

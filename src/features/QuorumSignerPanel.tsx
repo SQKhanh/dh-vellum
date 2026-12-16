@@ -1,197 +1,72 @@
 "use client";
 
 import { useState } from "react";
+import { shortenAddr } from "@/domain/policyMath";
 import type { VaultState } from "@/domain/types";
-import { addressSha256Bytes, hexToBytes } from "@/services/sandboxClient";
-import type { SandboxSignerSet, submitGovernAction } from "@/services/txBuilder";
-import { AddressLink, StatusLabel } from "./shared/StatusHelpers";
-
-type GovAction = Parameters<typeof submitGovernAction>[0]["action"];
+import { addressSha256Bytes, type SandboxSignerSet } from "@/services/sandboxClient";
+import type { GovActionInput } from "@/services/txBuilder";
+import { Panel, StatusLabel } from "./shared/StatusHelpers";
 
 export function QuorumSignerPanel({
-  vault,
-  canGov,
-  busy,
-  signers,
-  onRunGov,
-  onError,
+  vault, signers, canCfoWrite, busy, onGovern, onError,
 }: {
-  vault: VaultState;
-  canGov: boolean;
-  busy: string | null;
-  signers: SandboxSignerSet | null;
-  onRunGov: (label: string, action: GovAction) => Promise<boolean>;
-  onError: (msg: string) => void;
+  vault: VaultState; signers: SandboxSignerSet | null; canCfoWrite: boolean; busy: string | null;
+  onGovern: (action: GovActionInput, label: string, key?: string) => void; onError: (m: string) => void;
 }) {
-  const [cosignerAddr, setCosignerAddr] = useState("");
-  const [weightInput, setWeightInput] = useState<number>(1);
+  const [threshold, setThreshold] = useState(String(vault.config.quorumThreshold));
+  const [newCosigner, setNewCosigner] = useState("");
+  const weight = 1;
 
-  const sandboxCosignerRegistered = Boolean(
-    signers?.cosigner &&
-      vault.cfoSigners.some(
-        (s) => s.active && s.kindCode === 3 && s.addr === signers.cosigner?.publicKey,
-      ),
-  );
-
-  const handleUpsertCosigner = async (addrRaw: string, weight: number) => {
-    const clean = addrRaw.trim();
-    if (!/^[GC][A-Z2-7]{55}$/.test(clean)) {
-      onError("Enter a valid Stellar G... or C... address for Hardware / Freighter cosigner.");
-      return;
+  const addAddressSigner = async () => {
+    const addr = newCosigner.trim() || signers?.cosigner?.publicKey || "";
+    if (!addr) return onError("Enter a G... or C... cosigner address.");
+    try {
+      const h = await addressSha256Bytes(addr);
+      onGovern({ type: "UpsertCfoSigner", input: { signerHash: h, kind: 3, weight: Math.max(1, Number(weight) || 1), active: true, addr } }, `Added Cosigner ${shortenAddr(addr, 4, 4)}`, "upsert-signer");
+      setNewCosigner("");
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
     }
-    const hash = await addressSha256Bytes(clean);
-    const ok = await onRunGov(`Activated Hardware Cosigner (weight ${weight})`, {
-      type: "UpsertCfoSigner",
-      input: {
-        signerHash: hash,
-        kind: 3,
-        weight: Math.max(1, Math.min(10, weight)),
-        active: true,
-        addr: clean,
-      },
-    });
-    if (ok && clean === cosignerAddr.trim()) setCosignerAddr("");
-  };
-
-  const handleToggleUv = async () => {
-    const rpBytes = vault.config.webauthnRpIdHashHex
-      ? hexToBytes(vault.config.webauthnRpIdHashHex)
-      : null;
-    await onRunGov(
-      `WebAuthn UV (0x04) ${vault.config.requireWebauthnUv ? "relaxed" : "enforced"}`,
-      {
-        type: "SetWebAuthnPolicy",
-        rpIdHash: rpBytes,
-        requireUv: !vault.config.requireWebauthnUv,
-      },
-    );
   };
 
   return (
-    <section className="surface-panel space-y-4 p-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-xl font-semibold">Weighted M-of-N CFO Quorum &amp; WebAuthn Binding</h2>
-          <p className="text-xs" style={{ color: "var(--ink-muted)" }}>
-            Configure cumulative signer weights, Freighter Hardware Cosigners, and FIDO2 RP ID enforcement
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <StatusLabel tone="neutral" text={`Threshold: ${vault.config.quorumThreshold} weight`} />
-          <StatusLabel
-            tone={vault.config.requireWebauthnUv ? "ok" : "neutral"}
-            text={vault.config.requireWebauthnUv ? "UV (0x04) Enforced" : "UP (0x01) Demo"}
-          />
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+    <Panel
+      title="Weighted CFO Governance Quorum"
+      subtitle={`Threshold: ${vault.config.quorumThreshold} weight · At least one active ML-DSA-65 root signer must remain invariant.`}
+      right={<StatusLabel tone="neutral" text={`Active Signers: ${vault.cfoSigners.filter((s) => s.active).length}`} />}
+    >
+      <div className="space-y-2 text-xs">
         {vault.cfoSigners.map((s) => (
-          <div key={s.signerHashHex} className="subtle-panel flex flex-wrap items-center justify-between gap-2 p-3 text-xs">
+          <div key={s.signerHashHex} className="subtle-panel p-3 flex flex-wrap items-center justify-between gap-2">
             <div className="space-y-0.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-semibold">{s.kind}</span>
-                <StatusLabel tone={s.active ? "ok" : "danger"} text={s.active ? `Weight ${s.weight}` : "Revoked"} />
-              </div>
-              {s.addr ? (
-                <AddressLink address={s.addr} chars={6} />
-              ) : (
-                <div className="code-addr" style={{ color: "var(--ink-muted)" }}>
-                  Digest: {s.signerHashHex.slice(0, 20)}...
-                </div>
-              )}
+              <div className="font-semibold">{s.kind} (w={s.weight})</div>
+              <div className="code-addr" style={{ color: "var(--ink-muted)" }}>{s.addr ? shortenAddr(s.addr, 8, 8) : `${s.signerHashHex.slice(0, 20)}...`}</div>
             </div>
-            {s.kindCode !== 1 && s.active && (
-              <button
-                type="button"
-                disabled={!canGov || busy !== null}
-                onClick={() =>
-                  void onRunGov(`Removed CFO signer (${s.kind})`, {
-                    type: "RemoveCfoSigner",
-                    signerHash: hexToBytes(s.signerHashHex),
-                  })
-                }
-                className="btn-secondary min-h-[44px] px-2.5 text-xs disabled:opacity-45 sm:min-h-[34px]"
-              >
-                Revoke
-              </button>
-            )}
+            <StatusLabel tone={s.active ? "ok" : "neutral"} text={s.active ? "Active" : "Inactive"} />
           </div>
         ))}
       </div>
 
-      <div className="subtle-panel space-y-3 p-3.5 text-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="space-y-0.5">
-            <div className="font-semibold">FIDO2 / WebAuthn RP ID Binding</div>
-            <div className="code-addr" style={{ color: "var(--ink-muted)" }}>
-              rpIdHash:{" "}
-              {vault.config.webauthnRpIdHashHex
-                ? `${vault.config.webauthnRpIdHashHex.slice(0, 20)}...`
-                : "Accepting default WebAuthn RP"}
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              disabled={!canGov || busy !== null}
-              onClick={() => void handleToggleUv()}
-              className="btn-secondary min-h-[44px] px-3 text-xs disabled:opacity-45"
-            >
-              {vault.config.requireWebauthnUv ? "Allow UP-Only Testing" : "Enforce Biometric UV (0x04)"}
-            </button>
-            <button
-              type="button"
-              disabled={!canGov || busy !== null}
-              onClick={() =>
-                void onRunGov(
-                  `Updated quorum threshold to ${vault.config.quorumThreshold === 1 ? 2 : 1}`,
-                  { type: "SetQuorumThreshold", threshold: vault.config.quorumThreshold === 1 ? 2 : 1 },
-                )
-              }
-              className="btn-secondary min-h-[44px] px-3 text-xs disabled:opacity-45"
-            >
-              Set Threshold: {vault.config.quorumThreshold === 1 ? "2-of-N" : "1-of-N"}
-            </button>
-          </div>
+      <div className="grid gap-3 sm:grid-cols-12 text-xs items-end pt-1">
+        <label className="space-y-1 font-medium sm:col-span-3">
+          <span>Quorum Weight</span>
+          <input value={threshold} onChange={(e) => setThreshold(e.target.value)} className="field-input num-tabular min-h-[44px] w-full px-2.5" />
+        </label>
+        <div className="sm:col-span-3">
+          <button type="button" disabled={!canCfoWrite || busy !== null} onClick={() => onGovern({ type: "SetQuorumThreshold", threshold: Math.max(1, Number(threshold) || 1) }, `Quorum -> ${threshold}`, "quorum")} className="btn-secondary min-h-[44px] w-full px-3 font-medium disabled:opacity-45">
+            Update Quorum
+          </button>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2 border-t pt-3" style={{ borderColor: "var(--border-hairline)" }}>
-          {signers?.cosigner && !sandboxCosignerRegistered && (
-            <button
-              type="button"
-              disabled={!canGov || busy !== null}
-              onClick={() => void handleUpsertCosigner(signers.cosigner!.publicKey, 1)}
-              className="btn-primary min-h-[44px] px-3 text-xs font-medium disabled:opacity-45"
-            >
-              Activate Sandbox Cosigner (w=1)
-            </button>
-          )}
-          <input
-            value={cosignerAddr}
-            onChange={(e) => setCosignerAddr(e.target.value)}
-            placeholder="Custom Hardware / Freighter G... or C... cosigner"
-            className="field-input code-addr min-h-[44px] flex-1 px-2.5 text-xs"
-          />
-          <select
-            value={weightInput}
-            onChange={(e) => setWeightInput(Number(e.target.value))}
-            className="field-input min-h-[44px] px-2 text-xs"
-            aria-label="Cosigner weight"
-          >
-            <option value={1}>Weight 1</option>
-            <option value={2}>Weight 2</option>
-          </select>
-          <button
-            type="button"
-            disabled={!canGov || busy !== null || !cosignerAddr.trim()}
-            onClick={() => void handleUpsertCosigner(cosignerAddr, weightInput)}
-            className="btn-secondary min-h-[44px] px-3 text-xs font-medium disabled:opacity-45"
-          >
-            Add Cosigner
+        <label className="space-y-1 font-medium sm:col-span-4">
+          <span>Hardware / Freighter Cosigner G...</span>
+          <input value={newCosigner} onChange={(e) => setNewCosigner(e.target.value)} placeholder="G..." className="field-input code-addr min-h-[44px] w-full px-2.5" />
+        </label>
+        <div className="sm:col-span-2">
+          <button type="button" disabled={!canCfoWrite || busy !== null} onClick={() => void addAddressSigner()} className="btn-primary min-h-[44px] w-full px-3 font-medium disabled:opacity-45">
+            Add (w={weight})
           </button>
         </div>
       </div>
-    </section>
+    </Panel>
   );
 }

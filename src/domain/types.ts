@@ -1,12 +1,8 @@
 export type AssetCode = "XLM" | "USDC";
-export type RoleKind = "proposer" | "delegate" | "cfo" | "auditor";
 export type OracleMode = "DUAL_OK" | "RESILIENT_HAIRCUT" | "UNAVAILABLE";
-export type ApprovalKindLabel =
-  | "ML-DSA-65"
-  | "WebAuthn P-256"
-  | "Sandbox P-256"
-  | "Hardware Cosigner";
+export type ApprovalKindLabel = "ML-DSA-65" | "WebAuthn P-256" | "Sandbox P-256" | "Hardware Cosigner";
 export type VendorCategory = "Cloud" | "Payroll" | "Security" | "AI API" | "Treasury";
+export type ProposalStatus = "Pending" | "Approved" | "Executed" | "Cancelled";
 
 export interface VaultConfigView {
   cfoPqPkHashHex: string;
@@ -46,12 +42,7 @@ export interface OracleSnapshotView {
   errorCode: number | null;
 }
 
-export interface ChainlinkFeedView {
-  pair: string;
-  priceUsd: number;
-  roundId: number;
-  timestamp: number;
-}
+export interface ChainlinkFeedView { pair: string; priceUsd: number; roundId: number; timestamp: number }
 
 export interface CfoSignerView {
   signerHashHex: string;
@@ -80,28 +71,7 @@ export interface SubAccountLane {
   allowedRecipients: string[];
 }
 
-export type ProposalStatus = "Pending" | "Approved" | "Executed" | "Cancelled";
-
-export interface ProposalItem {
-  id: number;
-  laneId: number;
-  assetCode: AssetCode;
-  assetAddress: string;
-  to: string;
-  amountStroops: string;
-  proposer: string;
-  metadataHashHex: string;
-  usdCentsAtProposal: number;
-  createdTs: number;
-  executableAfterTs: number;
-  expiresAtTs: number;
-  status: ProposalStatus;
-  approvalWeight: number;
-  pqApproved: boolean;
-  approvalKind: ApprovalKindLabel | null;
-}
-
-export interface BatchItemView {
+export interface DisbursementItemView {
   laneId: number;
   assetCode: AssetCode;
   assetAddress: string;
@@ -109,10 +79,10 @@ export interface BatchItemView {
   amountStroops: string;
 }
 
-export interface BatchProposalItem {
+export interface DisbursementView {
   id: number;
   proposer: string;
-  items: BatchItemView[];
+  items: DisbursementItemView[];
   manifestHashHex: string;
   totalUsdCents: number;
   createdTs: number;
@@ -188,8 +158,7 @@ export interface VaultState {
   unallocatedUsdcStroops: string;
   cfoSigners: CfoSignerView[];
   lanes: SubAccountLane[];
-  proposals: ProposalItem[];
-  batches: BatchProposalItem[];
+  disbursements: DisbursementView[];
   incidents: IncidentItem[];
   xlmOracle: OracleSnapshotView;
   usdcOracle: OracleSnapshotView;

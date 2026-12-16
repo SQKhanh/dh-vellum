@@ -1,207 +1,81 @@
 "use client";
 
 import { useState } from "react";
+import { Fingerprint, KeyRound, ShieldCheck } from "lucide-react";
 import type { VaultState } from "@/domain/types";
 import {
-  checkWebAuthnSupport,
-  enrollHardwarePasskey,
-  generateAndVerifyRecoveryBundle,
+  checkWebAuthnSupport, enrollHardwarePasskey, hexToBytes,
+  rotateSandboxPqKeypair, saveSandboxSigners, type SandboxSignerSet,
 } from "@/services/sandboxClient";
-import type { SandboxSignerSet, submitGovernAction } from "@/services/txBuilder";
-import { StatusLabel } from "./shared/StatusHelpers";
-
-type GovAction = Parameters<typeof submitGovernAction>[0]["action"];
+import type { GovActionInput } from "@/services/txBuilder";
+import { AddressLink, Panel, StatusLabel } from "./shared/StatusHelpers";
 
 export function GovernanceRoleControls({
-  vault,
-  canGov,
-  busy,
-  signers,
-  onRunGov,
-  onError,
+  vault, signers, canCfoWrite, busy, onGovern, onSignersUpdated, onToast,
 }: {
-  vault: VaultState;
-  canGov: boolean;
-  busy: string | null;
-  signers: SandboxSignerSet | null;
-  onRunGov: (label: string, action: GovAction, afterSigners?: SandboxSignerSet) => Promise<boolean>;
-  onError: (msg: string) => void;
+  vault: VaultState; signers: SandboxSignerSet | null; canCfoWrite: boolean; busy: string | null;
+  onGovern: (action: GovActionInput, label: string, key?: string) => void;
+  onSignersUpdated: (next: SandboxSignerSet) => void; onToast: (msg: string, tone: "ok" | "error") => void;
 }) {
-  const [proposerAddr, setProposerAddr] = useState("");
-  const [auditorAddr, setAuditorAddr] = useState("");
-  const [enrolling, setEnrolling] = useState(false);
-  const [drillMsg, setDrillMsg] = useState<string | null>(null);
-
-  const webAuthnReady = checkWebAuthnSupport();
-  const hardwareActive = Boolean(
-    signers?.cfoWebAuthn &&
-      vault.config.cfoPasskeyPkHex &&
-      signers.cfoWebAuthn.publicKeyHex.toLowerCase() === vault.config.cfoPasskeyPkHex.toLowerCase(),
-  );
+  const [rpBound, setRpBound] = useState(vault.config.requireWebauthnUv);
 
   const handleEnrollWebAuthn = async () => {
-    if (!canGov || !signers) return;
-    setEnrolling(true);
+    if (!signers) return;
+    if (!checkWebAuthnSupport()) return onToast("WebAuthn hardware passkeys require HTTPS or localhost.", "error");
     try {
-      const res = await enrollHardwarePasskey(`Vellum CFO (${vault.vaultId.slice(0, 6)})`);
-      await onRunGov(
-        "Enrolled CAP-51 Hardware WebAuthn P-256 CFO Passkey",
-        { type: "SetCfoPasskey", pk: res.pkBytes },
-        {
-          ...signers,
-          cfoWebAuthn: {
-            publicKeyHex: res.publicKeyHex,
-            credentialIdB64Url: res.credentialIdB64Url,
-          },
-        },
-      );
+      const cred = await enrollHardwarePasskey(`Vellum CFO (${vault.vaultId.slice(0, 6)})`);
+      const nextSigners: SandboxSignerSet = { ...signers, cfoWebAuthn: { publicKeyHex: cred.publicKeyHex, credentialIdB64Url: cred.credentialIdB64Url } };
+      saveSandboxSigners(nextSigners);
+      onSignersUpdated(nextSigners);
+      const rpIdHash = vault.config.webauthnRpIdHashHex ? hexToBytes(vault.config.webauthnRpIdHashHex) : null;
+      onGovern({ type: "SetCfoPasskey", pk: cred.pkBytes, rpIdHash, requireUv: vault.config.requireWebauthnUv }, "Bound WebAuthn Hardware Passkey", "webauthn-enroll");
     } catch (e) {
-      onError(e instanceof Error ? e.message : "WebAuthn enrollment failed");
-    } finally {
-      setEnrolling(false);
+      onToast(e instanceof Error ? e.message : "WebAuthn registration aborted", "error");
     }
   };
 
-  const rotateAddress = async (kind: "proposer" | "auditor", raw: string) => {
-    const trimmed = raw.trim();
-    if (!/^[GC][A-Z2-7]{55}$/.test(trimmed)) {
-      onError("Enter a valid Stellar G... or C... public address");
-      return;
-    }
-    if (kind === "proposer") {
-      const ok = await onRunGov("Rotated CFO-designated Proposer account", {
-        type: "SetProposer",
-        proposer: trimmed,
-      });
-      if (ok) setProposerAddr("");
-      return;
-    }
-    const ok = await onRunGov("Rotated CFO-designated Auditor account", {
-      type: "SetAuditor",
-      auditor: trimmed,
-    });
-    if (ok) setAuditorAddr("");
-  };
-
-  const handleDownloadAndVerifyRecovery = async () => {
-    try {
-      const { bundleJson, verification } = await generateAndVerifyRecoveryBundle(vault, signers);
-      const blob = new Blob([bundleJson], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `vellum-recovery-${vault.vaultId.slice(0, 8)}.json`;
-      link.click();
-      URL.revokeObjectURL(url);
-      setDrillMsg(
-        verification.ok
-          ? verification.reason
-          : `Verification flagged: ${verification.reason}`,
-      );
-    } catch (e) {
-      onError(e instanceof Error ? e.message : "Recovery bundle generation failed");
-    }
+  const handleRotatePq = async () => {
+    if (!signers) return;
+    const { newHashBytes, updatedSigners } = await rotateSandboxPqKeypair(signers);
+    saveSandboxSigners(updatedSigners);
+    onSignersUpdated(updatedSigners);
+    onGovern({ type: "RotateCfoPqHash", hash: newHashBytes }, "Rotated Root ML-DSA-65 Key", "pq-rotate");
   };
 
   return (
-    <div className="space-y-3 pt-1">
-      <div className="subtle-panel flex flex-wrap items-center justify-between gap-2 p-3 text-xs">
-        <div className="space-y-0.5">
-          <div className="font-semibold">CFO Passkey Mode (CAP-51 secp256r1)</div>
-          <div style={{ color: "var(--ink-muted)" }}>
-            {hardwareActive
-              ? "Hardware authenticator assertion enabled for P-256 tier approvals."
-              : webAuthnReady
-                ? "Using Sandbox P-256 keypair; bind a hardware passkey for biometric approvals."
-                : "WebAuthn API unavailable in current browser context; Sandbox P-256 active."}
-          </div>
+    <Panel title="Role Segregation & Cryptographic Root Controls" subtitle="CAP-75 WebAuthn P-256 hardware passkeys + FIPS-204 ML-DSA-65 post-quantum root rotation.">
+      <div className="grid gap-3 md:grid-cols-2 text-xs">
+        <div className="subtle-panel p-3 space-y-1">
+          <div style={{ color: "var(--ink-muted)" }}>Dedicated Proposer Role</div>
+          <AddressLink address={vault.config.proposer} chars={8} />
         </div>
-        <div className="flex items-center gap-2">
-          <StatusLabel
-            tone={hardwareActive ? "ok" : "neutral"}
-            text={hardwareActive ? "Hardware WebAuthn" : "Sandbox P-256"}
-          />
-          {webAuthnReady && (
-            <button
-              type="button"
-              disabled={!canGov || busy !== null || enrolling}
-              onClick={handleEnrollWebAuthn}
-              className="btn-secondary min-h-[44px] px-3 text-xs disabled:opacity-45"
-            >
-              {enrolling ? "Registering..." : hardwareActive ? "Rebind WebAuthn Passkey" : "Enroll WebAuthn Passkey"}
-            </button>
-          )}
+        <div className="subtle-panel p-3 space-y-1">
+          <div style={{ color: "var(--ink-muted)" }}>Read-Only Auditor Role</div>
+          <AddressLink address={vault.config.auditor} chars={8} />
         </div>
       </div>
 
-      <details className="subtle-panel p-3 text-xs">
-        <summary className="flex min-h-[44px] cursor-pointer items-center font-semibold">
-          Role Assignment (Rotate Proposer &amp; Auditor)
-        </summary>
-        <div className="mt-3 space-y-2.5">
-          <label className="block space-y-1">
-            <span style={{ color: "var(--ink-muted)" }}>Rotate Proposer (disjoint from lane delegates)</span>
-            <div className="flex gap-2">
-              <input
-                value={proposerAddr}
-                onChange={(e) => setProposerAddr(e.target.value)}
-                placeholder="G... or C..."
-                className="field-input code-addr min-h-[44px] w-full px-2 text-xs"
-              />
-              <button
-                type="button"
-                disabled={!canGov || busy !== null || !proposerAddr.trim()}
-                onClick={() => void rotateAddress("proposer", proposerAddr)}
-                className="btn-secondary min-h-[44px] shrink-0 px-3 text-xs disabled:opacity-45"
-              >
-                Set Proposer
-              </button>
-            </div>
-          </label>
-          <label className="block space-y-1">
-            <span style={{ color: "var(--ink-muted)" }}>Rotate Read-Only Auditor (disjoint from lane delegates)</span>
-            <div className="flex gap-2">
-              <input
-                value={auditorAddr}
-                onChange={(e) => setAuditorAddr(e.target.value)}
-                placeholder="G... or C..."
-                className="field-input code-addr min-h-[44px] w-full px-2 text-xs"
-              />
-              <button
-                type="button"
-                disabled={!canGov || busy !== null || !auditorAddr.trim()}
-                onClick={() => void rotateAddress("auditor", auditorAddr)}
-                className="btn-secondary min-h-[44px] shrink-0 px-3 text-xs disabled:opacity-45"
-              >
-                Set Auditor
-              </button>
-            </div>
-          </label>
-        </div>
-      </details>
-
-      <div className="subtle-panel space-y-2 p-3 text-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <div className="font-semibold">Offline ML-DSA-65 Recovery Kit</div>
-            <div style={{ color: "var(--ink-muted)" }}>
-              Download emergency recovery bundle and verify FIPS 204 key digest locally
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => void handleDownloadAndVerifyRecovery()}
-            className="btn-secondary min-h-[44px] px-3 text-xs font-medium"
-          >
-            Export &amp; Verify Recovery Kit
-          </button>
-        </div>
-        {drillMsg && (
-          <div style={{ color: "var(--state-ok)" }}>
-            Offline Self-Check: {drillMsg}
-          </div>
-        )}
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <button type="button" disabled={!canCfoWrite || busy !== null} onClick={() => void handleEnrollWebAuthn()} className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 font-medium disabled:opacity-45">
+          <Fingerprint className="h-4 w-4" /><span>Enroll Hardware WebAuthn Passkey</span>
+        </button>
+        <button type="button" disabled={!canCfoWrite || busy !== null} onClick={() => void handleRotatePq()} className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 font-medium disabled:opacity-45">
+          <KeyRound className="h-4 w-4" /><span>Rotate CFO ML-DSA-65 Key</span>
+        </button>
+        <button
+          type="button"
+          disabled={!canCfoWrite || busy !== null}
+          onClick={() => {
+            const nextUv = !rpBound;
+            setRpBound(nextUv);
+            onGovern({ type: "SetWebAuthnPolicy", rpIdHash: vault.config.webauthnRpIdHashHex ? hexToBytes(vault.config.webauthnRpIdHashHex) : null, requireUv: nextUv }, `WebAuthn UV=${nextUv}`, "uv");
+          }}
+          className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 font-medium disabled:opacity-45"
+        >
+          <ShieldCheck className="h-4 w-4" /><span>Toggle WebAuthn UV ({vault.config.requireWebauthnUv ? "ON" : "OFF"})</span>
+        </button>
+        <StatusLabel tone={vault.config.requireWebauthnUv ? "ok" : "neutral"} text={vault.config.requireWebauthnUv ? "Biometric UV Required" : "Flexible Passkey Mode"} />
       </div>
-    </div>
+    </Panel>
   );
 }

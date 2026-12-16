@@ -7,8 +7,11 @@ use crate::tests::mocks::{
     pq_keypair, setup_fixture, sign_approval_p256, sign_approval_pq, sign_gov, MockRedStone,
     MockReflector,
 };
+use crate::tests::test_helpers::{
+    act_set_proposer, act_set_timelock, rd_config, rd_lane, single_item,
+};
 use crate::types::{
-    GovernanceAction, LaneConfig, LaneInit, OracleCfg, VellumError, DEFAULT_PROPOSAL_TTL_SECS,
+    LaneConfig, LaneInit, OracleCfg, VellumError, DEFAULT_PROPOSAL_TTL_SECS,
 };
 use crate::{VellumVault};
 
@@ -36,7 +39,7 @@ fn test_h2_delegate_cannot_suppress_auto_trip_and_non_muxed_rejected() {
         .delegate_fast_transfer(&101, &f.xlm_sac, &rogue, &200_000_000, &meta);
     assert!(!res.executed);
     assert!(res.tripped);
-    assert!(f.vault.get_lane(&101).frozen);
+    assert!(rd_lane(&env, &f.vault_id, 101).frozen);
 }
 
 #[test]
@@ -54,36 +57,36 @@ fn test_h3_proposal_solvency_reprice_depeg_and_expiry() {
     // 1. Over-balance proposal rejected at creation
     assert_eq!(
         f.vault
-            .try_propose_transfer(&102, &f.xlm_sac, &f.vendor1, &9_000_000_000, &meta),
+            .try_create_disbursement(&single_item(&env, 102, &f.xlm_sac, &f.vendor1, 9_000_000_000), &meta),
         Err(Ok(VellumError::InsufficientLaneBalance))
     );
 
     // 2. XLM surges between creation ($96 -> passkey OK) and approval ($120 -> ML-DSA-65 required)
     let pid = f
         .vault
-        .propose_transfer(&102, &f.xlm_sac, &f.vendor1, &8_000_000_000, &meta);
+        .create_disbursement(&single_item(&env, 102, &f.xlm_sac, &f.vendor1, 8_000_000_000), &meta);
     f.reflector
         .set_price(&Symbol::new(&env, "XLM"), &15_000_000_000_000, &1_797_379_950);
     f.redstone
         .set_price(&String::from_str(&env, "XLM"), &15_000_000, &1_797_379_950_000);
     let passkey_auth = sign_approval_p256(&env, &f.vault_id, &f.p256_sk, &f.p256_pk, pid, 500);
     assert_eq!(
-        f.vault.try_approve_proposal(&pid, &500, &passkey_auth),
+        f.vault.try_approve_disbursement(&pid, &500, &passkey_auth),
         Err(Ok(VellumError::PqApprovalRequired))
     );
 
     let pq_auth = sign_approval_pq(&env, &f.vault_id, &f.pq_sk, &f.pq_pk, pid, 500);
-    f.vault.approve_proposal(&pid, &500, &pq_auth);
+    f.vault.approve_disbursement(&pid, &500, &pq_auth);
 
     // 3. Past approval expiry deadline -> ProposalExpired
     env.ledger()
         .set_timestamp(1_797_380_045 + DEFAULT_PROPOSAL_TTL_SECS + 5);
     assert_eq!(
-        f.vault.try_execute_proposal(&pid),
+        f.vault.try_execute_disbursement(&pid),
         Err(Ok(VellumError::ProposalExpired))
     );
 
-    // 4. Reset timestamp & test USDC depeg at execute_proposal time
+    // 4. Reset timestamp & test USDC depeg at execute_disbursement time
     env.ledger().set_timestamp(1_797_380_000);
     f.reflector
         .set_price(&Symbol::new(&env, "USDC"), &100_000_000_000_000, &1_797_379_990);
@@ -91,9 +94,9 @@ fn test_h3_proposal_solvency_reprice_depeg_and_expiry() {
         .set_price(&String::from_str(&env, "USDC"), &100_000_000, &1_797_379_990_000);
     let pid_usdc = f
         .vault
-        .propose_transfer(&102, &f.usdc_sac, &f.vendor1, &500_000_000, &meta);
+        .create_disbursement(&single_item(&env, 102, &f.usdc_sac, &f.vendor1, 500_000_000), &meta);
     let pass_usdc = sign_approval_p256(&env, &f.vault_id, &f.p256_sk, &f.p256_pk, pid_usdc, 500);
-    f.vault.approve_proposal(&pid_usdc, &500, &pass_usdc);
+    f.vault.approve_disbursement(&pid_usdc, &500, &pass_usdc);
 
     env.ledger().set_timestamp(1_797_380_050);
     f.reflector
@@ -101,7 +104,7 @@ fn test_h3_proposal_solvency_reprice_depeg_and_expiry() {
     f.redstone
         .set_price(&String::from_str(&env, "USDC"), &95_000_000, &1_797_380_045_000);
     assert_eq!(
-        f.vault.try_execute_proposal(&pid_usdc),
+        f.vault.try_execute_disbursement(&pid_usdc),
         Err(Ok(VellumError::StablecoinDepeg))
     );
 }
@@ -122,7 +125,7 @@ fn test_oracle_future_skew_usdc_mode1_zero_stale_and_recipients() {
     assert_eq!(usdc_snap.redstone_ts_s, 0);
 
     // Role conflict rejected on govern
-    let conflict_act = GovernanceAction::SetProposer(f.vault.get_config().auditor);
+    let conflict_act = act_set_proposer(rd_config(&env, &f.vault_id).auditor);
     let sig = sign_gov(&env, &f.vault_id, &f.pq_sk, 0, 500, &conflict_act);
     assert_eq!(
         f.vault.try_govern(&0, &500, &conflict_act, &f.pq_pk, &sig),
@@ -130,7 +133,7 @@ fn test_oracle_future_skew_usdc_mode1_zero_stale_and_recipients() {
     );
 
     // Timelock < 30s rejected
-    let bad_tl = GovernanceAction::SetTimelockPolicy(5, 1000);
+    let bad_tl = act_set_timelock(5, 1000);
     let sig_tl = sign_gov(&env, &f.vault_id, &f.pq_sk, 0, 500, &bad_tl);
     assert_eq!(
         f.vault.try_govern(&0, &500, &bad_tl, &f.pq_pk, &sig_tl),
@@ -138,13 +141,11 @@ fn test_oracle_future_skew_usdc_mode1_zero_stale_and_recipients() {
     );
 
     // get_lane_recipients returns live allowlist + bump_ttl works
-    assert_eq!(f.vault.get_lane_recipients(&101).len(), 1);
-    f.vault.bump_ttl(
-        &vec![&env, 101, 102],
-        &vec![&env],
-        &vec![&env],
-        &vec![&env],
+    assert_eq!(
+        env.as_contract(&f.vault_id, || crate::storage::get_lane_recipients(&env, 101)).len(),
+        1
     );
+    f.vault.bump_ttl(&vec![&env, 101, 102], &vec![&env]);
 }
 
 #[test]

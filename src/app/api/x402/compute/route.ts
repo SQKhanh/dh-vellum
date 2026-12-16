@@ -4,7 +4,7 @@ import {
   enforceRateLimit,
   readBoundedJsonBody,
 } from "@/services/rateLimiter";
-import { processX402ComputeRequest } from "@/services/x402Verifier";
+import { processX402ComputeRequest, type X402ComputeRequest } from "@/services/x402Verifier";
 
 export const dynamic = "force-dynamic";
 
@@ -13,7 +13,7 @@ export async function POST(req: Request) {
     const { body, clientIp } = await readBoundedJsonBody<unknown>(req, 16_384);
     enforceRateLimit("x402-compute", clientIp, 30, 60_000);
     const headerTx = req.headers.get("x-payment-402");
-    const result = await processX402ComputeRequest(body, headerTx);
+    const result = await processX402ComputeRequest(body as X402ComputeRequest, headerTx);
 
     return NextResponse.json(result.payload, {
       status: result.status,

@@ -1,266 +1,146 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { canonicalInvoiceString, type InvoiceMetadata } from "@/domain/auditExport";
+import { useMemo, useState } from "react";
 import {
-  evaluatePreFlight,
-  isValidPositiveDecimal,
-  tokensToStroops,
+  buildDefaultBatchRows, evaluateBatchPreFlight, evaluatePreFlight, formatContractErrorMessage, tokensToStroops,
+  type BatchDraftRow,
 } from "@/domain/policyMath";
-import type { AssetCode, RoleKind, VaultState } from "@/domain/types";
-import { rememberInvoiceMetadata } from "@/services/sandboxClient";
+import { canonicalInvoiceString } from "@/domain/exports";
+import type { AssetCode, VaultState } from "@/domain/types";
+import { rememberInvoiceMetadata, type SandboxSignerSet } from "@/services/sandboxClient";
 import {
-  submitDelegateFastTransfer,
-  submitProposeTransfer,
-  type SandboxSignerSet,
+  submitApproveDisbursement, submitCreateDisbursement, submitDelegateFastTransfer,
+  submitExecuteDisbursement, submitGovernAction, type ApprovalAuthMode,
 } from "@/services/txBuilder";
-import { buildDefaultBatchRows, evaluateBatchPreFlight, type BatchDraftRow } from "@/domain/batchMath";
 import { AgentCliCard } from "./AgentCliCard";
 import { BatchPayrollCard } from "./BatchPayrollCard";
-import { BatchPreFlightCard } from "./BatchPreFlightCard";
-import { BatchQueueSection } from "./BatchQueueSection";
-import { PreFlightCard } from "./PreFlightCard";
-import { ProposalQueueCard } from "./ProposalQueueCard";
+import type { ActiveRole } from "./CommandHeader";
+import { DisbursementQueueCard } from "./DisbursementQueueCard";
+import { PreFlightPanel } from "./PreFlightPanel";
 import { SingleTransferCard } from "./SingleTransferCard";
 
 export function TransfersPanel({
-  vault,
-  activeRole,
-  signers,
-  freighterAddr,
-  loadedAtMs,
-  onTxSuccess,
-  onError,
+  vault, signers, activeRole, freighterAddr, onRefresh, onToast,
 }: {
-  vault: VaultState;
-  activeRole: RoleKind;
-  signers: SandboxSignerSet | null;
-  freighterAddr: string | null;
-  loadedAtMs: number;
-  onTxSuccess: (label: string, hash: string) => Promise<void> | void;
-  onError: (msg: string) => void;
+  vault: VaultState; signers: SandboxSignerSet | null; activeRole: ActiveRole;
+  freighterAddr: string | null; onRefresh: () => Promise<void>; onToast: (msg: string, tone: "ok" | "error") => void;
 }) {
-  const [laneId, setLaneId] = useState<number>(vault.lanes[0]?.laneId ?? 101);
+  const [laneId, setLaneId] = useState<number>(() => vault.lanes[0]?.laneId ?? 101);
   const [assetCode, setAssetCode] = useState<AssetCode>("XLM");
-  const [recipient, setRecipient] = useState<string>(vault.lanes[0]?.allowedRecipients[0] ?? "");
-  const [amountStr, setAmountStr] = useState<string>("25");
-  const [invoiceRef, setInvoiceRef] = useState<string>("INV-2026-104");
-  const [memo, setMemo] = useState<string>("Cloud infrastructure settlement");
-  const [useFreighter, setUseFreighter] = useState<boolean>(false);
-  const [transferMode, setTransferMode] = useState<"single" | "batch">("single");
+  const activeLane = vault.lanes.find((l) => l.laneId === laneId) ?? vault.lanes[0] ?? null;
+  const [toAddr, setToAddr] = useState<string>(() => vault.lanes[0]?.allowedRecipients[0] ?? "");
+  const [amountStr, setAmountStr] = useState("5");
+  const [invoiceRef, setInvoiceRef] = useState("INV-2026-0412");
+  const [memo, setMemo] = useState("Operating vendor payout");
   const [batchRows, setBatchRows] = useState<BatchDraftRow[]>(() => buildDefaultBatchRows(vault));
   const [busy, setBusy] = useState<string | null>(null);
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
-  useEffect(() => {
-    setBatchRows(buildDefaultBatchRows(vault));
-  }, [vault.vaultId]);
+  const canWriteSandbox = Boolean(signers && !vault.isShowcase);
+  const isCfo = activeRole === "cfo";
+  const hasHardwareCosigner = Boolean((signers?.cosigner || freighterAddr) && !vault.isShowcase);
+  const canFastDelegate = (canWriteSandbox || Boolean(freighterAddr && !vault.isShowcase)) && activeRole !== "auditor";
 
-  useEffect(() => {
-    const id = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, []);
-
-  const selectedLane = vault.lanes.find((l) => l.laneId === laneId) ?? vault.lanes[0];
-  const assetAddr = assetCode === "USDC" ? vault.config.usdcSac : vault.config.xlmSac;
-  const priceMicro =
-    assetCode === "USDC" ? vault.usdcOracle.conservativeMicro : vault.xlmOracle.conservativeMicro;
-  const laneBalStroops = BigInt(
-    assetCode === "USDC"
-      ? selectedLane?.usdcBalanceStroops ?? "0"
-      : selectedLane?.xlmBalanceStroops ?? "0",
-  );
-  const validDecimal = isValidPositiveDecimal(amountStr);
-  const amountStroops = validDecimal ? tokensToStroops(amountStr) : 0n;
+  const delegateSecretForLane = () => {
+    if (!signers || !activeLane) return undefined;
+    if (activeLane.delegate === signers.delegate2.publicKey) return signers.delegate2.secret;
+    if (activeLane.delegate === signers.delegate1.publicKey) return signers.delegate1.secret;
+    return signers.delegate1.secret;
+  };
 
   const preFlight = useMemo(() => {
-    if (!selectedLane) return null;
-    return evaluatePreFlight({
-      lane: selectedLane,
-      amountStroops,
-      assetBalanceStroops: laneBalStroops,
-      recipient: recipient.trim(),
-      oraclePriceMicro: priceMicro,
-      pqOnlyUsdCents: vault.config.pqOnlyUsdCents,
-      timelockSecs: vault.config.timelockSecs,
-      globalFrozen: vault.config.globalFrozen,
-    });
-  }, [selectedLane, amountStroops, laneBalStroops, recipient, priceMicro, vault]);
+    if (!activeLane) return null;
+    const snap = assetCode === "USDC" ? vault.usdcOracle : vault.xlmOracle;
+    const bal = BigInt(assetCode === "USDC" ? activeLane.usdcBalanceStroops : activeLane.xlmBalanceStroops);
+    return evaluatePreFlight({ lane: activeLane, amountStroops: tokensToStroops(amountStr), assetBalanceStroops: bal, recipient: toAddr, oraclePriceMicro: snap.conservativeMicro, pqOnlyUsdCents: vault.config.pqOnlyUsdCents, timelockSecs: vault.config.timelockSecs, globalFrozen: vault.config.globalFrozen });
+  }, [activeLane, assetCode, vault, amountStr, toAddr]);
 
-  const batchPreFlight = useMemo(
-    () =>
-      evaluateBatchPreFlight({
-        rows: batchRows,
-        lanes: vault.lanes,
-        xlmSac: vault.config.xlmSac,
-        usdcSac: vault.config.usdcSac,
-        xlmPriceMicro: vault.xlmOracle.conservativeMicro,
-        usdcPriceMicro: vault.usdcOracle.conservativeMicro,
-        pqOnlyUsdCents: vault.config.pqOnlyUsdCents,
-        globalFrozen: vault.config.globalFrozen,
-      }),
-    [batchRows, vault],
-  );
+  const batchPreFlight = useMemo(() => evaluateBatchPreFlight({
+    rows: batchRows, lanes: vault.lanes, xlmSac: vault.config.xlmSac, usdcSac: vault.config.usdcSac,
+    xlmPriceMicro: vault.xlmOracle.conservativeMicro, usdcPriceMicro: vault.usdcOracle.conservativeMicro,
+    pqOnlyUsdCents: vault.config.pqOnlyUsdCents, globalFrozen: vault.config.globalFrozen,
+  }), [batchRows, vault]);
 
-  const canWriteSandbox = Boolean(signers) && !vault.isShowcase;
-  const canSignExternal = Boolean(freighterAddr && useFreighter) && !vault.isShowcase;
-  const canOperateDelegate = (canWriteSandbox || canSignExternal) && activeRole === "delegate";
-  const canOperateProposer = (canWriteSandbox || canSignExternal) && activeRole === "proposer";
-
-  const prepareInvoice = async (): Promise<string> => {
-    const metaObj: InvoiceMetadata = {
-      invoiceRef,
-      department: selectedLane?.label ?? "",
-      vendor: recipient.trim(),
-      asset: assetCode,
-      amount: amountStr.trim(),
-      memo,
-    };
-    const json = canonicalInvoiceString(metaObj);
-    await rememberInvoiceMetadata(json, metaObj);
-    return json;
-  };
-
-  const handleFastTransfer = async () => {
-    if (!canOperateDelegate || !selectedLane || !validDecimal) return;
-    setBusy("fast");
+  const runAction = async (key: string, fn: () => Promise<{ hash: string }>, label: string) => {
+    setBusy(key);
     try {
-      const canonicalMetaJson = await prepareInvoice();
-      const delegateSecret =
-        signers && selectedLane.delegate === signers.delegate2.publicKey
-          ? signers.delegate2.secret
-          : signers?.delegate1.secret;
-      const res = await submitDelegateFastTransfer({
-        vaultId: vault.vaultId,
-        laneId: selectedLane.laneId,
-        assetAddress: assetAddr,
-        to: recipient.trim(),
-        amountStroops,
-        canonicalMetaJson,
-        delegateSecret: useFreighter ? undefined : delegateSecret,
-        freighterAddr: useFreighter ? freighterAddr : undefined,
-      });
-      const ret = res.returnValue as { executed?: boolean; tripped?: boolean; reason_code?: number } | null;
-      await onTxSuccess(
-        ret && ret.executed === false
-          ? ret.tripped
-            ? `Policy guard blocked transfer & isolated Lane #${selectedLane.laneId}`
-            : `Policy guard rejected transfer (code #${ret.reason_code ?? 0})`
-          : "Automated policy disbursement confirmed on Stellar Testnet",
-        res.hash,
-      );
+      const r = await fn();
+      onToast(`${label} confirmed (TX ${r.hash.slice(0, 10)}...)`, "ok");
+      await onRefresh();
     } catch (e) {
-      onError(e instanceof Error ? e.message : "Transfer failed");
+      onToast(formatContractErrorMessage(e instanceof Error ? e.message : String(e)), "error");
     } finally {
       setBusy(null);
     }
   };
 
-  const handlePropose = async () => {
-    if (!canOperateProposer || !selectedLane || !validDecimal) return;
-    setBusy("propose");
-    try {
-      const canonicalMetaJson = await prepareInvoice();
-      const res = await submitProposeTransfer({
-        vaultId: vault.vaultId,
-        laneId: selectedLane.laneId,
-        assetAddress: assetAddr,
-        to: recipient.trim(),
-        amountStroops,
-        canonicalMetaJson,
-        proposerSecret: useFreighter ? undefined : signers?.proposer.secret,
-        freighterAddr: useFreighter ? freighterAddr : undefined,
+  const handleFast = () => {
+    if (!activeLane) return;
+    const canonicalMetaJson = canonicalInvoiceString({ invoiceRef, department: activeLane.label, vendor: toAddr, asset: assetCode, amount: amountStr, memo });
+    void runAction("fast", async () => {
+      await rememberInvoiceMetadata(canonicalMetaJson, { invoiceRef, department: activeLane.label, vendor: toAddr, asset: assetCode, amount: amountStr, memo });
+      return submitDelegateFastTransfer({
+        vaultId: vault.vaultId, laneId: activeLane.laneId, assetAddress: assetCode === "USDC" ? vault.config.usdcSac : vault.config.xlmSac,
+        to: toAddr, amountStroops: tokensToStroops(amountStr), canonicalMetaJson,
+        delegateSecret: delegateSecretForLane(), freighterAddr: activeRole === "delegate" ? freighterAddr : null,
       });
-      await onTxSuccess("Disbursement proposal queued with verified SHA-256 invoice", res.hash);
-    } catch (e) {
-      onError(e instanceof Error ? e.message : "Proposal creation failed");
-    } finally {
-      setBusy(null);
-    }
+    }, "Fast Path payout");
   };
 
-  const queueProps = {
-    vault, activeRole, signers, freighterAddr, loadedAtMs,
-    nowMs, canWriteSandbox, onTxSuccess, onError,
+  const handleCreateProposal = () => {
+    if (!activeLane || !signers) return;
+    const manifestJson = canonicalInvoiceString({ invoiceRef, department: activeLane.label, vendor: toAddr, asset: assetCode, amount: amountStr, memo });
+    void runAction("prop", async () => {
+      await rememberInvoiceMetadata(manifestJson, { invoiceRef, department: activeLane.label, vendor: toAddr, asset: assetCode, amount: amountStr, memo });
+      return submitCreateDisbursement({
+        vaultId: vault.vaultId,
+        items: [{ laneId: activeLane.laneId, asset: assetCode === "USDC" ? vault.config.usdcSac : vault.config.xlmSac, to: toAddr, amount: tokensToStroops(amountStr) }],
+        manifestJson, proposerSecret: signers.proposer.secret,
+      });
+    }, "Disbursement proposal");
+  };
+
+  const handleCreateBatch = () => {
+    if (!signers || !batchPreFlight.valid) return;
+    const manifestJson = JSON.stringify({ kind: "batch", count: batchPreFlight.resolvedItems.length, totalUsdCents: batchPreFlight.totalUsdCents, createdAt: Date.now() });
+    void runAction("batch", () => submitCreateDisbursement({
+      vaultId: vault.vaultId,
+      items: batchPreFlight.resolvedItems.map((it) => ({ laneId: it.laneId, asset: it.assetAddress, to: it.to, amount: it.amountStroops })),
+      manifestJson, proposerSecret: signers.proposer.secret,
+    }), "Atomic Batch Proposal");
   };
 
   return (
-    <div className="space-y-6">
-      <div className="surface-panel flex flex-wrap items-center justify-between gap-3 p-3.5">
-        <div className="subtle-panel flex gap-1 p-1">
-          <button
-            type="button"
-            onClick={() => setTransferMode("single")}
-            className="min-h-[44px] rounded px-3.5 text-xs font-medium sm:min-h-[34px]"
-            style={{
-              backgroundColor: transferMode === "single" ? "var(--accent)" : "transparent",
-              color: transferMode === "single" ? "var(--accent-fg)" : "var(--ink-secondary)",
-            }}
-          >
-            Single Transfer
-          </button>
-          <button
-            type="button"
-            onClick={() => setTransferMode("batch")}
-            className="min-h-[44px] rounded px-3.5 text-xs font-medium sm:min-h-[34px]"
-            style={{
-              backgroundColor: transferMode === "batch" ? "var(--accent)" : "transparent",
-              color: transferMode === "batch" ? "var(--accent-fg)" : "var(--ink-secondary)",
-            }}
-          >
-            Atomic Batch Payroll (2 to 10 Rows)
-          </button>
-        </div>
-        <span className="text-xs" style={{ color: "var(--ink-muted)" }}>
-          Active Role: <strong>{activeRole.toUpperCase()}</strong>
-        </span>
+    <div className="space-y-5">
+      <div className="grid gap-5 lg:grid-cols-2">
+        <SingleTransferCard
+          vault={vault} activeLane={activeLane} laneId={laneId} assetCode={assetCode} toAddr={toAddr} amountStr={amountStr}
+          invoiceRef={invoiceRef} memo={memo} activeRole={activeRole} canWriteSandbox={canWriteSandbox} canFastDelegate={canFastDelegate}
+          busy={busy} preFlight={preFlight}
+          onChangeLane={(id) => { setLaneId(id); const l = vault.lanes.find((x) => x.laneId === id); if (l?.allowedRecipients[0]) setToAddr(l.allowedRecipients[0]); }}
+          onChangeAsset={setAssetCode} onChangeTo={setToAddr} onChangeAmount={setAmountStr}
+          onChangeInvoiceRef={setInvoiceRef} onChangeMemo={setMemo} onSubmitFast={handleFast} onSubmitProposal={handleCreateProposal}
+        />
+        <PreFlightPanel mode="single" lane={activeLane} single={preFlight} />
       </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {transferMode === "batch" ? (
-          <BatchPayrollCard
-            vault={vault} rows={batchRows} onChangeRows={setBatchRows} preFlight={batchPreFlight}
-            canOperateProposer={canOperateProposer} signers={signers} freighterAddr={freighterAddr}
-            useFreighter={useFreighter} onTxSuccess={onTxSuccess} onError={onError}
-          />
-        ) : (
-          <SingleTransferCard
-            vault={vault} selectedLane={selectedLane} laneId={laneId}
-            onLaneChange={(id) => {
-              setLaneId(id);
-              const found = vault.lanes.find((l) => l.laneId === id);
-              setRecipient(found?.allowedRecipients[0] ?? "");
-            }}
-            assetCode={assetCode} onAssetChange={setAssetCode}
-            recipient={recipient} onRecipientChange={setRecipient}
-            amountStr={amountStr} onAmountChange={setAmountStr}
-            invoiceRef={invoiceRef} onInvoiceRefChange={setInvoiceRef}
-            memo={memo} onMemoChange={setMemo}
-            freighterAddr={freighterAddr} useFreighter={useFreighter} onUseFreighterChange={setUseFreighter}
-            activeRole={activeRole} preFlight={preFlight} validDecimal={validDecimal}
-            laneBalStroops={laneBalStroops} amountStroops={amountStroops}
-            canOperateDelegate={canOperateDelegate} canOperateProposer={canOperateProposer}
-            busy={busy} onFastTransfer={() => void handleFastTransfer()} onPropose={() => void handlePropose()}
-          />
-        )}
-        {transferMode === "batch" ? (
-          <BatchPreFlightCard
-            preFlight={batchPreFlight} rows={batchRows} lanes={vault.lanes}
-            pqOnlyUsdCents={vault.config.pqOnlyUsdCents} globalFrozen={vault.config.globalFrozen}
-          />
-        ) : (
-          <PreFlightCard preFlight={preFlight} selectedLane={selectedLane} />
-        )}
+      <div className="grid gap-5 lg:grid-cols-2">
+        <BatchPayrollCard
+          vault={vault} rows={batchRows} batchPreFlight={batchPreFlight} activeRole={activeRole}
+          canWriteSandbox={canWriteSandbox} busy={busy} onChangeRows={setBatchRows}
+          onSubmitBatch={handleCreateBatch} onNotifyError={(m) => onToast(m, "error")}
+        />
+        <PreFlightPanel mode="batch" batch={batchPreFlight} />
       </div>
 
-      <AgentCliCard
-        vaultId={vault.vaultId} laneId={selectedLane?.laneId ?? 103} assetCode={assetCode}
-        assetAddr={assetAddr} amountDisplay={amountStr || "1.0"} amountStroops={amountStroops}
-        recipient={recipient.trim() || vault.lanes[0]?.allowedRecipients[0] || "G..."}
+      <DisbursementQueueCard
+        vault={vault} signers={signers} ledgerNowSec={vault.ledger.closeTimeSec}
+        hasHardwareCosigner={hasHardwareCosigner} canWriteSandbox={canWriteSandbox} isCfo={isCfo} isReadOnlyAuditor={activeRole === "auditor"} busy={busy}
+        onApprove={(id, mode: ApprovalAuthMode) => signers && void runAction(`${vault.disbursements.find((x) => x.id === id)?.items.length === 1 ? "p" : "b"}-${mode === "secp256r1" ? "passkey" : mode === "address" ? "addr" : mode === "ml_dsa_65" ? "pq" : "webauthn"}-${id}`, () => submitApproveDisbursement({ vaultId: vault.vaultId, disbursementId: id, currentLedger: vault.ledger.sequence, authMode: mode, cfoPq: signers.cfoPq, cfoPasskey: signers.cfoPasskey, cfoWebAuthn: signers.cfoWebAuthn, cosigner: signers.cosigner, freighterAddr }), `Approval (${mode})`)}
+        onExecute={(id) => void runAction(`${vault.disbursements.find((x) => x.id === id)?.items.length === 1 ? "p" : "b"}-exec-${id}`, () => submitExecuteDisbursement(vault.vaultId, id), `Settlement #${id}`)}
+        onCancel={(id) => signers && void runAction(`${vault.disbursements.find((x) => x.id === id)?.items.length === 1 ? "p" : "b"}-cancel-${id}`, () => submitGovernAction({ vaultId: vault.vaultId, nonce: vault.govNonce, currentLedger: vault.ledger.sequence, action: { type: "CancelProposal", proposalId: id }, cfoPq: signers.cfoPq }), `Cancelled #${id}`)}
       />
 
-      <BatchQueueSection {...queueProps} />
-      <ProposalQueueCard {...queueProps} />
+      <AgentCliCard vault={vault} />
     </div>
   );
 }

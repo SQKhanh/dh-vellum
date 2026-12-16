@@ -7,10 +7,15 @@ use soroban_sdk::{
 };
 
 use crate::auth;
-use crate::proposals::{STATUS_APPROVED, STATUS_EXECUTED, STATUS_PENDING};
+use crate::disburse::{STATUS_APPROVED, STATUS_EXECUTED, STATUS_PENDING};
 use crate::tests::mocks::{setup_fixture, sign_gov, sign_pq};
+use crate::tests::test_helpers::{
+    act_rebalance, act_remove_signer, act_set_passkey, act_set_quorum, act_set_webauthn,
+    rd_approval, rd_disb, rd_incident, rd_lane, rd_lane_bal, rd_total_alloc, rd_unallocated,
+    single_item,
+};
 use crate::types::{
-    ApprovalAuth, BatchItem, CfoSignerInput, GovernanceAction, VellumError,
+    ApprovalAuth, CfoSignerRecord, DisbursementItem, GovernanceAction, VellumError,
     SIGNER_KIND_ADDRESS,
 };
 use crate::webauthn::base64url_encode_32;
@@ -24,7 +29,7 @@ fn sign_batch_pq(
     expiry: u32,
 ) -> ApprovalAuth {
     let digest: BytesN<32> = env.as_contract(vault_id, || {
-        let pre = auth::build_batch_approval_preimage(env, batch_id, expiry);
+        let pre = auth::build_approval_preimage(env, batch_id, expiry);
         env.crypto().sha256(&pre).into()
     });
     ApprovalAuth::MlDsa65(pk.clone(), sign_pq(env, sk, &digest))
@@ -90,21 +95,21 @@ fn test_v4_multi_asset_combined_cap_and_rebalance() {
     let trip = f.vault.delegate_fast_transfer(&101, &f.usdc_sac, &f.vendor1, &30_000_000, &meta);
     assert!(!trip.executed && trip.tripped);
     assert_eq!(trip.reason_code, VellumError::ExceedsDailyCapUsd as u32);
-    assert!(!f.vault.get_lane(&102).frozen);
+    assert!(!rd_lane(&env, &f.vault_id, 102).frozen);
 
     // Inter-lane rebalance shifts 25 USDC from 102 -> 101 preserving INV-1 TotalAlloc
-    let act = GovernanceAction::RebalanceLanes(102, 101, f.usdc_sac.clone(), 250_000_000);
+    let act = act_rebalance(102, 101, f.usdc_sac.clone(), 250_000_000);
     let sig = sign_gov(&env, &f.vault_id, &f.pq_sk, 0, 500, &act);
-    f.vault.rebalance_lanes(&0, &500, &102, &101, &f.usdc_sac, &250_000_000, &f.pq_pk, &sig);
-    assert_eq!(f.vault.get_lane_balance(&101, &f.usdc_sac), 390_000_000);
-    assert_eq!(f.vault.get_lane_balance(&102, &f.usdc_sac), 750_000_000);
-    assert_eq!(f.vault.get_total_alloc(&f.usdc_sac), 1_140_000_000);
-    assert_eq!(f.vault.get_unallocated(&f.usdc_sac), 0);
+    f.vault.govern(&0, &500, &act, &f.pq_pk, &sig);
+    assert_eq!(rd_lane_bal(&env, &f.vault_id, 101, &f.usdc_sac), 390_000_000);
+    assert_eq!(rd_lane_bal(&env, &f.vault_id, 102, &f.usdc_sac), 750_000_000);
+    assert_eq!(rd_total_alloc(&env, &f.vault_id, &f.usdc_sac), 1_140_000_000);
+    assert_eq!(rd_unallocated(&env, &f.vault_id, &f.usdc_sac), 0);
 
-    let same_act = GovernanceAction::RebalanceLanes(101, 101, f.usdc_sac.clone(), 10_000_000);
+    let same_act = act_rebalance(101, 101, f.usdc_sac.clone(), 10_000_000);
     let s1 = sign_gov(&env, &f.vault_id, &f.pq_sk, 1, 500, &same_act);
     assert_eq!(
-        f.vault.try_rebalance_lanes(&1, &500, &101, &101, &f.usdc_sac, &10_000_000, &f.pq_pk, &s1),
+        f.vault.try_govern(&1, &500, &same_act, &f.pq_pk, &s1),
         Err(Ok(VellumError::SameLaneRebalance))
     );
 }
@@ -117,7 +122,7 @@ fn test_v4_weighted_m_of_n_quorum_and_brick_protection() {
 
     let cosigner = Address::generate(&env);
     let cosigner_hash: BytesN<32> = env.crypto().sha256(&cosigner.clone().to_xdr(&env)).into();
-    let add_act = GovernanceAction::UpsertCfoSigner(CfoSignerInput {
+    let add_act = GovernanceAction::UpsertCfoSigner(CfoSignerRecord {
         signer_hash: cosigner_hash,
         kind: SIGNER_KIND_ADDRESS,
         weight: 1,
@@ -127,33 +132,33 @@ fn test_v4_weighted_m_of_n_quorum_and_brick_protection() {
     let s0 = sign_gov(&env, &f.vault_id, &f.pq_sk, 0, 500, &add_act);
     f.vault.govern(&0, &500, &add_act, &f.pq_pk, &s0);
 
-    let th_act = GovernanceAction::SetQuorumThreshold(2);
+    let th_act = act_set_quorum(2);
     let s1 = sign_gov(&env, &f.vault_id, &f.pq_sk, 1, 500, &th_act);
     f.vault.govern(&1, &500, &th_act, &f.pq_pk, &s1);
 
     // Cannot remove last ML-DSA-65 root or raise threshold beyond reachable weight
     let pq_hash: BytesN<32> = env.crypto().sha256(&f.pq_pk.clone().into()).into();
-    let rm_act = GovernanceAction::RemoveCfoSigner(pq_hash);
+    let rm_act = act_remove_signer(pq_hash);
     let s2 = sign_gov(&env, &f.vault_id, &f.pq_sk, 2, 500, &rm_act);
     assert_eq!(f.vault.try_govern(&2, &500, &rm_act, &f.pq_pk, &s2), Err(Ok(VellumError::QuorumUnreachable)));
 
     // $40 <= $100: WebAuthn (w=1) leaves Pending, double-vote fails, AddressSigner (w=1) reaches 2/2
     let meta = BytesN::from_array(&env, &[12u8; 32]);
-    let pid = f.vault.propose_transfer(&102, &f.usdc_sac, &f.vendor1, &400_000_000, &meta);
+    let pid = f.vault.create_disbursement(&single_item(&env, 102, &f.usdc_sac, &f.vendor1, 400_000_000), &meta);
     let wa = build_wa_custom(&env, &f.vault_id, &f.p256_sk, &f.p256_pk, pid, ("localhost", 0x05, None));
-    assert_eq!(f.vault.approve_proposal(&pid, &500, &wa), 0);
-    assert_eq!(f.vault.get_proposal(&pid).status, STATUS_PENDING);
-    assert_eq!(f.vault.try_approve_proposal(&pid, &500, &wa), Err(Ok(VellumError::AlreadyApproved)));
+    assert_eq!(f.vault.approve_disbursement(&pid, &500, &wa), 0);
+    assert_eq!(rd_disb(&env, &f.vault_id, pid).status, STATUS_PENDING);
+    assert_eq!(f.vault.try_approve_disbursement(&pid, &500, &wa), Err(Ok(VellumError::AlreadyApproved)));
 
-    let exec_after = f.vault.approve_proposal(&pid, &500, &ApprovalAuth::AddressSigner(cosigner.clone()));
+    let exec_after = f.vault.approve_disbursement(&pid, &500, &ApprovalAuth::AddressSigner(cosigner.clone()));
     assert!(exec_after > 0);
-    assert_eq!(f.vault.get_proposal(&pid).status, STATUS_APPROVED);
+    assert_eq!(rd_disb(&env, &f.vault_id, pid).status, STATUS_APPROVED);
 
     // $150 > $100: AddressSigner (w=1) + WebAuthn (w=1) REJECTS on reaching 2/2 without ML-DSA-65!
-    let pid_big = f.vault.propose_transfer(&102, &f.usdc_sac, &f.vendor1, &1_500_000_000, &meta);
-    f.vault.approve_proposal(&pid_big, &500, &ApprovalAuth::AddressSigner(cosigner));
+    let pid_big = f.vault.create_disbursement(&single_item(&env, 102, &f.usdc_sac, &f.vendor1, 1_500_000_000), &meta);
+    f.vault.approve_disbursement(&pid_big, &500, &ApprovalAuth::AddressSigner(cosigner));
     let wa2 = build_wa_custom(&env, &f.vault_id, &f.p256_sk, &f.p256_pk, pid_big, ("localhost", 0x05, None));
-    assert_eq!(f.vault.try_approve_proposal(&pid_big, &500, &wa2), Err(Ok(VellumError::PqApprovalRequired)));
+    assert_eq!(f.vault.try_approve_disbursement(&pid_big, &500, &wa2), Err(Ok(VellumError::PqApprovalRequired)));
 }
 
 #[test]
@@ -164,34 +169,39 @@ fn test_v4_atomic_batch_payroll_and_cumulative_solvency() {
     f.vault.deposit_to_lane(&f.depositor, MuxedAddress::new(f.vault_id.clone(), 102), &f.usdc_sac, &1_500_000_000);
 
     let mh = BytesN::from_array(&env, &[13u8; 32]);
-    // 1-item batch rejected; cumulative same-lane/asset over-balance rejected
-    let single = vec![&env, BatchItem { lane_id: 101, asset: f.xlm_sac.clone(), to: f.vendor1.clone(), amount: 100 }];
-    assert_eq!(f.vault.try_create_batch_proposal(&single, &mh), Err(Ok(VellumError::BatchTooLargeOrEmpty)));
+    // 0-item or >10-item disbursement rejected; cumulative same-lane/asset over-balance rejected
+    let empty: soroban_sdk::Vec<DisbursementItem> = soroban_sdk::Vec::new(&env);
+    assert_eq!(f.vault.try_create_disbursement(&empty, &mh), Err(Ok(VellumError::BatchTooLargeOrEmpty)));
+    let mut too_many = soroban_sdk::Vec::new(&env);
+    for _ in 0..11 {
+        too_many.push_back(DisbursementItem { lane_id: 101, asset: f.xlm_sac.clone(), to: f.vendor1.clone(), amount: 100 });
+    }
+    assert_eq!(f.vault.try_create_disbursement(&too_many, &mh), Err(Ok(VellumError::BatchTooLargeOrEmpty)));
 
     let over_cum = vec![
         &env,
-        BatchItem { lane_id: 102, asset: f.usdc_sac.clone(), to: f.vendor1.clone(), amount: 900_000_000 },
-        BatchItem { lane_id: 102, asset: f.usdc_sac.clone(), to: f.vendor1.clone(), amount: 900_000_000 },
+        DisbursementItem { lane_id: 102, asset: f.usdc_sac.clone(), to: f.vendor1.clone(), amount: 900_000_000 },
+        DisbursementItem { lane_id: 102, asset: f.usdc_sac.clone(), to: f.vendor1.clone(), amount: 900_000_000 },
     ];
-    assert_eq!(f.vault.try_create_batch_proposal(&over_cum, &mh), Err(Ok(VellumError::InsufficientLaneBalance)));
+    assert_eq!(f.vault.try_create_disbursement(&over_cum, &mh), Err(Ok(VellumError::InsufficientLaneBalance)));
 
     // Valid mixed batch: 20 XLM ($2.40) from Lane 101 + 110 USDC ($110) from Lane 102 (> $100 -> ML-DSA-65)
     let items = vec![
         &env,
-        BatchItem { lane_id: 101, asset: f.xlm_sac.clone(), to: f.vendor1.clone(), amount: 200_000_000 },
-        BatchItem { lane_id: 102, asset: f.usdc_sac.clone(), to: f.vendor1.clone(), amount: 1_100_000_000 },
+        DisbursementItem { lane_id: 101, asset: f.xlm_sac.clone(), to: f.vendor1.clone(), amount: 200_000_000 },
+        DisbursementItem { lane_id: 102, asset: f.usdc_sac.clone(), to: f.vendor1.clone(), amount: 1_100_000_000 },
     ];
-    let bid = f.vault.create_batch_proposal(&items, &mh);
-    let exec_after = f.vault.approve_batch_proposal(&bid, &500, &sign_batch_pq(&env, &f.vault_id, &f.pq_sk, &f.pq_pk, bid, 500));
-    assert_eq!(f.vault.try_execute_batch_proposal(&bid), Err(Ok(VellumError::TimelockActive)));
+    let bid = f.vault.create_disbursement(&items, &mh);
+    let exec_after = f.vault.approve_disbursement(&bid, &500, &sign_batch_pq(&env, &f.vault_id, &f.pq_sk, &f.pq_pk, bid, 500));
+    assert_eq!(f.vault.try_execute_disbursement(&bid), Err(Ok(VellumError::TimelockActive)));
 
     env.ledger().set_timestamp(exec_after);
-    f.vault.execute_batch_proposal(&bid);
-    assert_eq!(f.vault.get_batch_proposal(&bid).status, STATUS_EXECUTED);
+    f.vault.execute_disbursement(&bid);
+    assert_eq!(rd_disb(&env, &f.vault_id, bid).status, STATUS_EXECUTED);
     assert_eq!(TokenClient::new(&env, &f.xlm_sac).balance(&f.vendor1), 200_000_000);
     assert_eq!(TokenClient::new(&env, &f.usdc_sac).balance(&f.vendor1), 1_100_000_000);
-    assert_eq!(f.vault.get_lane_balance(&101, &f.xlm_sac), 800_000_000);
-    assert_eq!(f.vault.get_lane_balance(&102, &f.usdc_sac), 400_000_000);
+    assert_eq!(rd_lane_bal(&env, &f.vault_id, 101, &f.xlm_sac), 800_000_000);
+    assert_eq!(rd_lane_bal(&env, &f.vault_id, 102, &f.usdc_sac), 400_000_000);
 }
 
 #[test]
@@ -201,12 +211,12 @@ fn test_v4_strict_webauthn_rp_uv_json_and_rt_low7_ttl() {
     f.vault.deposit_to_lane(&f.depositor, MuxedAddress::new(f.vault_id.clone(), 102), &f.usdc_sac, &2_000_000_000);
 
     let rp_hash: [u8; 32] = Sha256::digest(b"dh-vellum.vercel.app").into();
-    let pol = GovernanceAction::SetWebAuthnPolicy(Some(BytesN::from_array(&env, &rp_hash)), true);
+    let pol = act_set_webauthn(Some(BytesN::from_array(&env, &rp_hash)), true);
     let sig = sign_gov(&env, &f.vault_id, &f.pq_sk, 0, 500, &pol);
     f.vault.govern(&0, &500, &pol, &f.pq_pk, &sig);
 
     let meta = BytesN::from_array(&env, &[14u8; 32]);
-    let pid = f.vault.propose_transfer(&102, &f.usdc_sac, &f.vendor1, &200_000_000, &meta);
+    let pid = f.vault.create_disbursement(&single_item(&env, 102, &f.usdc_sac, &f.vendor1, 200_000_000), &meta);
 
     // Wrong rpId, missing UV (0x01), and nested-JSON spoof ([RT-LOW-3]) all reject!
     let wrong_rp = build_wa_custom(&env, &f.vault_id, &f.p256_sk, &f.p256_pk, pid, ("evil.example", 0x05, None));
@@ -215,21 +225,21 @@ fn test_v4_strict_webauthn_rp_uv_json_and_rt_low7_ttl() {
         &env, &f.vault_id, &f.p256_sk, &f.p256_pk, pid,
         ("dh-vellum.vercel.app", 0x05, Some("{\"extra\":{\"type\":\"webauthn.get\"},\"type\":\"other\",\"origin\":\"https://dh-vellum.vercel.app\"}")),
     );
-    assert_eq!(f.vault.try_approve_proposal(&pid, &500, &wrong_rp), Err(Ok(VellumError::UnauthorizedPasskey)));
-    assert_eq!(f.vault.try_approve_proposal(&pid, &500, &no_uv), Err(Ok(VellumError::UnauthorizedPasskey)));
-    assert_eq!(f.vault.try_approve_proposal(&pid, &500, &spoof), Err(Ok(VellumError::UnauthorizedPasskey)));
+    assert_eq!(f.vault.try_approve_disbursement(&pid, &500, &wrong_rp), Err(Ok(VellumError::UnauthorizedPasskey)));
+    assert_eq!(f.vault.try_approve_disbursement(&pid, &500, &no_uv), Err(Ok(VellumError::UnauthorizedPasskey)));
+    assert_eq!(f.vault.try_approve_disbursement(&pid, &500, &spoof), Err(Ok(VellumError::UnauthorizedPasskey)));
 
     let valid = build_wa_custom(&env, &f.vault_id, &f.p256_sk, &f.p256_pk, pid, ("dh-vellum.vercel.app", 0x05, None));
-    f.vault.approve_proposal(&pid, &500, &valid);
+    f.vault.approve_disbursement(&pid, &500, &valid);
 
     // Log a policy breach Incident on Lane 102 and rotate passkey, then verify bump_ttl preserves both!
     let rogue = Address::generate(&env);
     let _ = f.vault.delegate_fast_transfer(&102, &f.usdc_sac, &rogue, &100_000_000, &meta);
     let old_pass_hash: BytesN<32> = env.crypto().sha256(&f.p256_pk.clone().into()).into();
-    let rot_pass = GovernanceAction::SetCfoPasskey(None);
+    let rot_pass = act_set_passkey(&env, None, Some(&f.vault_id));
     let s1 = sign_gov(&env, &f.vault_id, &f.pq_sk, 1, 500, &rot_pass);
     f.vault.govern(&1, &500, &rot_pass, &f.pq_pk, &s1);
-    f.vault.bump_ttl(&vec![&env, 102], &vec![&env, pid], &vec![&env], &vec![&env, 0]);
-    assert!(f.vault.get_approval(&pid, &old_pass_hash).is_some());
-    assert!(f.vault.get_incident(&0).is_some());
+    f.vault.bump_ttl(&vec![&env, 102], &vec![&env, pid]);
+    assert!(rd_approval(&env, &f.vault_id, pid, &old_pass_hash).is_some());
+    assert!(rd_incident(&env, &f.vault_id, 0).is_some());
 }

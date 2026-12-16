@@ -1,6 +1,6 @@
-# Operations Runbook — `Vellum`
+# Operations Runbook — `Vellum V7`
 
-> One-command local startup (`port 3003`), live Stellar Testnet V4 bootstrap, CLI Agent & Offline PQ Recovery tools, and clean shutdown.
+> One-command local startup (`port 3003`), Stellar Testnet V5 bootstrap, x402 Prepaid Voucher Channel gateway, CLI Agent & Offline PQ Recovery tools, and verification suite.
 
 ---
 
@@ -11,36 +11,23 @@
 
 ---
 
-## 2. Build, Lint & Test Soroban V4 Contracts
-
-```powershell
-cd contracts/vellum-vault
-cargo test
-cargo clippy --all-targets -- -D warnings
-stellar contract build
-
-cd ../vault-factory
-cargo test
-cargo clippy --all-targets -- -D warnings
-stellar contract build
-```
-
-Or synchronize both builds and WASM test fixtures in one step:
+## 2. Build, Lint & Test Soroban V5 Contracts
 
 ```powershell
 node scripts/build_contracts.mjs
 ```
 
+Compiles `vellum_vault.wasm` (`53,146 B`, `overflow-checks = true`) and `vault_factory.wasm` (`9,121 B`), runs `cargo test` (`33` vault + `2` factory tests incl. `1,000`-case `proptest` suites) and `cargo clippy --all-targets -- -D warnings`.
+
 ---
 
-## 3. Bootstrap Live Stellar Testnet V4 Deployment (`$0` Mainnet Cost)
+## 3. Bootstrap Live Stellar Testnet V5 Deployment (`$0` Mainnet Cost)
 
 ```powershell
-# Swaps XLM -> 100 Circle Testnet USDC via SDEX, uploads VellumVault V4 WASM,
-# deploys VaultFactory & Showcase VellumVault, seeds multi-asset deposits, rebalance,
-# weighted M-of-N approvals (WebAuthn + Hardware Cosigner), and Atomic Batch Payroll #0.
 npm run testnet:bootstrap
 ```
+
+Deploys `VaultFactory` (`CDTY63...B4SS`) + `Showcase Vault` (`CBOY24...74THF`) atomically via `create_and_fund_vault`, acquires Circle Testnet USDC on SDEX, and seeds `2-of-N` disbursements, `3-item` ML-DSA-65 payroll batch, and an auto-trip Incident `#0`.
 
 ---
 
@@ -50,25 +37,21 @@ npm run testnet:bootstrap
 npm install; npm run dev
 ```
 
-- Opens on **`http://localhost:3003`**.
-- Immediately displays the live **Reference Showcase Vault (`CCM5Q2...UWR3`)** from Stellar Testnet (`soroban-testnet.stellar.org`) with interactive Cashflow / Asset Mix / Oracle Corridor charts and non-blocking 4-step Guided Tour.
-- Clicking **`Launch Isolated Sandbox Vault`** calls `VaultFactory` to deploy a personal V4 Testnet vault (`?vault=C...`), swaps SDEX XLM for **Circle Testnet USDC** on sponsor, sets vendor USDC trustlines, funds lanes in **XLM + USDC**, and creates browser-local **ML-DSA-65**, **Passkey P-256**, **Hardware Cosigner**, **Proposer**, and **Operational Delegate** keys.
+- Opens **`http://localhost:3003`** with live Showcase balances (`$0.1159 XLM / $0.9998 USDC`), `3-hop` batched ledger reads (`2.5s` SWR cache), and Guided Walkthrough.
+- Clicking **`Launch Isolated Sandbox Vault`** executes a **2-block** Testnet deployment via Classic Multi-Op + `VaultFactory::create_and_fund_vault` (`~12s` PROD / `~14s` DEV).
 
 ---
 
-## 5. Headless CLI & Offline Recovery Verification
+## 5. Headless CLI, x402 Gateway & Offline Recovery Verification
 
 ```powershell
-# Inspect Lane #103 policy and probe live HTTP 402 payment gateway (read-only dry-run):
+# Inspect Lane #103 via live getLedgerEntries and print x402 header/CLI quote:
 npm run agent:pay -- --dry-run
 npm run agent:pay -- --dry-run --x402-url http://localhost:3003/api/x402/compute
 
-# Broadcast a live fast transfer from Lane #103 (AI Compute) & redeem /api/x402/compute receipt:
-npm run agent:pay -- --vault <VAULT_ID> --lane 103 --asset XLM --to <VENDOR_G> --amount 2.0 --secret <DELEGATE_S> --x402-url http://localhost:3003/api/x402/compute
-
-# Verify Offline ML-DSA-65 Recovery Kit & build offline emergency Soroban govern XDR (0-network):
-npm run verify:recovery -- --self-test --build-emergency-xdr --action GlobalFreeze
-npm run verify:recovery -- --bundle path/to/vellum-recovery-bundle.json --build-emergency-xdr --action UnfreezeLane --lane 101
+# Verify Offline ML-DSA-65 Recovery Kit & generate signed emergency govern XDR (0-network):
+npm run verify:recovery -- --self-test --build-emergency-xdr --action UnfreezeLane --lane 103
+npm run verify:recovery -- --bundle path/to/vellum-recovery-bundle.json --build-emergency-xdr --action GlobalFreeze
 ```
 
 ---
@@ -76,13 +59,13 @@ npm run verify:recovery -- --bundle path/to/vellum-recovery-bundle.json --build-
 ## 6. Verification Gates & Clean Shutdown
 
 ```powershell
-npx tsc --noEmit     # Strict TypeScript check
-npm run check:arch   # ESLint <= 300 LOC, dependency-cruiser DAG + 0 cycles, Rust <= 300 LOC
-npm test             # 190 TypeScript Vitest tests across domain, codecs, analytics, x402, health & services
-npm run test:e2e     # Official Dual-Mode (dev + prod) Playwright verification + Live Testnet E2E
-npm run build        # Next.js 16.5.2 production build (0 errors, 0 ESLint warnings)
-npm audit --omit=dev # Production dependency security check (0 vulnerabilities)
-# Read-only health check: GET http://localhost:3003/api/health -> 200 OK (Cache-Control: no-store)
+npx tsc --noEmit                      # Strict TypeScript check (0 errors)
+npm run check:arch                    # ESLint <= 300 LOC, depcruise (0 cycles), Rust <= 300 LOC
+npm test                              # 13 Vitest suites, 202 tests (fast-check + x402 + codecs + domain)
+npx vitest bench src/domain/hotpaths.bench.ts --run
+npm run test:e2e                      # Official Dual-Mode (DEV + PROD) Playwright + Live Testnet E2E
+npm run build                         # Next.js 16.5.2 production build (0 errors, 0 warnings)
+npm audit --omit=dev                  # Production security check (0 vulnerabilities)
 ```
 
 Before closing any session, verify port `3003` has `0` active listeners:

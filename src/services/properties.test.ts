@@ -7,6 +7,7 @@ import {
   TransactionBuilder,
   nativeToScVal,
   rpc,
+  scValToNative,
   xdr,
 } from "@stellar/stellar-sdk";
 import fc from "fast-check";
@@ -19,7 +20,8 @@ import { buildRecoveryPayloadObject } from "@/domain/recoveryKit";
 import { makeMockVaultState } from "@/domain/testFixtures";
 import { HttpGuardError, enforceRateLimit, extractTrustedClientIp } from "./rateLimiter";
 import { assertSafeRelayTransaction } from "./relayValidator";
-import { loadVaultState } from "./vaultReader";
+import { clearVaultCache, loadVaultState } from "./vaultReader";
+import * as xdrCodec from "@/adapters/xdrCodec";
 import { processX402ComputeRequest } from "./x402Verifier";
 
 const SPONSOR = Keypair.random();
@@ -181,55 +183,63 @@ describe("Services & Security Property-Based Verification (fast-check)", () => {
     );
   });
 
-  it("loadVaultState returns all registered CFO signers when signerCount > 16 ([IMP-6])", async () => {
-    const spySim = vi.spyOn(stellarRpc, "simulateReadOnly").mockImplementation(async (_v, fn) => {
-      if (fn === "get_config") {
-        return {
-          ok: true,
-          value: {
-            cfo_pq_pk_hash: Buffer.alloc(32, 1), cfo_passkey_pk: null, webauthn_rp_id_hash: null,
-            require_webauthn_uv: false, quorum_threshold: 1, proposer: SPONSOR.publicKey(),
-            auditor: SPONSOR.publicKey(), xlm_sac: XLM_SAC_TESTNET, usdc_sac: XLM_SAC_TESTNET,
-            timelock_secs: 45, pq_only_usd_cents: 10_000, global_frozen: false,
-          },
-        };
+  it("loadVaultState returns all registered CFO signers when signerCount > 16 ([IMP-6]) and hits <0.5ms SWR cache warm", async () => {
+    clearVaultCache(deployment.showcaseVaultId);
+    const signerHashes = Array.from({ length: 18 }, (_, i) => new Uint8Array(32).fill(i + 1));
+    const spyBatch = vi.spyOn(stellarRpc, "fetchLedgerEntriesChunked").mockImplementation(async (keys) => {
+      return keys.map((k, idx) => ({ key: k, val: { idx }, liveUntilLedgerSeq: 650_000 }) as unknown as rpc.Api.LedgerEntryResult);
+    });
+    const spyInst = vi.spyOn(xdrCodec, "decodeInstanceMap").mockReturnValue({
+      liveUntil: 650_000,
+      storage: {
+        Config: {
+          cfo_pq_pk_hash: Buffer.alloc(32, 1), cfo_passkey_pk: null, webauthn_rp_id_hash: null,
+          require_webauthn_uv: false, quorum_threshold: 1, proposer: SPONSOR.publicKey(),
+          auditor: SPONSOR.publicKey(), xlm_sac: XLM_SAC_TESTNET, usdc_sac: XLM_SAC_TESTNET,
+          timelock_secs: 45, pq_only_usd_cents: 10_000, global_frozen: false,
+        },
+        Counters: { lane_count: 0, next_disbursement_id: 0, next_incident_id: 0, gov_nonce: 0, signer_count: 18, last_ttl_bump_ledger: 100 },
+        OracleCfg: { reflector: SPONSOR.publicKey(), redstone: SPONSOR.publicKey(), max_reflector_age_secs: 1800, max_redstone_age_secs: 3600, max_deviation_bps: 200, min_usdc_micro: 98_500_000, max_usdc_micro: 101_500_000, strict_dual_oracle: false },
+      },
+    });
+    const spyDec = vi.spyOn(xdrCodec, "decodeLedgerEntry").mockImplementation((entry) => {
+      const idx = (entry.val as unknown as { idx: number }).idx;
+      const cdKey = (entry.key.value as xdr.LedgerKeyContractData).key;
+      const kNative = scValToNative(cdKey) as unknown[];
+      const sym = String(kNative?.[0] ?? "");
+      if (sym === "CfoSignerAt") {
+        const sIdx = Number(kNative[1] ?? idx);
+        return { keyB64: `at-${sIdx}`, key: ["CfoSignerAt", BigInt(sIdx)], val: signerHashes[sIdx], liveUntil: 650_000 };
       }
-      if (fn === "get_counters") {
-        return {
-          ok: true,
-          value: { lane_count: 0, next_proposal_id: 0, next_batch_id: 0, next_incident_id: 0, gov_nonce: 0, signer_count: 18, last_ttl_bump_ledger: 100 },
-        };
+      if (sym === "CfoSigner") {
+        const hashBytes = Buffer.from(kNative[1] as Uint8Array);
+        return { keyB64: `cs-${hashBytes.toString("hex")}`, key: ["CfoSigner", hashBytes], val: { kind: 1, weight: 2, active: true, addr: null }, liveUntil: 650_000 };
       }
-      if (fn === "get_oracle_cfg") {
-        return { ok: true, value: { max_reflector_age_secs: 1800, max_redstone_age_secs: 3600, max_deviation_bps: 200, min_usdc_micro: 98_500_000, max_usdc_micro: 101_500_000, strict_dual_oracle: false } };
-      }
-      if (fn === "get_cfo_signer_at") {
-        return { ok: true, value: { signer_hash: Buffer.alloc(32, 2), kind: 1, weight: 2, active: true, addr: null } };
-      }
-      if (fn === "get_oracle_snapshot") {
-        return { ok: true, value: { reflector_micro: 12_000_000, reflector_ts: 1000, redstone_micro: 12_000_000, redstone_ts_s: 1000, spread_bps: 0, conservative_micro: 12_000_000, mode: 0 } };
-      }
-      return { ok: true, value: 0n };
+      if (sym === "Balance") return { keyB64: entry.key.toXDR("base64"), key: ["Balance", SPONSOR.publicKey()], val: { amount: 0n }, liveUntil: 650_000 };
+      return { keyB64: entry.key.toXDR("base64"), key: [sym], val: 0n, liveUntil: 650_000 };
+    });
+    const spySim = vi.spyOn(stellarRpc, "simulateReadOnly").mockResolvedValue({
+      ok: true,
+      value: { reflector_micro: 12_000_000, reflector_ts: 1000, redstone_micro: 12_000_000, redstone_ts_s: 1000, spread_bps: 0, conservative_micro: 12_000_000, mode: 0 },
     });
     const spyLedger = vi.spyOn(stellarRpc, "getLedgerTelemetry").mockResolvedValue({
-      sequence: 5000,
-      closeTimeSec: 1_700_000_000,
-      closeTimeMs: "1700000000000",
-      oldestLedger: 4000,
-      protocolVersion: 30,
+      sequence: 5000, closeTimeSec: 1_700_000_000, closeTimeMs: "1700000000000", oldestLedger: 4000, protocolVersion: 30,
     });
     const spyEvents = vi.spyOn(stellarRpc, "fetchEventsClamped").mockResolvedValue([]);
-    const spyTtl = vi.spyOn(stellarRpc, "fetchTtlEntries").mockResolvedValue([]);
-    const spyFetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
     try {
       const state = await loadVaultState(deployment.showcaseVaultId);
       expect(state.cfoSigners).toHaveLength(18);
+      const callsAfterCold = spyBatch.mock.calls.length;
+      const t0 = performance.now();
+      const warm = await loadVaultState(deployment.showcaseVaultId);
+      const warmMs = performance.now() - t0;
+      expect(warm.cfoSigners).toHaveLength(18);
+      expect(spyBatch.mock.calls.length).toBe(callsAfterCold);
+      expect(warmMs).toBeLessThan(1.0);
     } finally {
-      spySim.mockRestore();
-      spyLedger.mockRestore();
-      spyEvents.mockRestore();
-      spyTtl.mockRestore();
-      spyFetch.mockRestore();
+      spyBatch.mockRestore(); spyInst.mockRestore(); spyDec.mockRestore();
+      spySim.mockRestore(); spyLedger.mockRestore(); spyEvents.mockRestore();
+      clearVaultCache(deployment.showcaseVaultId);
     }
   });
 });

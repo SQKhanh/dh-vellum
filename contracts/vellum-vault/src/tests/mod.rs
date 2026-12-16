@@ -7,6 +7,7 @@ pub mod proptest_security_bugs;
 pub mod proptest_v4_and_imp;
 pub mod rt4_regression_tests;
 pub mod security_tests;
+pub mod test_helpers;
 pub mod v4_features_tests;
 pub mod webauthn_and_role_tests;
 pub mod workflow_tests;

@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   buildAuditPackCsv,
   buildAuditPackJson,
+  buildErpAccountingCsv,
   canonicalInvoiceString,
-} from "./auditExport";
-import { buildErpAccountingCsv } from "./erpExport";
+} from "./exports";
 import { explorerContractUrl, explorerTxUrl } from "./links";
 import { buildRecoveryPayloadObject, canonicalRecoveryPayload } from "./recoveryKit";
 import { makeMockLane, makeMockVaultState } from "./testFixtures";
@@ -55,21 +55,24 @@ describe("buildAuditPackCsv security and V4 completeness", () => {
 
   it("includes explicit ValuedUsd/DailySpentUsd columns, Not Applicable defaults, batches, and incidents", () => {
     const vault = makeMockVaultState({
-      proposals: [
+      disbursements: [
         {
-          id: 0, laneId: 101, assetCode: "USDC",
-          assetAddress: "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
-          to: "GBUVJQSK6Q32KYNIFZLQEADUHTQKB3GWBAWMDDJPIKJN2O2OVWWALL3O",
-          amountStroops: "250000000",
+          id: 0,
           proposer: "GDQR2CIUGCA7G3VLO3B67ZILC5WWX6JKMUGLTQ3HLFAKI3RTUMTQQKFB",
-          metadataHashHex: "cd".repeat(32), usdCentsAtProposal: 2500, createdTs: 1000,
+          items: [
+            {
+              laneId: 101, assetCode: "USDC",
+              assetAddress: "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+              to: "GBUVJQSK6Q32KYNIFZLQEADUHTQKB3GWBAWMDDJPIKJN2O2OVWWALL3O",
+              amountStroops: "250000000",
+            },
+          ],
+          manifestHashHex: "cd".repeat(32), totalUsdCents: 2500, createdTs: 1000,
           executableAfterTs: 1045, expiresAtTs: 5000, status: "Executed",
           approvalWeight: 2, pqApproved: true, approvalKind: "ML-DSA-65",
         },
-      ],
-      batches: [
         {
-          id: 0,
+          id: 1,
           proposer: "GDQR2CIUGCA7G3VLO3B67ZILC5WWX6JKMUGLTQ3HLFAKI3RTUMTQQKFB",
           items: [
             {
@@ -78,8 +81,14 @@ describe("buildAuditPackCsv security and V4 completeness", () => {
               to: "GBUVJQSK6Q32KYNIFZLQEADUHTQKB3GWBAWMDDJPIKJN2O2OVWWALL3O",
               amountStroops: "100000000",
             },
+            {
+              laneId: 101, assetCode: "USDC",
+              assetAddress: "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+              to: "GBUVJQSK6Q32KYNIFZLQEADUHTQKB3GWBAWMDDJPIKJN2O2OVWWALL3O",
+              amountStroops: "20000000",
+            },
           ],
-          manifestHashHex: "ef".repeat(32), totalUsdCents: 120, createdTs: 1100,
+          manifestHashHex: "ef".repeat(32), totalUsdCents: 320, createdTs: 1100,
           executableAfterTs: 1145, expiresAtTs: 5100, status: "Approved",
           approvalWeight: 1, pqApproved: false, approvalKind: "WebAuthn P-256",
         },
@@ -155,17 +164,21 @@ describe("buildErpAccountingCsv double-entry journal ([MINOR-7])", () => {
           usdcBalanceStroops: "25000000",
         }),
       ],
-      proposals: [
+      disbursements: [
         {
           id: 0,
-          laneId: 101,
-          assetCode: "XLM",
-          assetAddress: "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
-          to: "=CMD()",
-          amountStroops: "50000000",
           proposer: "GDQR2CIUGCA7G3VLO3B67ZILC5WWX6JKMUGLTQ3HLFAKI3RTUMTQQKFB",
-          metadataHashHex: "ab".repeat(32),
-          usdCentsAtProposal: 600,
+          items: [
+            {
+              laneId: 101,
+              assetCode: "XLM",
+              assetAddress: "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+              to: "=CMD()",
+              amountStroops: "50000000",
+            },
+          ],
+          manifestHashHex: "ab".repeat(32),
+          totalUsdCents: 600,
           createdTs: 1_700_000_000,
           executableAfterTs: 1_700_000_045,
           expiresAtTs: 1_700_010_000,

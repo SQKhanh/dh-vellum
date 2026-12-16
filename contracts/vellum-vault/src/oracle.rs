@@ -1,5 +1,5 @@
 use soroban_sdk::{
-    contractclient, contracttype, Address, Env, String, Symbol, U256,
+    contracttype, symbol_short, vec, Address, Env, IntoVal, InvokeError, String, Symbol, Val, U256,
 };
 
 use crate::storage;
@@ -22,22 +22,12 @@ pub struct ReflectorPriceData {
     pub timestamp: u64,
 }
 
-#[contractclient(name = "ReflectorClient")]
-pub trait ReflectorInterface {
-    fn lastprice(env: Env, asset: Asset) -> Option<ReflectorPriceData>;
-}
-
 #[contracttype]
 #[derive(Clone)]
 pub struct PriceData {
     pub package_timestamp: u64,
     pub price: U256,
     pub write_timestamp: u64,
-}
-
-#[contractclient(name = "RedStoneClient")]
-pub trait RedStoneInterface {
-    fn read_price_data_for_feed(env: Env, feed_id: String) -> PriceData;
 }
 
 const REFLECTOR_TO_MICRO_DIV: i128 = 1_000_000;
@@ -56,9 +46,14 @@ pub fn validate_oracle_cfg(cfg: &OracleCfg) -> Result<(), VellumError> {
     Ok(())
 }
 
-fn fetch_reflector(env: &Env, addr: &Address, sym: &str) -> Option<(i128, u64)> {
-    let res = ReflectorClient::new(env, addr)
-        .try_lastprice(&Asset::Other(Symbol::new(env, sym)))
+fn fetch_reflector(env: &Env, addr: &Address, sym: Symbol) -> Option<(i128, u64)> {
+    let args: soroban_sdk::Vec<Val> = vec![env, Asset::Other(sym).into_val(env)];
+    let res = env
+        .try_invoke_contract::<Option<ReflectorPriceData>, InvokeError>(
+            addr,
+            &symbol_short!("lastprice"),
+            args,
+        )
         .ok()?
         .ok()??;
     let micro = res.price.checked_div(REFLECTOR_TO_MICRO_DIV)?;
@@ -69,8 +64,13 @@ fn fetch_reflector(env: &Env, addr: &Address, sym: &str) -> Option<(i128, u64)> 
 }
 
 fn fetch_redstone(env: &Env, addr: &Address, sym: &str) -> Option<(i128, u64)> {
-    let res = RedStoneClient::new(env, addr)
-        .try_read_price_data_for_feed(&String::from_str(env, sym))
+    let args: soroban_sdk::Vec<Val> = vec![env, String::from_str(env, sym).into_val(env)];
+    let res = env
+        .try_invoke_contract::<PriceData, InvokeError>(
+            addr,
+            &Symbol::new(env, "read_price_data_for_feed"),
+            args,
+        )
         .ok()?
         .ok()?;
     let p_u128 = res.price.to_u128()?;
@@ -86,20 +86,19 @@ pub fn read_validated_oracle(
     asset: &Address,
 ) -> Result<OracleSnapshot, VellumError> {
     let cfg = storage::get_config(env)?;
-    let sym = if *asset == cfg.xlm_sac {
-        "XLM"
+    let (sym, sym_str, is_usdc) = if *asset == cfg.xlm_sac {
+        (symbol_short!("XLM"), "XLM", false)
     } else if *asset == cfg.usdc_sac {
-        "USDC"
+        (symbol_short!("USDC"), "USDC", true)
     } else {
         return Err(VellumError::UnsupportedAsset);
     };
-    let is_usdc = *asset == cfg.usdc_sac;
 
     let ocfg = storage::get_oracle_cfg(env)?;
     let now_s = env.ledger().timestamp();
 
     let refl_raw = fetch_reflector(env, &ocfg.reflector, sym);
-    let rs_raw = fetch_redstone(env, &ocfg.redstone, sym);
+    let rs_raw = fetch_redstone(env, &ocfg.redstone, sym_str);
 
     let is_fresh = |ts: u64, max_age: u64| -> bool {
         ts <= now_s.saturating_add(MAX_CLOCK_SKEW_SECS)

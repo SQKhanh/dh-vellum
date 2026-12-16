@@ -1,8 +1,7 @@
 import { bench, describe } from "vitest";
-import { buildErpAccountingCsv } from "./erpExport";
-import { evaluateBatchPreFlight, parseBatchCsvRows } from "./batchMath";
+import { buildErpAccountingCsv } from "./exports";
 import { exportPolicyManifest, parsePolicyManifestJson } from "./policyManifest";
-import { evaluatePreFlight } from "./policyMath";
+import { evaluateBatchPreFlight, evaluatePreFlight, parseBatchCsvRows } from "./policyMath";
 import { makeMockLane, makeMockVaultState } from "./testFixtures";
 import { computeTreasuryAnalytics } from "./treasuryAnalytics";
 
@@ -18,15 +17,10 @@ const bigVault = makeMockVaultState({
     makeMockLane({ laneId: 103, label: "AI", allowedRecipients: [V1, V2] }),
   ],
   recentEvents: Array.from({ length: 60 }, (_, i) => ({
-    id: `ev-${i}`,
-    ledger: 5000 + Math.floor(i / 3),
-    txHash: String(i).padStart(64, "a"),
-    kind: i % 3 === 0 ? "Muxed Deposit" : "Policy Transfer",
-    laneId: 101 + (i % 3),
-    muxedAddress: null,
-    assetCode: i % 2 === 0 ? ("XLM" as const) : ("USDC" as const),
-    amountStroops: "25000000",
-    detail: `Settlement #${i}`,
+    id: `ev-${i}`, ledger: 5000 + Math.floor(i / 3), txHash: String(i).padStart(64, "a"),
+    kind: i % 3 === 0 ? "Muxed Deposit" : "Policy Transfer", laneId: 101 + (i % 3),
+    muxedAddress: null, assetCode: i % 2 === 0 ? ("XLM" as const) : ("USDC" as const),
+    amountStroops: "25000000", detail: `Settlement #${i}`,
   })),
 });
 
@@ -39,38 +33,18 @@ describe("Vellum TypeScript hot-path benchmarks", () => {
   bench("computeTreasuryAnalytics (60 events, 3 lanes)", () => {
     computeTreasuryAnalytics(bigVault, { [V1]: { name: "Anthropic", category: "AI API" } });
   });
-
   bench("evaluateBatchPreFlight (10 mixed rows)", () => {
     evaluateBatchPreFlight({
-      rows: batchRows,
-      lanes: bigVault.lanes,
-      xlmSac: XLM_SAC,
-      usdcSac: USDC_SAC,
-      xlmPriceMicro: 12_000_000,
-      usdcPriceMicro: 100_000_000,
-      pqOnlyUsdCents: 10_000,
-      globalFrozen: false,
+      rows: batchRows, lanes: bigVault.lanes, xlmSac: XLM_SAC, usdcSac: USDC_SAC,
+      xlmPriceMicro: 12_000_000, usdcPriceMicro: 100_000_000, pqOnlyUsdCents: 10_000, globalFrozen: false,
     });
   });
-
   bench("evaluatePreFlight (single transfer)", () => {
     evaluatePreFlight({
-      lane: bigVault.lanes[0],
-      amountStroops: 50_000_000n,
-      assetBalanceStroops: 5_000_000_000n,
-      recipient: V1,
-      oraclePriceMicro: 12_000_000,
-      pqOnlyUsdCents: 10_000,
-      timelockSecs: 45,
-      globalFrozen: false,
+      lane: bigVault.lanes[0], amountStroops: 50_000_000n, assetBalanceStroops: 5_000_000_000n,
+      recipient: V1, oraclePriceMicro: 12_000_000, pqOnlyUsdCents: 10_000, timelockSecs: 45, globalFrozen: false,
     });
   });
-
-  bench("buildErpAccountingCsv (3 lanes)", () => {
-    buildErpAccountingCsv(bigVault);
-  });
-
-  bench("parsePolicyManifestJson (3 lanes)", () => {
-    parsePolicyManifestJson(manifestJson, bigVault.vaultId);
-  });
+  bench("buildErpAccountingCsv (3 lanes)", () => { buildErpAccountingCsv(bigVault); });
+  bench("parsePolicyManifestJson (3 lanes)", () => { parsePolicyManifestJson(manifestJson, bigVault.vaultId); });
 });

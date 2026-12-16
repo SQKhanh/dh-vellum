@@ -1,292 +1,229 @@
-import { Address, nativeToScVal } from "@stellar/stellar-sdk";
-import {
-  REDSTONE_ADAPTER_TESTNET,
-  REFLECTOR_CEX_TESTNET,
-  USDC_SAC_TESTNET,
-  XLM_SAC_TESTNET,
-} from "@/adapters/constants";
-import { encodeMuxedContractAddress } from "@/adapters/crypto";
-import {
-  fetchEventsClamped,
-  fetchTtlEntries,
-  getLedgerTelemetry,
-  simulateReadOnly,
-} from "@/adapters/stellarRpc";
+import { Address, nativeToScVal, xdr } from "@stellar/stellar-sdk";
+import { bytesToHex, encodeMuxedContractAddress } from "@/adapters/crypto";
+import { fetchEventsClamped, fetchLedgerEntriesChunked, getLedgerTelemetry } from "@/adapters/stellarRpc";
+import { buildContractKey, buildInstanceKey, decodeInstanceMap, decodeLedgerEntry } from "@/adapters/xdrCodec";
 import deployment from "@/config/testnet-deployment.json";
+import { errorLabel } from "@/domain/policyMath";
 import type {
-  BatchProposalItem,
-  CfoSignerView,
-  IncidentItem,
-  LedgerEventItem,
-  OracleCfgView,
-  ProposalItem,
-  SubAccountLane,
-  VaultConfigView,
-  VaultState,
+  ApprovalKindLabel, CfoSignerView, DisbursementView, IncidentItem,
+  ProposalStatus, SubAccountLane, TtlEntryView, VaultState,
 } from "@/domain/types";
-import {
-  decodeVaultEvent,
-  readChainlinkRefs,
-  readOracleSnapshot,
-  toNum,
-} from "./oracleReader";
-import {
-  parseBatchProposal,
-  parseCfoSigner,
-  parseIncidentRecord,
-  parseSingleProposal,
-  rawToHex,
-} from "./vaultReaderHelpers";
+import { decodeVaultEvent, readChainlinkRefs, readOracleSnapshot, toNum } from "./oracleReader";
 
-export async function loadVaultState(
-  vaultIdInput?: string,
-  _extraCandidateRecipients: string[] = [],
-): Promise<VaultState> {
-  const vaultId = vaultIdInput?.trim() || deployment.showcaseVaultId;
-  const isShowcase = vaultId === deployment.showcaseVaultId;
+const SWR_WINDOW_MS = 2_500;
+const STATUS_MAP: ProposalStatus[] = ["Pending", "Approved", "Executed", "Cancelled"];
+const APPR_MAP: Record<number, ApprovalKindLabel> = {
+  1: "ML-DSA-65", 2: "Sandbox P-256", 3: "WebAuthn P-256", 4: "Hardware Cosigner",
+};
+const SIGNER_MAP: Record<number, CfoSignerView["kind"]> = {
+  1: "ML-DSA-65", 2: "P-256 / WebAuthn", 3: "Hardware Address",
+};
+const toHex = (v: unknown): string => {
+  if (!v) return "";
+  if (typeof v === "string") return v;
+  if (v instanceof Uint8Array) return bytesToHex(v);
+  if (Array.isArray(v)) return bytesToHex(Uint8Array.from(v as number[]));
+  return "";
+};
 
-  const [ledger, cfgRes, cntRes, ocfgRes, chainlinkRefs] = await Promise.all([
+const vaultCache = new Map<string, { ledgerSeq: number; fetchedAtMs: number; state: VaultState }>();
+const inFlightLoads = new Map<string, Promise<VaultState>>();
+
+export function clearVaultCache(vaultId?: string): void {
+  if (vaultId) vaultCache.delete(vaultId);
+  else vaultCache.clear();
+}
+
+const u64k = (n: number | bigint) => nativeToScVal(BigInt(n), { type: "u64" });
+const sym = xdr.ScVal.scvSymbol;
+
+function buildLaneKeys(keys: xdr.LedgerKey[], vaultId: string, id: number, xlmSac: string, usdcSac: string, day: number) {
+  keys.push(
+    buildContractKey(vaultId, [sym("LaneCfg"), u64k(id)]),
+    buildContractKey(vaultId, [sym("LaneBal"), u64k(id), new Address(xlmSac).toScVal()]),
+    buildContractKey(vaultId, [sym("LaneBal"), u64k(id), new Address(usdcSac).toScVal()]),
+    buildContractKey(vaultId, [sym("DailySpend"), u64k(id), u64k(day)]),
+    buildContractKey(vaultId, [sym("LaneRecipients"), u64k(id)]),
+  );
+}
+
+async function fetchFreshVaultState(vaultId: string): Promise<VaultState> {
+  // Hop 1: Ledger telemetry + Vault ContractInstance (Config, Counters, OracleCfg, Instance TTL) in parallel
+  const [ledger, instEntries] = await Promise.all([
     getLedgerTelemetry(),
-    simulateReadOnly<Record<string, unknown>>(vaultId, "get_config"),
-    simulateReadOnly<Record<string, unknown>>(vaultId, "get_counters"),
-    simulateReadOnly<Record<string, unknown>>(vaultId, "get_oracle_cfg"),
+    fetchLedgerEntriesChunked([buildInstanceKey(vaultId)]),
+  ]);
+  if (instEntries.length === 0) throw new Error(`Vault ContractInstance not found for ${vaultId}`);
+  const inst = decodeInstanceMap(instEntries[0]);
+  const [cfgRaw, cntRaw, ocfgRaw] = [inst.storage.Config, inst.storage.Counters, inst.storage.OracleCfg];
+  if (!cfgRaw || !cntRaw || !ocfgRaw) throw new Error(`Malformed VellumVault instance storage on ${vaultId}`);
+
+  const [xlmSac, usdcSac] = [String(cfgRaw.xlm_sac), String(cfgRaw.usdc_sac)];
+  const [laneCount, nextDisb, nextInc, signerCount] = [
+    toNum(cntRaw.lane_count), toNum(cntRaw.next_disbursement_id), toNum(cntRaw.next_incident_id), toNum(cntRaw.signer_count),
+  ];
+  const day = Math.floor(ledger.closeTimeSec / 86_400);
+  const disbStart = Math.max(0, nextDisb - 40);
+  const incStart = Math.max(0, nextInc - 30);
+
+  // Hop 2: Single batched getLedgerEntries (alloc, SAC balances, LaneIndex, CfoSignerAt, Disbursements, Incidents + speculative lanes 101..103)
+  // in parallel with Oracle snapshots, Chainlink refs, and contract events
+  const xlmBalKey = buildContractKey(xlmSac, [sym("Balance"), new Address(vaultId).toScVal()]);
+  const usdcBalKey = buildContractKey(usdcSac, [sym("Balance"), new Address(vaultId).toScVal()]);
+  const [xlmBalB64, usdcBalB64] = [xlmBalKey.toXDR("base64"), usdcBalKey.toXDR("base64")];
+  const k2: xdr.LedgerKey[] = [
+    buildContractKey(vaultId, [sym("TotalAlloc"), new Address(xlmSac).toScVal()]),
+    buildContractKey(vaultId, [sym("TotalAlloc"), new Address(usdcSac).toScVal()]),
+    xlmBalKey,
+    usdcBalKey,
+  ];
+  for (let i = 0; i < laneCount; i++) k2.push(buildContractKey(vaultId, [sym("LaneIndex"), u64k(i)]));
+  for (let i = 0; i < signerCount; i++) k2.push(buildContractKey(vaultId, [sym("CfoSignerAt"), u64k(i)]));
+  for (let id = disbStart; id < nextDisb; id++) k2.push(buildContractKey(vaultId, [sym("Disbursement"), u64k(id)]));
+  for (let id = incStart; id < nextInc; id++) k2.push(buildContractKey(vaultId, [sym("Incident"), u64k(id)]));
+  const specIds = laneCount > 0 ? [101, 102, 103] : [];
+  for (const id of specIds) buildLaneKeys(k2, vaultId, id, xlmSac, usdcSac, day);
+
+  const [persEntries, xlmOracle, usdcOracle, chainlinkRefs, rawEvents] = await Promise.all([
+    fetchLedgerEntriesChunked(k2),
+    readOracleSnapshot(vaultId, xlmSac, "XLM"),
+    readOracleSnapshot(vaultId, usdcSac, "USDC"),
     readChainlinkRefs(),
+    fetchEventsClamped([vaultId], ledger.oldestLedger, ledger.sequence).catch(() => []),
   ]);
 
-  if (!cfgRes.ok || !cntRes.ok || !ocfgRes.ok) {
-    throw new Error(
-      `Failed reading vault ${vaultId}: ${
-        (!cfgRes.ok && cfgRes.error) ||
-        (!cntRes.ok && cntRes.error) ||
-        (!ocfgRes.ok && ocfgRes.error)
-      }`,
-    );
+  const byTag = new Map<string, { val: unknown; liveUntil: number }>();
+  const sacBals = new Map<string, bigint>();
+  const laneIds: number[] = [];
+  const signerHashes: Uint8Array[] = [];
+
+  const ingest = (list: Awaited<ReturnType<typeof fetchLedgerEntriesChunked>>) => {
+    for (const raw of list) {
+      const dec = decodeLedgerEntry(raw);
+      const k = Array.isArray(dec.key) ? dec.key : [];
+      const tag = String(k[0] ?? "");
+      if (tag === "Balance") {
+        const amt = (dec.val as { amount?: bigint | number | string } | null)?.amount ?? 0n;
+        if (dec.keyB64 === usdcBalB64) sacBals.set("USDC", BigInt(amt));
+        else if (dec.keyB64 === xlmBalB64) sacBals.set("XLM", BigInt(amt));
+        continue;
+      }
+      const suffix = k.slice(1).map((x) => (x instanceof Uint8Array ? bytesToHex(x) : String(x))).join(":");
+      byTag.set(`${tag}:${suffix}`, { val: dec.val, liveUntil: dec.liveUntil });
+      if (tag === "LaneIndex") laneIds.push(toNum(dec.val));
+      if (tag === "CfoSignerAt" && dec.val instanceof Uint8Array) signerHashes.push(dec.val);
+    }
+  };
+  ingest(persEntries);
+
+  // Hop 3 (only if custom lane IDs or CfoSigner hashes need dereferencing)
+  const k3: xdr.LedgerKey[] = [];
+  for (const h of signerHashes) k3.push(buildContractKey(vaultId, [sym("CfoSigner"), xdr.ScVal.scvBytes(h)]));
+  for (const id of laneIds) if (!specIds.includes(id)) buildLaneKeys(k3, vaultId, id, xlmSac, usdcSac, day);
+  if (k3.length > 0) ingest(await fetchLedgerEntriesChunked(k3));
+
+  const totalAllocXlm = BigInt((byTag.get(`TotalAlloc:${xlmSac}`)?.val as bigint | string | undefined) ?? 0);
+  const totalAllocUsdc = BigInt((byTag.get(`TotalAlloc:${usdcSac}`)?.val as bigint | string | undefined) ?? 0);
+  const sacXlm = sacBals.get("XLM") ?? 0n;
+  const sacUsdc = sacBals.get("USDC") ?? 0n;
+
+  const lanes: SubAccountLane[] = laneIds.sort((a, b) => a - b).flatMap((id) => {
+    const cfg = byTag.get(`LaneCfg:${id}`)?.val as Record<string, unknown> | undefined;
+    if (!cfg) return [];
+    const daily = byTag.get(`DailySpend:${id}:${day}`)?.val as Record<string, unknown> | undefined;
+    const recips = (byTag.get(`LaneRecipients:${id}`)?.val as unknown[] | undefined) ?? [];
+    return [{
+      laneId: id, label: String(cfg.label ?? `Lane #${id}`), muxedAddress: encodeMuxedContractAddress(vaultId, id),
+      delegate: String(cfg.delegate ?? ""), singleTxCapUsdCents: toNum(cfg.single_tx_cap_usd_cents),
+      dailyCapUsdCents: toNum(cfg.daily_cap_usd_cents), dailySpentUsdCents: toNum(daily?.usd_cents),
+      dailyTxCount: toNum(daily?.tx_count), maxTxPerDay: toNum(cfg.max_tx_per_day),
+      expiresAtLedger: toNum(cfg.expires_at_ledger), autoTrip: Boolean(cfg.auto_trip), frozen: Boolean(cfg.frozen),
+      xlmBalanceStroops: String(byTag.get(`LaneBal:${id}:${xlmSac}`)?.val ?? 0),
+      usdcBalanceStroops: String(byTag.get(`LaneBal:${id}:${usdcSac}`)?.val ?? 0),
+      allowedRecipients: recips.map(String),
+    }];
+  });
+
+  const cfoSigners: CfoSignerView[] = signerHashes.flatMap((h) => {
+    const hex = bytesToHex(h);
+    const s = byTag.get(`CfoSigner:${hex}`)?.val as Record<string, unknown> | undefined;
+    if (!s) return [];
+    const kc = (toNum(s.kind) as 1 | 2 | 3) || 1;
+    return [{ signerHashHex: hex, kindCode: kc, kind: SIGNER_MAP[kc] ?? "ML-DSA-65", weight: toNum(s.weight), active: Boolean(s.active), addr: s.addr ? String(s.addr) : null }];
+  });
+
+  const disbursements: DisbursementView[] = [];
+  for (let id = nextDisb - 1; id >= disbStart; id--) {
+    const d = byTag.get(`Disbursement:${id}`)?.val as Record<string, unknown> | undefined;
+    if (!d) continue;
+    const itemsRaw = (d.items as Array<Record<string, unknown>> | undefined) ?? [];
+    const ak = toNum(d.approval_kind);
+    disbursements.push({
+      id, proposer: String(d.proposer ?? ""),
+      items: itemsRaw.map((it) => ({
+        laneId: toNum(it.lane_id), assetAddress: String(it.asset ?? xlmSac),
+        assetCode: String(it.asset ?? "") === usdcSac ? "USDC" : "XLM", to: String(it.to ?? ""), amountStroops: String(it.amount ?? 0),
+      })),
+      manifestHashHex: toHex(d.manifest_hash), totalUsdCents: toNum(d.total_usd_cents_at_proposal),
+      createdTs: toNum(d.created_ts), executableAfterTs: toNum(d.executable_after_ts), expiresAtTs: toNum(d.expires_at_ts),
+      status: STATUS_MAP[toNum(d.status)] ?? "Pending", approvalWeight: toNum(d.approval_weight),
+      pqApproved: Boolean(d.pq_approved), approvalKind: APPR_MAP[ak] ?? null,
+    });
   }
 
-  const rawCfg = cfgRes.value;
-  const config: VaultConfigView = {
-    cfoPqPkHashHex: rawToHex(rawCfg.cfo_pq_pk_hash),
-    cfoPasskeyPkHex: rawCfg.cfo_passkey_pk ? rawToHex(rawCfg.cfo_passkey_pk) : null,
-    webauthnRpIdHashHex: rawCfg.webauthn_rp_id_hash ? rawToHex(rawCfg.webauthn_rp_id_hash) : null,
-    requireWebauthnUv: Boolean(rawCfg.require_webauthn_uv),
-    quorumThreshold: Math.max(1, toNum(rawCfg.quorum_threshold || 1)),
-    proposer: String(rawCfg.proposer),
-    auditor: String(rawCfg.auditor),
-    xlmSac: String(rawCfg.xlm_sac || XLM_SAC_TESTNET),
-    usdcSac: String(rawCfg.usdc_sac || USDC_SAC_TESTNET),
-    timelockSecs: toNum(rawCfg.timelock_secs),
-    pqOnlyUsdCents: toNum(rawCfg.pq_only_usd_cents),
-    globalFrozen: Boolean(rawCfg.global_frozen),
+  const incidents: IncidentItem[] = [];
+  for (let id = nextInc - 1; id >= incStart; id--) {
+    const inc = byTag.get(`Incident:${id}`)?.val as Record<string, unknown> | undefined;
+    if (!inc) continue;
+    const reasonCode = toNum(inc.reason_code);
+    incidents.push({ id, laneId: toNum(inc.lane_id), actor: String(inc.actor ?? ""), assetAddress: String(inc.asset ?? ""), to: String(inc.to ?? ""), amountStroops: String(inc.amount ?? 0), reasonCode, reasonLabel: errorLabel(reasonCode), ts: toNum(inc.ts) });
+  }
+
+  const mkTtl = (label: string, keyType: "Instance" | "Persistent", live: number): TtlEntryView => {
+    const rem = Math.max(0, live - ledger.sequence);
+    return { label, keyType, liveUntilLedger: live, remainingLedgers: rem, estimatedDaysRemaining: Math.round(((rem * 5) / 86_400) * 10) / 10 };
   };
+  const ttlEntries: TtlEntryView[] = [
+    mkTtl("Vault Instance (Config / Counters)", "Instance", inst.liveUntil || ledger.sequence),
+    ...lanes.map((l) => mkTtl(`LaneCfg #${l.laneId}`, "Persistent", byTag.get(`LaneCfg:${l.laneId}`)?.liveUntil ?? ledger.sequence)),
+    ...disbursements.slice(0, 3).map((d) => mkTtl(`Disbursement #${d.id}`, "Persistent", byTag.get(`Disbursement:${d.id}`)?.liveUntil ?? ledger.sequence)),
+  ];
 
-  const rawOcfg = ocfgRes.value;
-  const oracleCfg: OracleCfgView = {
-    reflector: String(rawOcfg.reflector || REFLECTOR_CEX_TESTNET),
-    redstone: String(rawOcfg.redstone || REDSTONE_ADAPTER_TESTNET),
-    maxReflectorAgeSecs: toNum(rawOcfg.max_reflector_age_secs),
-    maxRedstoneAgeSecs: toNum(rawOcfg.max_redstone_age_secs),
-    maxDeviationBps: toNum(rawOcfg.max_deviation_bps),
-    minUsdcMicro: toNum(rawOcfg.min_usdc_micro),
-    maxUsdcMicro: toNum(rawOcfg.max_usdc_micro),
-    strictDualOracle: Boolean(rawOcfg.strict_dual_oracle),
+  const state: VaultState = {
+    vaultId, isShowcase: vaultId === deployment.showcaseVaultId,
+    config: {
+      cfoPqPkHashHex: toHex(cfgRaw.cfo_pq_pk_hash), cfoPasskeyPkHex: cfgRaw.cfo_passkey_pk ? toHex(cfgRaw.cfo_passkey_pk) : null,
+      webauthnRpIdHashHex: cfgRaw.webauthn_rp_id_hash ? toHex(cfgRaw.webauthn_rp_id_hash) : null,
+      requireWebauthnUv: Boolean(cfgRaw.require_webauthn_uv), quorumThreshold: Math.max(1, toNum(cfgRaw.quorum_threshold)),
+      proposer: String(cfgRaw.proposer ?? ""), auditor: String(cfgRaw.auditor ?? ""), xlmSac, usdcSac,
+      timelockSecs: toNum(cfgRaw.timelock_secs), pqOnlyUsdCents: toNum(cfgRaw.pq_only_usd_cents), globalFrozen: Boolean(cfgRaw.global_frozen),
+    },
+    oracleCfg: {
+      reflector: String(ocfgRaw.reflector ?? ""), redstone: String(ocfgRaw.redstone ?? ""),
+      maxReflectorAgeSecs: toNum(ocfgRaw.max_reflector_age_secs), maxRedstoneAgeSecs: toNum(ocfgRaw.max_redstone_age_secs),
+      maxDeviationBps: toNum(ocfgRaw.max_deviation_bps), minUsdcMicro: toNum(ocfgRaw.min_usdc_micro),
+      maxUsdcMicro: toNum(ocfgRaw.max_usdc_micro), strictDualOracle: Boolean(ocfgRaw.strict_dual_oracle),
+    },
+    govNonce: toNum(cntRaw.gov_nonce), lastTtlBumpLedger: toNum(cntRaw.last_ttl_bump_ledger),
+    totalAllocXlmStroops: totalAllocXlm.toString(), totalAllocUsdcStroops: totalAllocUsdc.toString(),
+    unallocatedXlmStroops: (sacXlm > totalAllocXlm ? sacXlm - totalAllocXlm : 0n).toString(),
+    unallocatedUsdcStroops: (sacUsdc > totalAllocUsdc ? sacUsdc - totalAllocUsdc : 0n).toString(),
+    cfoSigners, lanes, disbursements, incidents, xlmOracle, usdcOracle, chainlinkRefs, ledger, ttlEntries,
+    recentEvents: rawEvents.map((e) => decodeVaultEvent(vaultId, xlmSac, usdcSac, e)).reverse(),
+    seedTxHashes: vaultId === deployment.showcaseVaultId ? deployment.seedTxHashes : {},
   };
+  vaultCache.set(vaultId, { ledgerSeq: ledger.sequence, fetchedAtMs: Date.now(), state });
+  return state;
+}
 
-  const rawCnt = cntRes.value;
-  const laneCount = toNum(rawCnt.lane_count);
-  const nextProposalId = toNum(rawCnt.next_proposal_id);
-  const nextBatchId = toNum(rawCnt.next_batch_id);
-  const nextIncidentId = toNum(rawCnt.next_incident_id);
-  const govNonce = toNum(rawCnt.gov_nonce);
-  const signerCount = toNum(rawCnt.signer_count);
-  const lastTtlBumpLedger = toNum(rawCnt.last_ttl_bump_ledger);
-  const dayBucket = Math.floor(ledger.closeTimeSec / 86400);
-
-  const laneIndices = Array.from({ length: laneCount }, (_, i) => i);
-  const proposalIds = Array.from(
-    { length: Math.min(20, nextProposalId) },
-    (_, i) => nextProposalId - 1 - i,
-  );
-  const batchIds = Array.from(
-    { length: Math.min(10, nextBatchId) },
-    (_, i) => nextBatchId - 1 - i,
-  );
-  const incidentIds = Array.from(
-    { length: Math.min(20, nextIncidentId) },
-    (_, i) => nextIncidentId - 1 - i,
-  );
-  const signerIndices = Array.from({ length: signerCount }, (_, i) => i);
-
-  // Batch 1: Fetch lanes, signers, proposals, batches, incidents, totals, oracles, and events concurrently.
-  const [
-    laneConfigsRaw,
-    signersRaw,
-    proposalsRaw,
-    batchesRaw,
-    incidentsRaw,
-    allocXlm,
-    allocUsdc,
-    unallocXlm,
-    unallocUsdc,
-    xlmOracle,
-    usdcOracle,
-    rawEvents,
-  ] = await Promise.all([
-    Promise.all(
-      laneIndices.map((idx) =>
-        simulateReadOnly<Record<string, unknown>>(
-          vaultId,
-          "get_lane_at",
-          nativeToScVal(BigInt(idx), { type: "u64" }),
-        ),
-      ),
-    ),
-    Promise.all(
-      signerIndices.map((idx) =>
-        simulateReadOnly<Record<string, unknown>>(
-          vaultId,
-          "get_cfo_signer_at",
-          nativeToScVal(BigInt(idx), { type: "u64" }),
-        ),
-      ),
-    ),
-    Promise.all(
-      proposalIds.map((pid) =>
-        simulateReadOnly<Record<string, unknown>>(
-          vaultId,
-          "get_proposal",
-          nativeToScVal(BigInt(pid), { type: "u64" }),
-        ),
-      ),
-    ),
-    Promise.all(
-      batchIds.map((bid) =>
-        simulateReadOnly<Record<string, unknown>>(
-          vaultId,
-          "get_batch_proposal",
-          nativeToScVal(BigInt(bid), { type: "u64" }),
-        ),
-      ),
-    ),
-    Promise.all(
-      incidentIds.map((iid) =>
-        simulateReadOnly<Record<string, unknown> | null>(
-          vaultId,
-          "get_incident",
-          nativeToScVal(BigInt(iid), { type: "u64" }),
-        ),
-      ),
-    ),
-    simulateReadOnly<bigint>(vaultId, "get_total_alloc", new Address(config.xlmSac).toScVal()),
-    simulateReadOnly<bigint>(vaultId, "get_total_alloc", new Address(config.usdcSac).toScVal()),
-    simulateReadOnly<bigint>(vaultId, "get_unallocated", new Address(config.xlmSac).toScVal()),
-    simulateReadOnly<bigint>(vaultId, "get_unallocated", new Address(config.usdcSac).toScVal()),
-    readOracleSnapshot(vaultId, config.xlmSac, "XLM"),
-    readOracleSnapshot(vaultId, config.usdcSac, "USDC"),
-    fetchEventsClamped([vaultId], ledger.oldestLedger, ledger.sequence),
-  ]);
-
-  const parsedLanes = laneConfigsRaw
-    .filter((r): r is { ok: true; value: Record<string, unknown> } => r.ok)
-    .map((r) => r.value);
-  const laneIds = parsedLanes.map((lc) => toNum(lc.lane_id));
-
-  // Batch 2: Fetch lane balances, daily spend, exact allowlists via get_lane_recipients, and TTLs in parallel
-  const [laneDetails, ttlEntries] = await Promise.all([
-    Promise.all(
-      parsedLanes.map(async (lc): Promise<SubAccountLane> => {
-        const laneId = toNum(lc.lane_id);
-        const [xb, ub, ds, recRes] = await Promise.all([
-          simulateReadOnly<bigint>(
-            vaultId,
-            "get_lane_balance",
-            nativeToScVal(BigInt(laneId), { type: "u64" }),
-            new Address(config.xlmSac).toScVal(),
-          ),
-          simulateReadOnly<bigint>(
-            vaultId,
-            "get_lane_balance",
-            nativeToScVal(BigInt(laneId), { type: "u64" }),
-            new Address(config.usdcSac).toScVal(),
-          ),
-          simulateReadOnly<Record<string, unknown>>(
-            vaultId,
-            "get_daily_spend",
-            nativeToScVal(BigInt(laneId), { type: "u64" }),
-            nativeToScVal(BigInt(dayBucket), { type: "u64" }),
-          ),
-          simulateReadOnly<unknown[]>(
-            vaultId,
-            "get_lane_recipients",
-            nativeToScVal(BigInt(laneId), { type: "u64" }),
-          ),
-        ]);
-        const allowedRecipients =
-          recRes.ok && Array.isArray(recRes.value) ? recRes.value.map(String) : [];
-
-        return {
-          laneId,
-          label: String(lc.label),
-          muxedAddress: encodeMuxedContractAddress(vaultId, laneId),
-          delegate: String(lc.delegate),
-          singleTxCapUsdCents: toNum(lc.single_tx_cap_usd_cents),
-          dailyCapUsdCents: toNum(lc.daily_cap_usd_cents),
-          dailySpentUsdCents: ds.ok ? toNum(ds.value.usd_cents) : 0,
-          dailyTxCount: ds.ok ? toNum(ds.value.tx_count) : 0,
-          maxTxPerDay: toNum(lc.max_tx_per_day),
-          expiresAtLedger: toNum(lc.expires_at_ledger),
-          autoTrip: Boolean(lc.auto_trip),
-          frozen: Boolean(lc.frozen),
-          xlmBalanceStroops: xb.ok ? String(xb.value) : "0",
-          usdcBalanceStroops: ub.ok ? String(ub.value) : "0",
-          allowedRecipients,
-        };
-      }),
-    ),
-    fetchTtlEntries(vaultId, ledger.sequence, laneIds, proposalIds.slice(0, 4), batchIds),
-  ]);
-
-  const cfoSigners: CfoSignerView[] = signersRaw
-    .filter((r): r is { ok: true; value: Record<string, unknown> } => r.ok && Boolean(r.value))
-    .map((r) => parseCfoSigner(r.value));
-
-  const proposals: ProposalItem[] = proposalsRaw
-    .filter((r): r is { ok: true; value: Record<string, unknown> } => r.ok && Boolean(r.value))
-    .map((r) => parseSingleProposal(r.value, config));
-
-  const batches: BatchProposalItem[] = batchesRaw
-    .filter((r): r is { ok: true; value: Record<string, unknown> } => r.ok && Boolean(r.value))
-    .map((r) => parseBatchProposal(r.value, config));
-
-  const incidents: IncidentItem[] = incidentsRaw
-    .filter((r): r is { ok: true; value: Record<string, unknown> } => r.ok && Boolean(r.value))
-    .map((r) => parseIncidentRecord(r.value));
-
-  const recentEvents: LedgerEventItem[] = rawEvents.map((ev) =>
-    decodeVaultEvent(vaultId, config.xlmSac, config.usdcSac, ev),
-  );
-
-  return {
-    vaultId,
-    isShowcase,
-    config,
-    oracleCfg,
-    govNonce,
-    lastTtlBumpLedger,
-    totalAllocXlmStroops: allocXlm.ok ? String(allocXlm.value) : "0",
-    totalAllocUsdcStroops: allocUsdc.ok ? String(allocUsdc.value) : "0",
-    unallocatedXlmStroops: unallocXlm.ok ? String(unallocXlm.value) : "0",
-    unallocatedUsdcStroops: unallocUsdc.ok ? String(unallocUsdc.value) : "0",
-    cfoSigners,
-    lanes: laneDetails,
-    proposals,
-    batches,
-    incidents,
-    xlmOracle,
-    usdcOracle,
-    chainlinkRefs,
-    ledger,
-    ttlEntries,
-    recentEvents,
-    seedTxHashes: isShowcase ? (deployment.seedTxHashes as Record<string, string>) : {},
-  };
+export async function loadVaultState(vaultId: string, opts?: { forceRefresh?: boolean }): Promise<VaultState> {
+  if (!opts?.forceRefresh) {
+    const cached = vaultCache.get(vaultId);
+    if (cached && Date.now() - cached.fetchedAtMs < SWR_WINDOW_MS) return cached.state;
+  }
+  const existing = inFlightLoads.get(vaultId);
+  if (existing) return existing;
+  const p = fetchFreshVaultState(vaultId).finally(() => inFlightLoads.delete(vaultId));
+  inFlightLoads.set(vaultId, p);
+  return p;
 }

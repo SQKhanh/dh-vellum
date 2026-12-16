@@ -1,6 +1,6 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { Address, StrKey, rpc, scValToNative } from "@stellar/stellar-sdk";
-import { USDC_SAC_TESTNET, XLM_SAC_TESTNET } from "@/adapters/constants";
+import { createHash, createHmac, createPublicKey, randomBytes, timingSafeEqual, verify as edVerify, type KeyObject } from "node:crypto";
+import { Address, StrKey, Transaction, TransactionBuilder, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { TESTNET_PASSPHRASE, USDC_SAC_TESTNET, XLM_SAC_TESTNET } from "@/adapters/constants";
 import { getRpcServer } from "@/adapters/stellarRpc";
 import deployment from "@/config/testnet-deployment.json";
 import type { AssetCode } from "@/domain/types";
@@ -8,277 +8,200 @@ import { HttpGuardError } from "./rateLimiter";
 import { isFactoryVault } from "./relayValidator";
 
 export interface X402ComputeRequest {
-  vaultId?: unknown;
-  laneId?: unknown;
-  assetCode?: unknown;
-  txHash?: unknown;
-  recipient?: unknown;
-  amountDisplay?: unknown;
-  challengeToken?: unknown;
+  mode?: unknown; vaultId?: unknown; laneId?: unknown; assetCode?: unknown;
+  txHash?: unknown; recipient?: unknown; amountDisplay?: unknown; challengeToken?: unknown;
+  channelId?: unknown; agentPublicKey?: unknown; fundedStroops?: unknown;
+  cumulativeAmountStroops?: unknown; nonce?: unknown; expiryUnixMs?: unknown; signatureHex?: unknown;
+}
+export interface X402VoucherChannel {
+  channelId: string; vaultId: string; laneId: 103; merchant: string; msgPrefix: string; assetCode: AssetCode;
+  agentPublicKey: string; agentKeyObj: KeyObject; fundingTxHash: string; fundedStroops: bigint;
+  cumulativePaidStroops: bigint; lastNonce: number; expiresAtMs: number; closed: boolean;
+}
+const ED25519_SPKI_HDR = Buffer.from("302a300506032b6570032100", "hex");
+
+const X402_LANE = 103;
+const MAX_TX_AGE = 120;
+const CHALLENGE_TTL_MS = 600_000;
+const MAX_CACHE = 2000;
+const HMAC_KEY = randomBytes(32);
+const inFlight = new Set<string>();
+const redeemed = new Set<string>();
+const channels = new Map<string, X402VoucherChannel>();
+
+export const formatVoucherMessage = (p: {
+  channelId: string; vaultId: string; laneId: number; merchant: string;
+  cumulativeAmountStroops: string | bigint; nonce: number; expiryUnixMs: number;
+}) => `vellum:x402:voucher:v1|${p.channelId}|${p.vaultId}|${p.laneId}|${p.merchant}|${String(p.cumulativeAmountStroops)}|${p.nonce}|${p.expiryUnixMs}`;
+
+const hmacSecret = () => (process.env.X402_HMAC_SECRET ? Buffer.from(process.env.X402_HMAC_SECRET, "utf8") : HMAC_KEY);
+const pinnedMerchant = () => {
+  const m = deployment.showcaseLanes?.[2]?.recipients?.[0] || "";
+  if (!StrKey.isValidEd25519PublicKey(m)) throw new HttpGuardError(500, "x402 gateway verification failed");
+  return m;
+};
+const quote = (a: AssetCode) => a === "USDC" ? { amountDisplay: "0.25", amountStroops: 2_500_000n } : { amountDisplay: "2.0", amountStroops: 20_000_000n };
+const optStr = (v: unknown, k: string) => { if (v !== undefined && v !== null && typeof v !== "string") throw new HttpGuardError(400, `Field ${k} must be a string`); return v ?? undefined; };
+
+function signChallenge(vaultId: string, assetCode: AssetCode) {
+  const requiredMetaHashHex = createHash("sha256").update(`vellum:x402:${randomBytes(16).toString("hex")}`).digest("hex");
+  const b64 = Buffer.from(JSON.stringify({ v: vaultId, a: assetCode, iat: Date.now(), m: requiredMetaHashHex }), "utf8").toString("base64url");
+  return { challengeToken: `${b64}.${createHmac("sha256", hmacSecret()).update(b64).digest("base64url")}`, requiredMetaHashHex };
 }
 
-const X402_COMPUTE_LANE_ID = 103;
-const X402_MAX_TX_AGE_LEDGERS = 120;
-const X402_CHALLENGE_TTL_MS = 600_000;
-const MAX_REDEEMED_CACHE = 2000;
-const PROCESS_HMAC_KEY = randomBytes(32);
-
-function signX402ChallengeToken(vaultId: string, assetCode: AssetCode): {
-  challengeToken: string;
-  requiredMetaHashHex: string;
-} {
-  const secret = process.env.X402_HMAC_SECRET
-    ? Buffer.from(process.env.X402_HMAC_SECRET, "utf8")
-    : PROCESS_HMAC_KEY;
-  const nonce = randomBytes(16).toString("hex");
-  const requiredMetaHashHex = createHash("sha256").update(`vellum:x402:${nonce}`).digest("hex");
-  const body = JSON.stringify({ v: vaultId, a: assetCode, iat: Date.now(), m: requiredMetaHashHex });
-  const b64 = Buffer.from(body, "utf8").toString("base64url");
-  const sig = createHmac("sha256", secret).update(b64).digest("base64url");
-  return { challengeToken: `${b64}.${sig}`, requiredMetaHashHex };
-}
-
-function verifyX402ChallengeToken(
-  token: string,
-  expectedVaultId: string,
-  expectedAsset: AssetCode,
-): string {
-  const parts = token.split(".");
-  if (parts.length !== 2) throw new HttpGuardError(400, "Malformed x402 challengeToken");
-  const secret = process.env.X402_HMAC_SECRET
-    ? Buffer.from(process.env.X402_HMAC_SECRET, "utf8")
-    : PROCESS_HMAC_KEY;
-  const expectedSig = createHmac("sha256", secret).update(parts[0]).digest("base64url");
-  const a = Buffer.from(parts[1]);
-  const b = Buffer.from(expectedSig);
-  if (a.length !== b.length || !timingSafeEqual(a, b)) {
-    throw new HttpGuardError(403, "Invalid x402 challengeToken signature");
-  }
-  const parsed = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8")) as {
-    v?: string;
-    a?: string;
-    iat?: number;
-    m?: string;
-  };
-  if (
-    parsed.v !== expectedVaultId ||
-    parsed.a !== expectedAsset ||
-    typeof parsed.iat !== "number" ||
-    Date.now() - parsed.iat > X402_CHALLENGE_TTL_MS ||
-    typeof parsed.m !== "string" ||
-    !/^[0-9a-f]{64}$/.test(parsed.m)
-  ) {
+function verifyChallenge(token: string, expectedVault: string, expectedAsset: AssetCode): string {
+  const [b64, sig] = token.split(".");
+  if (!b64 || !sig) throw new HttpGuardError(400, "Malformed x402 challengeToken");
+  const expected = createHmac("sha256", hmacSecret()).update(b64).digest("base64url");
+  if (sig.length !== expected.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) throw new HttpGuardError(403, "Invalid x402 challengeToken signature");
+  const p = JSON.parse(Buffer.from(b64, "base64url").toString("utf8")) as { v?: string; a?: string; iat?: number; m?: string };
+  if (p.v !== expectedVault || p.a !== expectedAsset || typeof p.iat !== "number" || Date.now() - p.iat > CHALLENGE_TTL_MS || !/^[0-9a-f]{64}$/.test(p.m || "")) {
     throw new HttpGuardError(402, "Expired or mismatched x402 challengeToken");
   }
-  return parsed.m;
+  return p.m!;
 }
 
-const inFlightTxHashes = new Set<string>();
-const redeemedTxHashes = new Set<string>();
-
-function parseAmountStroops(assetCode: AssetCode): { amountDisplay: string; amountStroops: bigint } {
-  if (assetCode === "USDC") {
-    return { amountDisplay: "0.25", amountStroops: 2_500_000n };
-  }
-  return { amountDisplay: "2.0", amountStroops: 20_000_000n };
-}
-
-function assertOptionalString(val: unknown, field: string): string | undefined {
-  if (val === undefined || val === null) return undefined;
-  if (typeof val !== "string") {
-    throw new HttpGuardError(400, `Field ${field} must be a string`);
-  }
-  return val;
-}
-
-function getPinnedGatewayRecipient(): string {
-  const merchant = deployment.showcaseLanes?.[2]?.recipients?.[0] || "";
-  if (!StrKey.isValidEd25519PublicKey(merchant)) {
-    throw new HttpGuardError(500, "x402 gateway verification failed");
-  }
-  return merchant;
-}
-
-function parseValidatedInputs(body: unknown, headerTxToken: string | null) {
-  if (typeof body !== "object" || body === null || Array.isArray(body)) {
-    throw new HttpGuardError(400, "Request body must be a JSON object");
-  }
-  const rec = body as X402ComputeRequest;
-  const vaultIdRaw = assertOptionalString(rec.vaultId, "vaultId");
-  const txHashField = assertOptionalString(rec.txHash, "txHash");
-  const recipientField = assertOptionalString(rec.recipient, "recipient");
-  assertOptionalString(rec.amountDisplay, "amountDisplay");
-
-  if (rec.laneId !== undefined && rec.laneId !== null) {
-    if (typeof rec.laneId !== "number" || !Number.isInteger(rec.laneId)) {
-      throw new HttpGuardError(400, "Field laneId must be an integer");
+async function verifyL1FastTransfer(txHash: string, vaultId: string, expectedAssetAddr: string, minAmt: bigint, merchant: string, reqMetaHex: string | null) {
+  const norm = txHash.toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(norm)) throw new HttpGuardError(400, "Malformed Stellar transaction hash");
+  if (inFlight.has(norm) || redeemed.has(norm)) throw new HttpGuardError(409, "Replay blocked: TX hash already redeemed");
+  inFlight.add(norm);
+  try {
+    const srv = getRpcServer();
+    const [tx, latest] = await Promise.all([srv.getTransaction(norm), srv.getLatestLedger()]);
+    if (tx.status !== rpc.Api.GetTransactionStatus.SUCCESS) throw new HttpGuardError(402, "TX not confirmed on Testnet");
+    if (latest.sequence - tx.ledger > MAX_TX_AGE) throw new HttpGuardError(402, "TX expired (>120 ledgers)");
+    const parsed = TransactionBuilder.fromXDR(tx.envelopeXdr.toXDR("base64"), TESTNET_PASSPHRASE);
+    if (!("operations" in parsed) || (parsed as Transaction).operations.length !== 1) throw new HttpGuardError(400, "x402 requires 1-operation TX");
+    const op0 = (parsed as Transaction).operations[0] as { type: string; func?: xdr.HostFunction };
+    if (op0.type !== "invokeHostFunction" || op0.func?.type !== "hostFunctionTypeInvokeContract") throw new HttpGuardError(400, "Expected Soroban invokeContract");
+    const inv = op0.func.value as xdr.InvokeContractArgs;
+    if (Address.fromScAddress(inv.contractAddress).toString() !== vaultId || inv.functionName.toString() !== "delegate_fast_transfer") {
+      throw new HttpGuardError(402, "TX did not call target vault delegate_fast_transfer");
     }
-    if (rec.laneId !== X402_COMPUTE_LANE_ID) {
-      throw new HttpGuardError(403, `x402 compute settlements must target Lane #${X402_COMPUTE_LANE_ID}`);
+    const [lId, asset, to, amt, meta] = (inv.args ?? []).map((a) => scValToNative(a));
+    if (BigInt(lId) !== BigInt(X402_LANE) || String(asset) !== expectedAssetAddr || String(to) !== merchant || BigInt(amt) < minAmt) {
+      throw new HttpGuardError(402, "On-chain transfer mismatch against server-pinned x402 terms");
     }
-  }
-
-  let assetCode: AssetCode = "XLM";
-  if (rec.assetCode !== undefined && rec.assetCode !== null) {
-    if (rec.assetCode !== "XLM" && rec.assetCode !== "USDC") {
-      throw new HttpGuardError(400, "Field assetCode must be XLM or USDC");
+    if (reqMetaHex) {
+      const mHex = meta instanceof Uint8Array || Buffer.isBuffer(meta) ? Buffer.from(meta).toString("hex") : "";
+      if (mHex !== reqMetaHex) throw new HttpGuardError(402, "Metadata digest does not match x402 challengeToken");
     }
-    assetCode = rec.assetCode;
-  }
+    if (redeemed.size >= MAX_CACHE) redeemed.delete(redeemed.values().next().value!);
+    redeemed.add(norm);
+    return BigInt(amt);
+  } finally { inFlight.delete(norm); }
+}
 
-  const expectedRecipient = getPinnedGatewayRecipient();
-  if (recipientField && recipientField.trim() !== expectedRecipient) {
-    throw new HttpGuardError(403, "Gateway recipient is server-pinned and cannot be overridden");
-  }
+/** Synchronous atomic voucher verification (<0.3ms): 0 awaits between validation and monotonic commit. */
+export function verifyX402VoucherSync(params: {
+  channelId: string; vaultId: string; laneId: number; cumulativeAmountStroops: string;
+  nonce: number; expiryUnixMs: number; signatureHex: string;
+}) {
+  const t0 = performance.now();
+  const ch = channels.get(params.channelId);
+  if (!ch) throw new HttpGuardError(404, "Prepaid x402 channel not found");
+  if (ch.closed) throw new HttpGuardError(410, "Prepaid x402 channel is closed");
+  if (params.vaultId !== ch.vaultId || params.laneId !== ch.laneId) throw new HttpGuardError(403, "Channel vault/lane mismatch");
+  if (!Number.isSafeInteger(params.nonce) || params.nonce <= ch.lastNonce) throw new HttpGuardError(409, "Non-monotonic voucher nonce");
+  const now = Date.now();
+  if (now > params.expiryUnixMs || now > ch.expiresAtMs) throw new HttpGuardError(402, "Voucher or channel expired");
+  const cum = BigInt(params.cumulativeAmountStroops);
+  if (cum <= ch.cumulativePaidStroops || cum > ch.fundedStroops) throw new HttpGuardError(402, "Insufficient remaining channel balance or non-monotonic amount");
+  if (params.signatureHex.length !== 128) throw new HttpGuardError(403, "Invalid Ed25519 voucher signature");
+  const sigBuf = Buffer.from(params.signatureHex, "hex");
+  const msg = `${ch.msgPrefix}${cum}|${params.nonce}|${params.expiryUnixMs}`;
+  if (sigBuf.length !== 64 || !edVerify(null, Buffer.from(msg, "utf8"), ch.agentKeyObj, sigBuf)) throw new HttpGuardError(403, "Invalid Ed25519 voucher signature");
+  const delta = cum - ch.cumulativePaidStroops;
+  ch.lastNonce = params.nonce;
+  ch.cumulativePaidStroops = cum;
+  return {
+    channelId: ch.channelId, nonce: ch.lastNonce, deltaStroops: delta.toString(),
+    cumulativePaidStroops: ch.cumulativePaidStroops.toString(), remainingStroops: (ch.fundedStroops - ch.cumulativePaidStroops).toString(),
+    verifyMs: Math.round((performance.now() - t0) * 1000) / 1000,
+  };
+}
 
-  const vaultId = (vaultIdRaw ?? deployment.showcaseVaultId).trim();
-  const rawToken = (txHashField || headerTxToken || "").trim();
-  const challengeToken = assertOptionalString(rec.challengeToken, "challengeToken");
-  return { vaultId, assetCode, expectedRecipient, rawToken, challengeToken };
+export function openPrepaidChannelLocal(p: {
+  vaultId: string; assetCode: AssetCode; agentPublicKey: string; fundedStroops: bigint; fundingTxHash: string; ttlMs?: number;
+}): X402VoucherChannel {
+  const rawPub = StrKey.decodeEd25519PublicKey(p.agentPublicKey);
+  const agentKeyObj = createPublicKey({ key: Buffer.concat([ED25519_SPKI_HDR, rawPub]), format: "der", type: "spki" });
+  const channelId = `ch-${randomBytes(8).toString("hex")}`;
+  const merchant = pinnedMerchant();
+  const ch: X402VoucherChannel = {
+    channelId, vaultId: p.vaultId, laneId: X402_LANE, merchant,
+    msgPrefix: `vellum:x402:voucher:v1|${channelId}|${p.vaultId}|${X402_LANE}|${merchant}|`,
+    assetCode: p.assetCode, agentPublicKey: p.agentPublicKey, agentKeyObj, fundingTxHash: p.fundingTxHash,
+    fundedStroops: p.fundedStroops, cumulativePaidStroops: 0n, lastNonce: 0, expiresAtMs: Date.now() + (p.ttlMs ?? 3_600_000), closed: false,
+  };
+  channels.set(ch.channelId, ch);
+  return ch;
+}
+
+export function closeX402Channel(channelId: string): { channelId: string; finalCumulativeStroops: string } {
+  const ch = channels.get(channelId);
+  if (!ch) throw new HttpGuardError(404, "Channel not found");
+  ch.closed = true;
+  return { channelId: ch.channelId, finalCumulativeStroops: ch.cumulativePaidStroops.toString() };
 }
 
 export async function processX402ComputeRequest(
-  body: unknown,
-  headerTxToken: string | null,
-): Promise<{
-  status: 200 | 402;
-  headerValue: string;
-  payload: Record<string, unknown>;
-}> {
-  const { vaultId, assetCode, expectedRecipient, rawToken, challengeToken } = parseValidatedInputs(
-    body,
-    headerTxToken,
-  );
-  const laneId = X402_COMPUTE_LANE_ID;
-  const assetAddress = assetCode === "USDC" ? USDC_SAC_TESTNET : XLM_SAC_TESTNET;
-  const { amountDisplay, amountStroops } = parseAmountStroops(assetCode);
-  const headerChallenge = `stellar:testnet/${vaultId}/lane:${laneId}/${assetCode}:${amountDisplay}`;
+  reqBody: X402ComputeRequest, headerPayment?: string | null,
+): Promise<{ status: 200 | 402; headerValue: string; payload: Record<string, unknown> }> {
+  if (!reqBody || typeof reqBody !== "object" || Array.isArray(reqBody)) {
+    throw new HttpGuardError(400, "Invalid JSON payload object");
+  }
+  const mode = optStr(reqBody.mode, "mode");
+  const reqVaultId = optStr(reqBody.vaultId, "vaultId");
+  if (reqBody.laneId !== undefined && typeof reqBody.laneId !== "number") throw new HttpGuardError(400, "laneId must be a number");
+  const assetCodeRaw = optStr(reqBody.assetCode, "assetCode");
+  const reqRecip = optStr(reqBody.recipient, "recipient");
+  const bodyTx = optStr(reqBody.txHash, "txHash");
+  const chTok = optStr(reqBody.challengeToken, "challengeToken");
 
-  if (!rawToken) {
-    if (!StrKey.isValidContract(vaultId) || !(await isFactoryVault(vaultId))) {
-      throw new HttpGuardError(403, "Target vaultId is not an authorized Vellum contract");
+  if (mode === "close_channel") {
+    const cId = optStr(reqBody.channelId, "channelId");
+    if (!cId) throw new HttpGuardError(400, "Missing channelId");
+    const closed = closeX402Channel(cId);
+    return { status: 200, headerValue: `x402-channel-closed ${cId}`, payload: { ok: true, ...closed } };
+  }
+  const vaultId = reqVaultId || deployment.showcaseVaultId;
+  if (!(await isFactoryVault(vaultId))) throw new HttpGuardError(403, "Unauthorized vault");
+  const laneId = typeof reqBody.laneId === "number" ? reqBody.laneId : X402_LANE;
+  if (laneId !== X402_LANE) throw new HttpGuardError(403, "Only Lane #103 is enabled for x402 compute");
+  const assetCode: AssetCode = assetCodeRaw === "USDC" ? "USDC" : "XLM";
+  const merchant = pinnedMerchant();
+  if (reqRecip && reqRecip !== merchant) throw new HttpGuardError(403, "Gateway recipient cannot be overridden");
+  const assetAddr = assetCode === "USDC" ? USDC_SAC_TESTNET : XLM_SAC_TESTNET;
+  const q = quote(assetCode);
+
+  if (mode === "voucher") {
+    const cId = optStr(reqBody.channelId, "channelId");
+    const cumStr = optStr(reqBody.cumulativeAmountStroops, "cumulativeAmountStroops");
+    const sigHex = optStr(reqBody.signatureHex, "signatureHex");
+    if (!cId || !cumStr || !sigHex || typeof reqBody.nonce !== "number" || typeof reqBody.expiryUnixMs !== "number") {
+      throw new HttpGuardError(400, "Missing required prepaid voucher fields");
     }
-    const { challengeToken: issuedToken, requiredMetaHashHex } = signX402ChallengeToken(vaultId, assetCode);
-    return {
-      status: 402,
-      headerValue: headerChallenge,
-      payload: {
-        ok: false,
-        status: 402,
-        protocol: "x402-stellar-soroban-v1",
-        network: "stellar:testnet",
-        vaultId,
-        laneId,
-        assetCode,
-        assetAddress,
-        recipient: expectedRecipient,
-        amountDisplay,
-        amountStroops: amountStroops.toString(),
-        requiredMetaHashHex,
-        challengeToken: issuedToken,
-        verifyEndpoint: "/api/x402/compute",
-        memo: "Submit TX hash via X-PAYMENT-402 header or txHash JSON field after delegate_fast_transfer settles.",
-      },
-    };
+    const receipt = verifyX402VoucherSync({ channelId: cId, vaultId, laneId, cumulativeAmountStroops: cumStr, nonce: reqBody.nonce, expiryUnixMs: reqBody.expiryUnixMs, signatureHex: sigHex });
+    return { status: 200, headerValue: `x402-voucher-settled ${receipt.channelId}#${receipt.nonce}`, payload: { ok: true, mode: "prepaid_voucher", receipt, computeResult: { model: "stellar-oracle-inference-v2", tokensGenerated: 512, digest: createHash("sha256").update(cId + String(receipt.nonce)).digest("hex").slice(0, 24) } } };
   }
 
-  const requiredMetaHex = challengeToken
-    ? verifyX402ChallengeToken(challengeToken, vaultId, assetCode)
-    : null;
-
-  const txHash = rawToken.replace(/^x402:tx:/i, "").trim().toLowerCase();
-  if (!/^[0-9a-f]{64}$/.test(txHash)) {
-    throw new HttpGuardError(400, "Invalid X-PAYMENT-402 settlement transaction hash");
-  }
-  if (redeemedTxHashes.has(txHash) || inFlightTxHashes.has(txHash)) {
-    throw new HttpGuardError(409, "Settlement transaction hash was already redeemed or is in flight");
+  const rawHash = (headerPayment?.trim() || bodyTx || "");
+  if (mode === "open_channel") {
+    const agentPk = optStr(reqBody.agentPublicKey, "agentPublicKey");
+    if (!agentPk || !StrKey.isValidEd25519PublicKey(agentPk)) throw new HttpGuardError(400, "Valid Ed25519 agentPublicKey required");
+    if (!rawHash) throw new HttpGuardError(400, "L1 funding txHash required to open channel");
+    const paid = await verifyL1FastTransfer(rawHash, vaultId, assetAddr, q.amountStroops, merchant, null);
+    const ch = openPrepaidChannelLocal({ vaultId, assetCode, agentPublicKey: agentPk, fundedStroops: paid, fundingTxHash: rawHash.toLowerCase() });
+    return { status: 200, headerValue: `x402-channel-open ${ch.channelId}`, payload: { ok: true, channelId: ch.channelId, fundedStroops: ch.fundedStroops.toString(), expiresAtMs: ch.expiresAtMs, merchant } };
   }
 
-  // Acquire synchronous lock before ANY await to eliminate parallel TOCTOU replay races.
-  inFlightTxHashes.add(txHash);
-  try {
-    if (!StrKey.isValidContract(vaultId) || !(await isFactoryVault(vaultId))) {
-      throw new HttpGuardError(403, "Target vaultId is not an authorized Vellum contract");
-    }
-
-    const server = getRpcServer();
-    const [txRes, latestLedgerRes] = await Promise.all([
-      server.getTransaction(txHash),
-      server.getLatestLedger(),
-    ]);
-    if (txRes.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
-      throw new HttpGuardError(402, `Transaction ${txHash.slice(0, 12)}... is not confirmed SUCCESS on Stellar Testnet`);
-    }
-    const txLedger = Number(txRes.ledger ?? 0);
-    if (!Number.isFinite(latestLedgerRes.sequence) || txLedger < latestLedgerRes.sequence - X402_MAX_TX_AGE_LEDGERS) {
-      throw new HttpGuardError(402, "Settlement transaction has expired beyond the 720-ledger x402 freshness window");
-    }
-
-    const env = txRes.envelopeXdr;
-    if (env.type !== "envelopeTypeTx" || env.value.tx.operations.length !== 1) {
-      throw new HttpGuardError(400, "Payment transaction must contain a single Soroban v1 operation");
-    }
-    const op = env.value.tx.operations[0];
-    if (!op || op.body.type !== "invokeHostFunction") {
-      throw new HttpGuardError(400, "Payment transaction must invoke Soroban contract delegate_fast_transfer");
-    }
-    const hostFn = op.body.value.hostFunction;
-    if (hostFn.type !== "hostFunctionTypeInvokeContract") {
-      throw new HttpGuardError(400, "Invalid Soroban host function type");
-    }
-    const contractAddr = Address.fromScAddress(hostFn.value.contractAddress).toString();
-    const fnName = hostFn.value.functionName.toString();
-    if (contractAddr !== vaultId || fnName !== "delegate_fast_transfer" || hostFn.value.args.length < 5) {
-      throw new HttpGuardError(402, "Transaction does not invoke delegate_fast_transfer on target vault");
-    }
-
-    const args = hostFn.value.args;
-    const paidLane = BigInt(String(scValToNative(args[0])));
-    const paidAsset = String(scValToNative(args[1]));
-    const paidTo = String(scValToNative(args[2]));
-    const paidAmount = BigInt(String(scValToNative(args[3])));
-    const paidMeta = scValToNative(args[4]);
-    const paidMetaHex = Buffer.isBuffer(paidMeta) || paidMeta instanceof Uint8Array
-      ? Buffer.from(paidMeta).toString("hex")
-      : "";
-
-    if (
-      paidLane !== BigInt(laneId) ||
-      paidAsset !== assetAddress ||
-      paidTo !== expectedRecipient ||
-      paidAmount < amountStroops ||
-      (requiredMetaHex !== null && paidMetaHex !== requiredMetaHex)
-    ) {
-      throw new HttpGuardError(402, "On-chain payment lane, recipient, asset, amount, or metadata hash did not satisfy x402 challenge");
-    }
-
-    if (redeemedTxHashes.size >= MAX_REDEEMED_CACHE) {
-      const oldest = redeemedTxHashes.values().next().value;
-      if (oldest !== undefined) redeemedTxHashes.delete(oldest);
-    }
-    redeemedTxHashes.add(txHash);
-
-    return {
-      status: 200,
-      headerValue: `x402-verified:${txHash}`,
-      payload: {
-        ok: true,
-        status: 200,
-        protocol: "x402-stellar-soroban-v1",
-        verifiedOnChain: true,
-        txHash,
-        ledger: txLedger,
-        vaultId,
-        laneId,
-        assetCode,
-        paidTo,
-        paidAmountStroops: paidAmount.toString(),
-        computeUnitsGranted: 12_000,
-        modelTier: "vellum-gpu-inference-v1",
-        receiptIssuedAtIso: new Date().toISOString(),
-      },
-    };
-  } finally {
-    inFlightTxHashes.delete(txHash);
+  if (!rawHash) {
+    const ch = signChallenge(vaultId, assetCode);
+    return { status: 402, headerValue: `stellar:testnet/${vaultId}/lane:${X402_LANE}/${assetCode}:${q.amountDisplay}`, payload: { protocol: "x402-stellar-soroban-v1", network: "stellar:testnet", vaultId, laneId: X402_LANE, assetCode, assetAddress: assetAddr, recipient: merchant, amountDisplay: q.amountDisplay, amountStroops: q.amountStroops.toString(), challengeToken: ch.challengeToken, requiredMetaHashHex: ch.requiredMetaHashHex, prepaidVoucherChannel: { protocol: "vellum-x402-voucher-v1", mode: "voucher" } } };
   }
+  const reqMeta = chTok ? verifyChallenge(chTok, vaultId, assetCode) : null;
+  await verifyL1FastTransfer(rawHash, vaultId, assetAddr, q.amountStroops, merchant, reqMeta);
+  return { status: 200, headerValue: `settled ${rawHash.toLowerCase()}`, payload: { ok: true, txHash: rawHash.toLowerCase(), assetCode, settledStroops: q.amountStroops.toString(), computeResult: { model: "stellar-oracle-inference-v1", digest: rawHash.toLowerCase().slice(0, 16) } } };
 }

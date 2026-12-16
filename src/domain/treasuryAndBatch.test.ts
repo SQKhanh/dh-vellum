@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildDefaultBatchRows, evaluateBatchPreFlight, parseBatchCsvRows } from "./batchMath";
+import { buildDefaultBatchRows, evaluateBatchPreFlight, parseBatchCsvRows } from "./policyMath";
 import { makeMockLane, makeMockVaultState } from "./testFixtures";
 import { computeTreasuryAnalytics, filterLedgerEvents } from "./treasuryAnalytics";
 
@@ -152,21 +152,21 @@ describe("treasuryAnalytics and filterLedgerEvents", () => {
   const sampleVault = makeMockVaultState({
     totalAllocXlmStroops: "10000000000", // 1000 XLM @ 0.12 = $120.00
     totalAllocUsdcStroops: "800000000", // 80 USDC @ 1.00 = $80.00
-    proposals: [
+    disbursements: [
       {
-        id: 0, laneId: 101, assetCode: "USDC", assetAddress: USDC_SAC, to: V1, amountStroops: "100000000",
-        proposer: V2, metadataHashHex: "ab".repeat(32), usdCentsAtProposal: 1000, createdTs: 10,
+        id: 0, proposer: V2,
+        items: [{ laneId: 101, assetCode: "USDC", assetAddress: USDC_SAC, to: V1, amountStroops: "100000000" }],
+        manifestHashHex: "ab".repeat(32), totalUsdCents: 1000, createdTs: 10,
         executableAfterTs: 55, expiresAtTs: 500, status: "Executed", approvalWeight: 2, pqApproved: true, approvalKind: "ML-DSA-65",
       },
       {
-        id: 1, laneId: 101, assetCode: "XLM", assetAddress: XLM_SAC, to: V1, amountStroops: "50000000",
-        proposer: V2, metadataHashHex: "ab".repeat(32), usdCentsAtProposal: 60, createdTs: 20,
+        id: 1, proposer: V2,
+        items: [{ laneId: 101, assetCode: "XLM", assetAddress: XLM_SAC, to: V1, amountStroops: "50000000" }],
+        manifestHashHex: "ab".repeat(32), totalUsdCents: 60, createdTs: 20,
         executableAfterTs: 65, expiresAtTs: 500, status: "Pending", approvalWeight: 0, pqApproved: false, approvalKind: null,
       },
-    ],
-    batches: [
       {
-        id: 0, proposer: V2,
+        id: 2, proposer: V2,
         items: [
           { laneId: 101, assetCode: "XLM", assetAddress: XLM_SAC, to: V1, amountStroops: "100000000" },
           { laneId: 101, assetCode: "USDC", assetAddress: USDC_SAC, to: V2, amountStroops: "20000000" },

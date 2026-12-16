@@ -17,7 +17,7 @@ import deployment from "@/config/testnet-deployment.json";
 import { makeMockVaultState } from "@/domain/testFixtures";
 import { HttpGuardError } from "./rateLimiter";
 import { generateAndVerifyRecoveryBundle } from "./sandboxClient";
-import { processX402ComputeRequest } from "./x402Verifier";
+import { formatVoucherMessage, processX402ComputeRequest } from "./x402Verifier";
 
 const GATEWAY_MERCHANT = deployment.showcaseLanes[2].recipients[0];
 
@@ -203,6 +203,57 @@ describe("x402Verifier live HTTP 402 payment gateway ([MINOR-6] + Red-Team #5)",
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it("supports V7 Prepaid Signed Voucher Channels at <0.5ms per call with monotonic replay/overspend/close guards", async () => {
+    const agentKp = Keypair.random();
+    const fundingHash = "f".repeat(64);
+    const spy = vi.spyOn(stellarRpc, "getRpcServer").mockReturnValue({
+      getTransaction: vi.fn().mockResolvedValue({
+        status: rpc.Api.GetTransactionStatus.SUCCESS, ledger: 5000, envelopeXdr: buildFastPayEnvelope({ amount: 100_000_000n }),
+      }),
+      getLatestLedger: vi.fn().mockResolvedValue({ sequence: 5005 }),
+    } as unknown as rpc.Server);
+    let channelId = "";
+    try {
+      const openRes = await processX402ComputeRequest({ mode: "open_channel", agentPublicKey: agentKp.publicKey() }, fundingHash);
+      expect(openRes.status).toBe(200);
+      channelId = String(openRes.payload.channelId);
+      // Duplicate funding TX reuse rejected cleanly
+      await expect(processX402ComputeRequest({ mode: "open_channel", agentPublicKey: agentKp.publicKey() }, fundingHash)).rejects.toMatchObject({ status: 409 });
+    } finally {
+      spy.mockRestore();
+    }
+
+    const exp = Date.now() + 60_000;
+    const signV = (cumStroops: bigint, nonce: number, expiry = exp, kp = agentKp) => {
+      const msg = formatVoucherMessage({ channelId, vaultId: deployment.showcaseVaultId, laneId: 103, merchant: GATEWAY_MERCHANT, cumulativeAmountStroops: cumStroops, nonce, expiryUnixMs: expiry });
+      return Buffer.from(kp.sign(Buffer.from(msg, "utf8"))).toString("hex");
+    };
+
+    // Execute 50 rapid micro-vouchers off-chain; verify median latency is < 0.5ms (>10,000x faster than L1)!
+    const latencies: number[] = [];
+    for (let n = 1; n <= 50; n++) {
+      const cum = BigInt(n) * 1_000_000n;
+      const r = await processX402ComputeRequest({
+        mode: "voucher", channelId, cumulativeAmountStroops: cum.toString(), nonce: n, expiryUnixMs: exp, signatureHex: signV(cum, n),
+      });
+      expect(r.status).toBe(200);
+      latencies.push((r.payload.receipt as { verifyMs: number }).verifyMs);
+    }
+    const medianMs = [...latencies].sort((a, b) => a - b)[25];
+    expect(medianMs).toBeLessThan(0.5);
+
+    // Replay nonce 50 -> 409, tampered key -> 403, overspend > 100M -> 402, expired -> 402
+    await expect(processX402ComputeRequest({ mode: "voucher", channelId, cumulativeAmountStroops: "51000000", nonce: 50, expiryUnixMs: exp, signatureHex: signV(51_000_000n, 50) })).rejects.toMatchObject({ status: 409 });
+    await expect(processX402ComputeRequest({ mode: "voucher", channelId, cumulativeAmountStroops: "51000000", nonce: 51, expiryUnixMs: exp, signatureHex: signV(51_000_000n, 51, exp, Keypair.random()) })).rejects.toMatchObject({ status: 403 });
+    await expect(processX402ComputeRequest({ mode: "voucher", channelId, cumulativeAmountStroops: "102000000", nonce: 51, expiryUnixMs: exp, signatureHex: signV(102_000_000n, 51) })).rejects.toMatchObject({ status: 402 });
+    await expect(processX402ComputeRequest({ mode: "voucher", channelId, cumulativeAmountStroops: "51000000", nonce: 51, expiryUnixMs: Date.now() - 10, signatureHex: signV(51_000_000n, 51, Date.now() - 10) })).rejects.toMatchObject({ status: 402 });
+
+    // Close channel -> any subsequent voucher rejected cleanly (410)
+    const closed = await processX402ComputeRequest({ mode: "close_channel", channelId });
+    expect(closed.status).toBe(200);
+    await expect(processX402ComputeRequest({ mode: "voucher", channelId, cumulativeAmountStroops: "51000000", nonce: 51, expiryUnixMs: exp, signatureHex: signV(51_000_000n, 51) })).rejects.toMatchObject({ status: 410 });
   });
 });
 

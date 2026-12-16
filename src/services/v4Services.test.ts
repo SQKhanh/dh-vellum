@@ -3,13 +3,13 @@ import { describe, expect, it } from "vitest";
 import { TESTNET_PASSPHRASE, USDC_SAC_TESTNET, XLM_SAC_TESTNET } from "@/adapters/constants";
 import { generateMlDsa65Bundle, sha256Bytes, signMlDsa65Digest } from "@/adapters/crypto";
 import { finalizeRecoveryBundle, verifyRecoveryBundleLocal } from "@/adapters/recoveryVerifier";
-import { govActionToScVal } from "@/adapters/xdrCodec";
 import {
   addressSha256Bytes,
-  batchItemsToScVal,
-  buildBatchApprovalPreimage,
+  buildApprovalPreimage,
   cfoSignerInputToScVal,
-} from "@/adapters/xdrCodecV4";
+  disbursementItemsToScVal,
+  govActionToScVal,
+} from "@/adapters/xdrCodec";
 import { tokensToStroops } from "@/domain/policyMath";
 import { buildRecoveryPayloadObject } from "@/domain/recoveryKit";
 import { makeMockVaultState } from "@/domain/testFixtures";
@@ -27,33 +27,37 @@ const V1 = "GBUVJQSK6Q32KYNIFZLQEADUHTQKB3GWBAWMDDJPIKJN2O2OVWWALL3O";
 const V2 = "GDQR2CIUGCA7G3VLO3B67ZILC5WWX6JKMUGLTQ3HLFAKI3RTUMTQQKFB";
 const HASH32 = new Uint8Array(32).fill(7);
 
-describe("xdrCodec and xdrCodecV4 governance bindings", () => {
+const makeLaneCfg = (laneId: number, delegate: string) => ({
+  laneId, label: "Eng", delegate, singleTxCapUsdCents: 1000, dailyCapUsdCents: 3000,
+  maxTxPerDay: 5, expiresAtLedger: 500000, autoTrip: true, frozen: false,
+});
+
+describe("xdrCodec V5 governance bindings", () => {
   it.each([
-    ["RotateDelegate", { type: "RotateDelegate" as const, laneId: 101, delegate: V1 }],
-    ["SetAllowedRecipient", { type: "SetAllowedRecipient" as const, laneId: 101, addr: V1, allowed: true }],
-    ["SetLaneFrozen", { type: "SetLaneFrozen" as const, laneId: 101, frozen: true }],
-    ["SetGlobalFreeze", { type: "SetGlobalFreeze" as const, frozen: true }],
-    ["SetTimelockPolicy", { type: "SetTimelockPolicy" as const, timelockSecs: 90, pqOnlyUsdCents: 20_000 }],
-    ["SetProposer", { type: "SetProposer" as const, proposer: V1 }],
-    ["SetAuditor", { type: "SetAuditor" as const, auditor: V2 }],
-    ["RotateCfoPqHash", { type: "RotateCfoPqHash" as const, hash: HASH32 }],
-    ["SetCfoPasskey", { type: "SetCfoPasskey" as const, pk: null }],
-    ["ReconcileDeposit", { type: "ReconcileDeposit" as const, laneId: 101, asset: XLM_SAC_TESTNET, amount: 500n }],
-    ["CancelProposal", { type: "CancelProposal" as const, proposalId: 3 }],
-    ["RebalanceLanes", { type: "RebalanceLanes" as const, fromLane: 101, toLane: 102, asset: USDC_SAC_TESTNET, amount: 250n }],
+    ["UpsertLane", { type: "UpdateLanePolicy" as const, cfg: makeLaneCfg(101, V1) }],
+    ["SetAddressRole", { type: "SetAllowedRecipient" as const, laneId: 101, addr: V1, allowed: true }],
+    ["SetScalarPolicy", { type: "SetLaneFrozen" as const, laneId: 101, frozen: true }],
+    ["SetScalarPolicy", { type: "SetGlobalFreeze" as const, frozen: true }],
+    ["SetScalarPolicy", { type: "SetTimelockPolicy" as const, timelockSecs: 90, pqOnlyUsdCents: 20_000 }],
+    ["SetAddressRole", { type: "SetProposer" as const, proposer: V1 }],
+    ["SetAddressRole", { type: "SetAuditor" as const, auditor: V2 }],
+    ["Bytes32Action", { type: "RotateCfoPqHash" as const, hash: HASH32 }],
+    ["SetAuthPolicy", { type: "SetCfoPasskey" as const, pk: null }],
+    ["MoveLaneBalance", { type: "ReconcileDeposit" as const, laneId: 101, asset: XLM_SAC_TESTNET, amount: 500n }],
+    ["SetScalarPolicy", { type: "CancelProposal" as const, proposalId: 3 }],
+    ["MoveLaneBalance", { type: "RebalanceLanes" as const, fromLane: 101, toLane: 102, asset: USDC_SAC_TESTNET, amount: 250n }],
     ["UpsertCfoSigner", { type: "UpsertCfoSigner" as const, input: { signerHash: HASH32, kind: 3 as const, weight: 1, active: true, addr: V1 } }],
-    ["RemoveCfoSigner", { type: "RemoveCfoSigner" as const, signerHash: HASH32 }],
-    ["SetQuorumThreshold", { type: "SetQuorumThreshold" as const, threshold: 2 }],
-    ["SetWebAuthnPolicy", { type: "SetWebAuthnPolicy" as const, rpIdHash: HASH32, requireUv: true }],
-    ["CancelBatchProposal", { type: "CancelBatchProposal" as const, batchId: 4 }],
-  ])("encodes governance variant %s into expected ScVal enum vec", (symbol, action) => {
+    ["Bytes32Action", { type: "RemoveCfoSigner" as const, signerHash: HASH32 }],
+    ["SetScalarPolicy", { type: "SetQuorumThreshold" as const, threshold: 2 }],
+    ["SetAuthPolicy", { type: "SetWebAuthnPolicy" as const, rpIdHash: HASH32, requireUv: true }],
+  ])("encodes governance variant %s into expected V5 ScVal enum vec", (symbol, action) => {
     const decoded = scValToNative(govActionToScVal(action)) as unknown[];
     expect(decoded[0]).toBe(symbol);
   });
 
-  it("encodes BatchItems and CfoSignerInput structs accurately", () => {
+  it("encodes DisbursementItems and CfoSignerRecord structs accurately", () => {
     const items = scValToNative(
-      batchItemsToScVal([
+      disbursementItemsToScVal([
         { laneId: 101, asset: XLM_SAC_TESTNET, to: V1, amount: 150_000_000n },
         { laneId: 102, asset: USDC_SAC_TESTNET, to: V2, amount: 25_000_000n },
       ]),
@@ -68,10 +72,10 @@ describe("xdrCodec and xdrCodecV4 governance bindings", () => {
     expect(signer.kind).toBe(3);
   });
 
-  it("builds unique domain-separated batch preimages and 32B address hashes", async () => {
-    const p1 = await buildBatchApprovalPreimage(VAULT_ID, 0, 5000);
-    const p2 = await buildBatchApprovalPreimage(VAULT_ID, 1, 5000);
-    expect(new TextDecoder().decode(p1.slice(0, 20))).toBe("vellum:batch_approve");
+  it("builds unique domain-separated approval preimages and 32B address hashes", async () => {
+    const p1 = await buildApprovalPreimage(VAULT_ID, 0, 5000);
+    const p2 = await buildApprovalPreimage(VAULT_ID, 1, 5000);
+    expect(new TextDecoder().decode(p1.slice(0, 17))).toBe("vellum:approve:v1");
     expect(Buffer.from(p1).equals(Buffer.from(p2))).toBe(false);
     expect((await addressSha256Bytes(V1)).byteLength).toBe(32);
   });

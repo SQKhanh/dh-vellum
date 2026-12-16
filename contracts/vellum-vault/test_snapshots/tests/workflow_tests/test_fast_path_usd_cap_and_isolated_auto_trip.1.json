@@ -1707,7 +1707,7 @@
                           },
                           {
                             "key": {
-                              "symbol": "next_batch_id"
+                              "symbol": "next_disbursement_id"
                             },
                             "val": {
                               "u64": "0"
@@ -1719,14 +1719,6 @@
                             },
                             "val": {
                               "u64": "1"
-                            }
-                          },
-                          {
-                            "key": {
-                              "symbol": "next_proposal_id"
-                            },
-                            "val": {
-                              "u64": "0"
                             }
                           },
                           {
@@ -2323,7 +2315,7 @@
           "v0": {
             "topics": [
               {
-                "symbol": "fast_transfer_executed"
+                "symbol": "payout_settled"
               },
               {
                 "u64": "102"
@@ -2344,7 +2336,15 @@
                 },
                 {
                   "key": {
-                    "symbol": "metadata_hash"
+                    "symbol": "aux_id"
+                  },
+                  "val": {
+                    "u64": "18446744073709551615"
+                  }
+                },
+                {
+                  "key": {
+                    "symbol": "digest"
                   },
                   "val": {
                     "bytes": "0202020202020202020202020202020202020202020202020202020202020202"
@@ -2352,7 +2352,7 @@
                 },
                 {
                   "key": {
-                    "symbol": "oracle_mode"
+                    "symbol": "kind_mode"
                   },
                   "val": {
                     "u32": 0

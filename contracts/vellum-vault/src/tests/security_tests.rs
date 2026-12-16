@@ -14,6 +14,9 @@ use crate::tests::mocks::{
     pq_keypair, setup_fixture, sign_gov, MockDelegateContract, MockExternalApp,
     MockExternalAppClient,
 };
+use crate::tests::test_helpers::{
+    act_set_freeze, act_set_recipient, rd_config, rd_lane, single_item,
+};
 use crate::types::{AuthProof, GovernanceAction, OracleCfg, VellumError};
 
 #[test]
@@ -31,7 +34,7 @@ fn test_oracle_resilient_haircut_strict_divergence_and_depeg() {
     // 2. Enable strict_dual_oracle -> same stale RedStone must fail closed with OracleStale
     let strict_cfg = OracleCfg {
         strict_dual_oracle: true,
-        ..f.vault.get_oracle_cfg()
+        ..env.as_contract(&f.vault_id, || crate::storage::get_oracle_cfg(&env).unwrap())
     };
     let act = GovernanceAction::SetOracleCfg(strict_cfg);
     let sig = sign_gov(&env, &f.vault_id, &f.pq_sk, 0, 500, &act);
@@ -65,7 +68,7 @@ fn test_pq_governance_replay_wrong_key_tamper_and_freeze() {
     let env = Env::default();
     let f = setup_fixture(&env);
 
-    let act = GovernanceAction::SetGlobalFreeze(true);
+    let act = act_set_freeze(0, true);
     let (_bad_sk, bad_pk, _bad_h) = pq_keypair(&env, 99);
     let bad_sig = sign_gov(&env, &f.vault_id, &f.pq_sk, 0, 500, &act);
     assert_eq!(
@@ -92,7 +95,7 @@ fn test_pq_governance_replay_wrong_key_tamper_and_freeze() {
 
     // Valid freeze succeeds; replay of nonce 0 rejected; global freeze blocks proposals
     f.vault.govern(&0, &500, &act, &f.pq_pk, &valid_sig);
-    assert!(f.vault.get_config().global_frozen);
+    assert!(rd_config(&env, &f.vault_id).global_frozen);
     assert_eq!(
         f.vault.try_govern(&0, &500, &act, &f.pq_pk, &valid_sig),
         Err(Ok(VellumError::InvalidGovNonce))
@@ -100,7 +103,7 @@ fn test_pq_governance_replay_wrong_key_tamper_and_freeze() {
     let meta = BytesN::from_array(&env, &[4u8; 32]);
     assert_eq!(
         f.vault
-            .try_propose_transfer(&101, &f.xlm_sac, &f.vendor1, &100_000_000, &meta),
+            .try_create_disbursement(&single_item(&env, 101, &f.xlm_sac, &f.vendor1, 100_000_000), &meta),
         Err(Ok(VellumError::GlobalFrozen))
     );
 }
@@ -116,11 +119,13 @@ fn test_cap71_delegated_auth_and_inv1_sac_firewall() {
     let blocked_app = env.register(MockExternalApp, ());
 
     // Rotate lane 101 delegate to del_contract & allowlist ext_app via PQ governance
-    let a1 = GovernanceAction::RotateDelegate(101, del_contract.clone());
+    let mut l101 = rd_lane(&env, &f.vault_id, 101);
+    l101.delegate = del_contract.clone();
+    let a1 = GovernanceAction::UpsertLane(l101, soroban_sdk::Vec::new(&env));
     let s1 = sign_gov(&env, &f.vault_id, &f.pq_sk, 0, 500, &a1);
     f.vault.govern(&0, &500, &a1, &f.pq_pk, &s1);
 
-    let a2 = GovernanceAction::SetAllowedRecipient(101, ext_app.clone(), true);
+    let a2 = act_set_recipient(101, ext_app.clone(), true);
     let s2 = sign_gov(&env, &f.vault_id, &f.pq_sk, 1, 500, &a2);
     f.vault.govern(&1, &500, &a2, &f.pq_pk, &s2);
 
@@ -201,18 +206,18 @@ fn test_role_segregation_rejects_unauthorized_proposer_and_delegate() {
 
     let attacker = Address::generate(&env);
     let meta = BytesN::from_array(&env, &[5u8; 32]);
+    let items = single_item(&env, 101, &f.xlm_sac, &f.vendor1, 100);
     let res = f
         .vault
         .mock_auths(&[MockAuth {
             address: &attacker,
             invoke: &MockAuthInvoke {
                 contract: &f.vault_id,
-                fn_name: "propose_transfer",
-                args: (101u64, f.xlm_sac.clone(), f.vendor1.clone(), 100i128, meta.clone())
-                    .into_val(&env),
+                fn_name: "create_disbursement",
+                args: (items.clone(), meta.clone()).into_val(&env),
                 sub_invokes: &[],
             },
         }])
-        .try_propose_transfer(&101, &f.xlm_sac, &f.vendor1, &100, &meta);
+        .try_create_disbursement(&items, &meta);
     assert!(res.is_err());
 }

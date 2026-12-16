@@ -34,11 +34,20 @@ describe("relayValidator ([C-1] anti-XDR smuggling firewall)", () => {
   it("permits whitelisted vault execution on authenticated Showcase vault", async () => {
     const tx = wrapTx(
       new Contract(deployment.showcaseVaultId).call(
-        "execute_proposal",
+        "execute_disbursement",
         nativeToScVal(0n, { type: "u64" }),
       ),
     );
     await expect(assertSafeRelayTransaction(tx, SPONSOR.publicKey())).resolves.toBeUndefined();
+
+    const batchDepTx = wrapTx(
+      new Contract(deployment.showcaseVaultId).call(
+        "batch_deposit_to_lanes",
+        new Address(ATTACKER.publicKey()).toScVal(),
+        xdr.ScVal.scvVec([]),
+      ),
+    );
+    await expect(assertSafeRelayTransaction(batchDepTx, SPONSOR.publicKey())).resolves.toBeUndefined();
   });
 
   it("blocks direct XLM SAC transfer smuggling", async () => {
@@ -65,7 +74,7 @@ describe("relayValidator ([C-1] anti-XDR smuggling firewall)", () => {
         function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
           new xdr.InvokeContractArgs({
             contractAddress: new Address(deployment.showcaseVaultId).toScAddress(),
-            functionName: "execute_proposal",
+            functionName: "execute_disbursement",
             args: [nativeToScVal(0n, { type: "u64" })],
           }),
         ),
@@ -76,7 +85,7 @@ describe("relayValidator ([C-1] anti-XDR smuggling firewall)", () => {
       func: xdr.HostFunction.hostFunctionTypeInvokeContract(
         new xdr.InvokeContractArgs({
           contractAddress: new Address(deployment.showcaseVaultId).toScAddress(),
-          functionName: "execute_proposal",
+          functionName: "execute_disbursement",
           args: [nativeToScVal(0n, { type: "u64" })],
         }),
       ),
@@ -87,10 +96,10 @@ describe("relayValidator ([C-1] anti-XDR smuggling firewall)", () => {
     ).rejects.toThrow(/sourceAccount/i);
   });
 
-  it("blocks FeeBumpTransaction wrappers and UpgradeWasm governance calls", async () => {
+  it("blocks FeeBumpTransaction wrappers and Bytes32Action UpgradeWasm governance calls", async () => {
     const inner = wrapTx(
       new Contract(deployment.showcaseVaultId).call(
-        "execute_proposal",
+        "execute_disbursement",
         nativeToScVal(0n, { type: "u64" }),
       ),
     );
@@ -110,7 +119,8 @@ describe("relayValidator ([C-1] anti-XDR smuggling firewall)", () => {
         nativeToScVal(0n, { type: "u64" }),
         nativeToScVal(500000, { type: "u32" }),
         xdr.ScVal.scvVec([
-          xdr.ScVal.scvSymbol("UpgradeWasm"),
+          xdr.ScVal.scvSymbol("Bytes32Action"),
+          nativeToScVal(3, { type: "u32" }),
           xdr.ScVal.scvBytes(new Uint8Array(32)),
         ]),
         xdr.ScVal.scvBytes(new Uint8Array(1952)),

@@ -7,18 +7,14 @@ use soroban_sdk::{
 use p256::ecdsa::{signature::hazmat::PrehashSigner, Signature as P256Sig, SigningKey as P256Key};
 
 use crate::auth;
-use crate::proposals::STATUS_EXECUTED;
+use crate::disburse::STATUS_EXECUTED;
 use crate::tests::mocks::{setup_fixture, sign_gov};
-use crate::types::{ApprovalAuth, BatchItem, GovernanceAction, VellumError};
+use crate::tests::test_helpers::{act_set_quorum, rd_disb, single_item};
+use crate::types::{ApprovalAuth, DisbursementItem, VellumError};
 use crate::webauthn::base64url_encode_32;
 
 fn build_wa_origin(
-    env: &Env,
-    vault_id: &Address,
-    sk: &P256Key,
-    pk: &BytesN<65>,
-    pid: u64,
-    origin: &str,
+    env: &Env, vault_id: &Address, sk: &P256Key, pk: &BytesN<65>, pid: u64, origin: &str,
 ) -> ApprovalAuth {
     let digest: [u8; 32] = env.as_contract(vault_id, || {
         let pre = auth::build_approval_preimage(env, pid, 500);
@@ -52,14 +48,14 @@ fn test_rt4_low7_rejects_localhost_lookalike_origins() {
     let env = Env::default();
     let f = setup_fixture(&env);
     f.vault.deposit_to_lane(&f.depositor, MuxedAddress::new(f.vault_id.clone(), 102), &f.usdc_sac, &1_000_000_000);
-    let pid = f.vault.propose_transfer(&102, &f.usdc_sac, &f.vendor1, &100_000_000, &BytesN::from_array(&env, &[9u8; 32]));
+    let pid = f.vault.create_disbursement(&single_item(&env, 102, &f.usdc_sac, &f.vendor1, 100_000_000), &BytesN::from_array(&env, &[9u8; 32]));
 
     for evil in ["http://localhost.evil.com", "http://127.0.0.1.evil.com", "http://localhost@evil.com"] {
         let bad_wa = build_wa_origin(&env, &f.vault_id, &f.p256_sk, &f.p256_pk, pid, evil);
-        assert_eq!(f.vault.try_approve_proposal(&pid, &500, &bad_wa), Err(Ok(VellumError::UnauthorizedPasskey)));
+        assert_eq!(f.vault.try_approve_disbursement(&pid, &500, &bad_wa), Err(Ok(VellumError::UnauthorizedPasskey)));
     }
     let ok_wa = build_wa_origin(&env, &f.vault_id, &f.p256_sk, &f.p256_pk, pid, "http://localhost:3003");
-    f.vault.approve_proposal(&pid, &500, &ok_wa);
+    f.vault.approve_disbursement(&pid, &500, &ok_wa);
 }
 
 #[test]
@@ -70,28 +66,27 @@ fn test_rt4_low8_quorum_increase_blocks_execution_under_new_threshold() {
     f.vault.deposit_to_lane(&f.depositor, MuxedAddress::new(f.vault_id.clone(), 102), &f.usdc_sac, &2_000_000_000);
 
     let meta = BytesN::from_array(&env, &[21u8; 32]);
-    let pid = f.vault.propose_transfer(&101, &f.xlm_sac, &f.vendor1, &200_000_000, &meta);
+    let pid = f.vault.create_disbursement(&single_item(&env, 101, &f.xlm_sac, &f.vendor1, 200_000_000), &meta);
     let p_pre: BytesN<32> = env.as_contract(&f.vault_id, || env.crypto().sha256(&auth::build_approval_preimage(&env, pid, 500)).into());
     let (sig_p, _) = f.p256_sk.sign_prehash(&p_pre.to_array()).unwrap();
-    let exec_p = f.vault.approve_proposal(&pid, &500, &ApprovalAuth::Secp256r1(f.p256_pk.clone(), BytesN::from_array(&env, &sig_p.normalize_s().unwrap_or(sig_p).to_bytes().into())));
+    let exec_p = f.vault.approve_disbursement(&pid, &500, &ApprovalAuth::Secp256r1(f.p256_pk.clone(), BytesN::from_array(&env, &sig_p.normalize_s().unwrap_or(sig_p).to_bytes().into())));
 
-    let bid = f.vault.create_batch_proposal(&vec![
+    let bid = f.vault.create_disbursement(&vec![
         &env,
-        BatchItem { lane_id: 101, asset: f.xlm_sac.clone(), to: f.vendor1.clone(), amount: 50_000_000 },
-        BatchItem { lane_id: 102, asset: f.usdc_sac.clone(), to: f.vendor1.clone(), amount: 50_000_000 },
+        DisbursementItem { lane_id: 101, asset: f.xlm_sac.clone(), to: f.vendor1.clone(), amount: 50_000_000 },
+        DisbursementItem { lane_id: 102, asset: f.usdc_sac.clone(), to: f.vendor1.clone(), amount: 50_000_000 },
     ], &meta);
-    let b_pre: BytesN<32> = env.as_contract(&f.vault_id, || env.crypto().sha256(&auth::build_batch_approval_preimage(&env, bid, 500)).into());
+    let b_pre: BytesN<32> = env.as_contract(&f.vault_id, || env.crypto().sha256(&auth::build_approval_preimage(&env, bid, 500)).into());
     let (sig_b, _) = f.p256_sk.sign_prehash(&b_pre.to_array()).unwrap();
-    let exec_b = f.vault.approve_batch_proposal(&bid, &500, &ApprovalAuth::Secp256r1(f.p256_pk.clone(), BytesN::from_array(&env, &sig_b.normalize_s().unwrap_or(sig_b).to_bytes().into())));
+    let exec_b = f.vault.approve_disbursement(&bid, &500, &ApprovalAuth::Secp256r1(f.p256_pk.clone(), BytesN::from_array(&env, &sig_b.normalize_s().unwrap_or(sig_b).to_bytes().into())));
 
-    // Raise quorum_threshold 1 -> 2 while both are Approved and cooling!
-    let raise = GovernanceAction::SetQuorumThreshold(2);
+    let raise = act_set_quorum(2);
     let g_sig = sign_gov(&env, &f.vault_id, &f.pq_sk, 0, 500, &raise);
     f.vault.govern(&0, &500, &raise, &f.pq_pk, &g_sig);
 
     env.ledger().set_timestamp(exec_p.max(exec_b) + 1);
-    assert_eq!(f.vault.try_execute_proposal(&pid), Err(Ok(VellumError::UnauthorizedQuorumSigner)));
-    assert_eq!(f.vault.try_execute_batch_proposal(&bid), Err(Ok(VellumError::UnauthorizedQuorumSigner)));
-    assert_ne!(f.vault.get_proposal(&pid).status, STATUS_EXECUTED);
+    assert_eq!(f.vault.try_execute_disbursement(&pid), Err(Ok(VellumError::UnauthorizedQuorumSigner)));
+    assert_eq!(f.vault.try_execute_disbursement(&bid), Err(Ok(VellumError::UnauthorizedQuorumSigner)));
+    assert_ne!(rd_disb(&env, &f.vault_id, pid).status, STATUS_EXECUTED);
     let _ = Address::generate(&env);
 }

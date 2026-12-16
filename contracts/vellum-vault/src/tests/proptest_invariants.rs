@@ -8,12 +8,16 @@ use soroban_sdk::{
     vec, Address, BytesN, Env, MuxedAddress, String, Symbol,
 };
 
-use crate::proposals::STATUS_APPROVED;
+use crate::disburse::STATUS_APPROVED;
 use crate::tests::mocks::{
     p256_keypair, sign_approval_p256, sign_approval_pq, sign_gov, MockRedStone, MockReflector,
 };
+use crate::tests::test_helpers::{
+    act_rebalance, act_reconcile, act_set_freeze, rd_disb, rd_lane_bal, rd_total_alloc,
+    rd_unallocated, single_item,
+};
 use crate::types::{
-    BatchItem, GovernanceAction, LaneConfig, LaneInit, OracleCfg, VellumError,
+    DisbursementItem, LaneConfig, LaneInit, OracleCfg, VellumError,
 };
 use crate::{VellumVault, VellumVaultClient};
 
@@ -61,12 +65,12 @@ fn fuzz_op_strategy() -> impl Strategy<Value = FuzzOp> {
     ]
 }
 
-fn assert_inv1(env: &Env, v: &VellumVaultClient<'_>, vid: &Address, xlm: &Address, usdc: &Address) {
+fn assert_inv1(env: &Env, vid: &Address, xlm: &Address, usdc: &Address) {
     for asset in [xlm, usdc] {
-        let b101 = v.get_lane_balance(&101, asset);
-        let b102 = v.get_lane_balance(&102, asset);
-        let alloc = v.get_total_alloc(asset);
-        let unalloc = v.get_unallocated(asset);
+        let b101 = rd_lane_bal(env, vid, 101, asset);
+        let b102 = rd_lane_bal(env, vid, 102, asset);
+        let alloc = rd_total_alloc(env, vid, asset);
+        let unalloc = rd_unallocated(env, vid, asset);
         let sac_bal = TokenClient::new(env, asset).balance(vid);
         assert!(b101 >= 0 && b102 >= 0 && unalloc >= 0);
         assert_eq!(b101 + b102, alloc, "INV-1: lane sum must equal TotalAlloc");
@@ -141,9 +145,9 @@ proptest! {
                 FuzzOp::Reconcile { lane_102, usdc: is_u } => {
                     let lid = if lane_102 { 102 } else { 101 };
                     let a = if is_u { &usdc } else { &xlm };
-                    let unalloc = v.get_unallocated(a);
+                    let unalloc = rd_unallocated(&env, &vid, a);
                     if unalloc > 0 {
-                        let act = GovernanceAction::ReconcileDeposit(lid, a.clone(), unalloc);
+                        let act = act_reconcile(lid, a.clone(), unalloc);
                         let sig = sign_gov(&env, &vid, &pq_sk, gov_nonce, 500, &act);
                         // Wrong PQ key must always fail ([INV-2/3])
                         prop_assert!(v.try_govern(&gov_nonce, &500, &act, &bad_pk, &sig).is_err());
@@ -167,9 +171,9 @@ proptest! {
                 FuzzOp::Rebalance { from_102, usdc: is_u, tenths } => {
                     let (src, dst) = if from_102 { (102, 101) } else { (101, 102) };
                     let a = if is_u { &usdc } else { &xlm };
-                    let act = GovernanceAction::RebalanceLanes(src, dst, a.clone(), i128::from(tenths) * 1_000_000);
+                    let act = act_rebalance(src, dst, a.clone(), i128::from(tenths) * 1_000_000);
                     let sig = sign_gov(&env, &vid, &pq_sk, gov_nonce, 500, &act);
-                    if v.try_rebalance_lanes(&gov_nonce, &500, &src, &dst, a, &(i128::from(tenths) * 1_000_000), &pq_pk, &sig).is_ok() {
+                    if v.try_govern(&gov_nonce, &500, &act, &pq_pk, &sig).is_ok() {
                         gov_nonce += 1;
                     }
                 }
@@ -177,25 +181,25 @@ proptest! {
                     let lid = if lane_102 { 102 } else { 101 };
                     let a = if is_u { &usdc } else { &xlm };
                     let amt = i128::from(tenths) * 10_000_000;
-                    if let Ok(Ok(pid)) = v.try_propose_transfer(&lid, a, &vendor, &amt, &meta) {
+                    if let Ok(Ok(pid)) = v.try_create_disbursement(&single_item(&env, lid, a, &vendor, amt), &meta) {
                         let auth = if use_pq {
                             sign_approval_pq(&env, &vid, &pq_sk, &pq_pk, pid, 500)
                         } else {
                             sign_approval_p256(&env, &vid, &p256_sk, &p256_pk, pid, 500)
                         };
-                        if let Ok(Ok(_)) = v.try_approve_proposal(&pid, &500, &auth) {
-                            let rec = v.get_proposal(&pid);
+                        if let Ok(Ok(_)) = v.try_approve_disbursement(&pid, &500, &auth) {
+                            let rec = rd_disb(&env, &vid, pid);
                             if !use_pq {
-                                prop_assert!(rec.usd_cents_at_proposal <= 10_000 || rec.pq_approved);
+                                prop_assert!(rec.total_usd_cents_at_proposal <= 10_000 || rec.pq_approved);
                             }
                             if rec.status == STATUS_APPROVED {
-                                prop_assert_eq!(v.try_execute_proposal(&pid), Err(Ok(VellumError::TimelockActive)));
+                                prop_assert_eq!(v.try_execute_disbursement(&pid), Err(Ok(VellumError::TimelockActive)));
                                 now_ts += 46;
                                 env.ledger().set_timestamp(now_ts);
                                 refl.set_price(&Symbol::new(&env, "XLM"), &12_000_000_000_000, &(now_ts - 5));
                                 let u_micro = if usdc_depegged { 95_000_000 } else { 100_000_000 };
                                 refl.set_price(&Symbol::new(&env, "USDC"), &(u_micro * 1_000_000), &(now_ts - 5));
-                                let ex = v.try_execute_proposal(&pid);
+                                let ex = v.try_execute_disbursement(&pid);
                                 if is_u && usdc_depegged { prop_assert!(ex.is_err()); }
                             }
                         }
@@ -204,12 +208,12 @@ proptest! {
                 FuzzOp::BatchFlow { xlm_tenths, usdc_tenths, use_pq } => {
                     let items = vec![
                         &env,
-                        BatchItem { lane_id: 101, asset: xlm.clone(), to: vendor.clone(), amount: i128::from(xlm_tenths) * 10_000_000 },
-                        BatchItem { lane_id: 102, asset: usdc.clone(), to: vendor.clone(), amount: i128::from(usdc_tenths) * 10_000_000 },
+                        DisbursementItem { lane_id: 101, asset: xlm.clone(), to: vendor.clone(), amount: i128::from(xlm_tenths) * 10_000_000 },
+                        DisbursementItem { lane_id: 102, asset: usdc.clone(), to: vendor.clone(), amount: i128::from(usdc_tenths) * 10_000_000 },
                     ];
-                    if let Ok(Ok(bid)) = v.try_create_batch_proposal(&items, &meta) {
+                    if let Ok(Ok(bid)) = v.try_create_disbursement(&items, &meta) {
                         let d: BytesN<32> = env.as_contract(&vid, || {
-                            let pre = crate::auth::build_batch_approval_preimage(&env, bid, 500);
+                            let pre = crate::auth::build_approval_preimage(&env, bid, 500);
                             env.crypto().sha256(&pre).into()
                         });
                         let auth = if use_pq {
@@ -219,16 +223,16 @@ proptest! {
                             let bytes: [u8; 64] = sig.normalize_s().unwrap_or(sig).to_bytes().into();
                             crate::types::ApprovalAuth::Secp256r1(p256_pk.clone(), BytesN::from_array(&env, &bytes))
                         };
-                        if let Ok(Ok(_)) = v.try_approve_batch_proposal(&bid, &500, &auth) {
+                        if let Ok(Ok(_)) = v.try_approve_disbursement(&bid, &500, &auth) {
                             now_ts += 46;
                             env.ledger().set_timestamp(now_ts);
-                            let _ = v.try_execute_batch_proposal(&bid);
+                            let _ = v.try_execute_disbursement(&bid);
                         }
                     }
                 }
                 FuzzOp::SetFrozen { lane_102, frozen } => {
                     let lid = if lane_102 { 102 } else { 101 };
-                    let act = GovernanceAction::SetLaneFrozen(lid, frozen);
+                    let act = act_set_freeze(lid, frozen);
                     let sig = sign_gov(&env, &vid, &pq_sk, gov_nonce, 500, &act);
                     if v.try_govern(&gov_nonce, &500, &act, &pq_pk, &sig).is_ok() {
                         gov_nonce += 1;
@@ -246,7 +250,7 @@ proptest! {
                     usdc_depegged = !(98_500_000..=101_500_000).contains(&up);
                 }
             }
-            assert_inv1(&env, &v, &vid, &xlm, &usdc);
+            assert_inv1(&env, &vid, &xlm, &usdc);
         }
     }
 }

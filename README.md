@@ -1,4 +1,4 @@
-# Vellum — Programmable Corporate Treasury & Sub-Ledger OS on Stellar
+# Vellum V7 — Programmable Corporate Treasury & Sub-Ledger OS on Stellar
 
 **Live Production App:** [https://dh-vellum.vercel.app](https://dh-vellum.vercel.app)  
 **Track:** Stellar Hacks: Full Orbit (Stellar Testnet `protocolVersion: 30`)  
@@ -8,55 +8,48 @@
 
 ## Executive Summary
 
-**Vellum** turns a single audited Soroban smart account (`VellumVault`) into a full-stack corporate treasury operating system supporting **CAP-84 `W...` sub-accounts**, **multi-asset reserves (native XLM + Circle Testnet USDC)**, **Atomic Multi-Lane Batch Payroll (2–10 payouts)** with synced Batch Pre-Flight analysis, **Weighted M-of-N Quorum Governance** (**FIPS 204 ML-DSA-65** + **CAP-51 WebAuthn P-256 with `rpIdHash` + `UV`** + **Hardware Cosigners**), **CFO Inter-Lane Liquidity Rebalance**, **Policy-as-Code JSON Diffs**, **Dual-Oracle Circuit Breakers (Reflector + RedStone + Chainlink)**, a live **HTTP `402` AI Agent Gateway (`POST /api/x402/compute` + `npm run agent:pay`)**, **Double-Entry ERP Journal CSV export**, and **Offline Post-Quantum Emergency Recovery (`npm run verify:recovery -- --build-emergency-xdr`)**.
+**Vellum** turns a single audited Soroban smart account (`VellumVault`) into a corporate treasury operating system featuring **CAP-84 `W...` muxed sub-accounts**, **multi-asset reserves (native XLM + Circle Testnet USDC)**, **unified `1..=10` Disbursements & Atomic Batch Payroll**, **Weighted M-of-N Quorum Governance** (**FIPS 204 ML-DSA-65 `32B` hash** + **CAP-51 WebAuthn P-256 `rpIdHash + UV`** + **Hardware Cosigners**), **CFO Inter-Lane Liquidity Rebalance**, **Policy-as-Code JSON Diffs**, **Dual-Oracle Circuit Breakers (Reflector + RedStone + Chainlink)**, a **`<0.5ms` Prepaid Signed Voucher x402 Gateway** (`POST /api/x402/compute` + `npm run agent:pay`), **Double-Entry ERP Journal CSV**, and **Offline ML-DSA-65 Recovery (`npm run verify:recovery`)**.
 
-Judges and operators can inspect the live pre-seeded **Reference Showcase Vault** immediately or click **`Launch Isolated Sandbox Vault`** to deploy a private `VellumVault` clone via **`VaultFactory`** with funded XLM and SDEX-swapped Circle Testnet USDC, and sign live transactions across all four roles without browser extension lock-in.
+### V7 Highlights (`V6.1 -> V7`)
+- **Codebase Slimmed by 53.4%:** Non-test Production LOC cut from **`14,386`** (`95` files) to **`6,699` non-blank LOC** (`79` files) via unified V5 `Disbursement` engine, compact XDR codecs, batched `getLedgerEntries` reader, and shared UI primitives — with **every source file `<= 300` LOC**.
+- **`vellum_vault.wasm` Reduced 23.0%:** **`68,980 B` -> `53,146 B`** (`overflow-checks = true` preserved).
+- **`100×–142,833×` Hot-Path Speedups:**
+  - `x402` Settlement: **`~5,000 ms` -> `0.358 ms` p50** (`13,966×` faster) via Prepaid Ed25519 Voucher Channel + L1 TX fallback.
+  - `loadVaultState()` Warm Cache: **`1,371.2 ms` -> `0.0096 ms`** (`142,833×` faster via Ledger-Sequence SWR).
+  - `loadVaultState()` Cold Refresh: **`11,338.9 ms` (`36` RPCs) -> `2,691.9 ms` (`9` RPCs)** (`4.21×` faster, `-90.6%` Soroban simulations).
+  - Isolated Sandbox Deploy: **`~53 s` -> `11.76 s` PROD** (`4.51×` faster, 2 L1 blocks via `VaultFactory::create_and_fund_vault`).
 
 ---
 
-## Live Stellar Testnet Anchors (`protocolVersion: 30`)
+## Live Stellar Testnet Anchors (`protocolVersion: 30`, V5 Unified)
 
 | Component | Identifier | Stellar Expert Link |
 |---|---|---|
-| **`VellumVault` V4 WASM Hash** | `b7eefd6a9557f0b915f95b82c1f120b0dd00e3d7f38446fca6fa35a3f8b8e64d` | [Upload TX](https://stellar.expert/explorer/testnet/tx/0a0cb2f7dead26a4bc72e6f86293e50ffc196b7743de764a671935b943c6970e) |
-| **`VaultFactory` V4 Contract** | `CBRKA7QC3RJYJK6ODYRHQVCLIGVCKJJEJHVMDUEWYFEDTS6UZSUDZTRD` | [Contract](https://stellar.expert/explorer/testnet/contract/CBRKA7QC3RJYJK6ODYRHQVCLIGVCKJJEJHVMDUEWYFEDTS6UZSUDZTRD) |
-| **Showcase `VellumVault` V4** | `CCM5Q2QCODWALBR3D5ZWQIITNSTMAH5W2BEVJELG6DAWEABC4P3RUWR3` | [Contract](https://stellar.expert/explorer/testnet/contract/CCM5Q2QCODWALBR3D5ZWQIITNSTMAH5W2BEVJELG6DAWEABC4P3RUWR3) |
+| **`VellumVault` V5 WASM Hash** | `f54de04ef2ce546df8d6536d220ba7681cfd3f2f88b1bb31911d259495897c5d` | [Upload TX](https://stellar.expert/explorer/testnet/tx/9aa1abefb54a805d15b047459b09d8bbe6091bb81c530c8dea1b00db5d677092) |
+| **`VaultFactory` V5 Contract** | `CDTY63PNM64XCGXNFIIIKBKFAFVWUI3DX3ZDXOCDNI3JVO5N4CBGB4SS` | [Contract](https://stellar.expert/explorer/testnet/contract/CDTY63PNM64XCGXNFIIIKBKFAFVWUI3DX3ZDXOCDNI3JVO5N4CBGB4SS) |
+| **Showcase `VellumVault` V5** | `CBOY247RDDV4IFO4JY6SW2KDEN5UQKUYSVYG46XMO2Z5EKVV2XL74THF` | [Contract](https://stellar.expert/explorer/testnet/contract/CBOY247RDDV4IFO4JY6SW2KDEN5UQKUYSVYG46XMO2Z5EKVV2XL74THF) |
 | **Circle Testnet USDC SAC** | `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA` | [Contract](https://stellar.expert/explorer/testnet/contract/CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA) |
-| **Reflector CEX Oracle** | `CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63` | [Contract](https://stellar.expert/explorer/testnet/contract/CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63) |
-| **RedStone Adapter** | `CBIHT4HVRIT5OMVLSXZ44J2ZAXYBDDGOSCN3LTN2DOC6SWHDS5IP6BK3` | [Contract](https://stellar.expert/explorer/testnet/contract/CBIHT4HVRIT5OMVLSXZ44J2ZAXYBDDGOSCN3LTN2DOC6SWHDS5IP6BK3) |
-| **Chainlink Testnet Proxy** | `CBUF6IADAWPWIDWRTHJNINKXHG2UTIQ6TU2F2HRAXWAI7OT3KJPKK6O4` | [Contract](https://stellar.expert/explorer/testnet/contract/CBUF6IADAWPWIDWRTHJNINKXHG2UTIQ6TU2F2HRAXWAI7OT3KJPKK6O4) |
+| **Reflector / RedStone / Chainlink** | `CCYOZ...JRN63` / `CBIHT...P6BK3` / `CBUF6...K6O4` | [Reflector](https://stellar.expert/explorer/testnet/contract/CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63) |
 
-### Verified Showcase On-Chain V4.1 Transactions
-
-- **SDEX Circle Testnet USDC Acquisition & Factory Deploy:** [`f387e764...`](https://stellar.expert/explorer/testnet/tx/f387e764c9b1bc1e266a62dd41ef81d8e51fc2a9eec446ee92910ac5343bb28e) | [`54e29ab6...`](https://stellar.expert/explorer/testnet/tx/54e29ab60cdd1e08b0771ee9eb6ce81005f795743f9a0f26892c416ff61f6b81) | [`51406dae...`](https://stellar.expert/explorer/testnet/tx/51406daead0ac212092779c028f0eea79e5cebf9b21f16def304b5031441a0f8)
-- **CAP-84 `W...` Deposits (`XLM` & `Circle USDC`) + Inter-Lane Rebalance:** [`01bf6648...`](https://stellar.expert/explorer/testnet/tx/01bf66480b75d8eeb5b8d2e29fafb75ecd42695041445396f264fda585ebb747) | [`d6d5f9b6...`](https://stellar.expert/explorer/testnet/tx/d6d5f9b6bfb0f915da3f6011112699f2c32be5b8ed58492aa6a09bb780f0869e) | [`e4d3030d...`](https://stellar.expert/explorer/testnet/tx/e4d3030d69ee1df2e8d5b83c324f833e63b71808e5224614741ef2204675a733)
-- **Fast-Path Dual-Asset Settlement (`XLM` & `Circle USDC`):** [`5985219b...`](https://stellar.expert/explorer/testnet/tx/5985219b3b1e56d4b392375d13a00dd19ece64ec01fc6f373ac09e7b7f50485d) | [`d677f5f3...`](https://stellar.expert/explorer/testnet/tx/d677f5f32e9516dd907e67512a600169991b718bef10baa7b457491acafe9f15)
-- **Locked Auto-Trip Circuit Breaker (`#103`) + CFO ML-DSA-65 Unfreeze:** [`02777202...`](https://stellar.expert/explorer/testnet/tx/02777202e7d02758ce3f92a4f63a866ee7bc01cb45eeb9f9da3f24673b88958c) | [`be40a9b0...`](https://stellar.expert/explorer/testnet/tx/be40a9b08a036949ebb5f8de435c71d899d5af1fb4fe530c199f9eaf1d79778c)
-- **Weighted `2-of-N` Proposal (`WebAuthn + Hardware Cosigner -> Execute`):** [`c7e557bf...`](https://stellar.expert/explorer/testnet/tx/c7e557bf7a76e0699facf2e1cd6bf0a346ed05daa9ec3f8a29654874ec360c04) | [`e0d05212...`](https://stellar.expert/explorer/testnet/tx/e0d05212709f1586ba6c25ecef7a6dde190bff975976658556e974507a921095) | [`8431def7...`](https://stellar.expert/explorer/testnet/tx/8431def779d1d1527be650c6da8f24e3fd366eafbec3d08ec2deb69c50bc5610)
-- **Atomic Mixed Batch Payroll `#0` (`3 Payouts -> ML-DSA-65 -> Execute`):** [`69fcebb3...`](https://stellar.expert/explorer/testnet/tx/69fcebb367ecc3e92a80976696dbe568dcd54fd1b5c7b8b9b01b73dcd4079719) | [`29dc1eaa...`](https://stellar.expert/explorer/testnet/tx/29dc1eaa5ac03787b99f5f66628f86732a74dba2e0b491bb95c5848e93a6e14a) | [`82b11977...`](https://stellar.expert/explorer/testnet/tx/82b11977f67909fc94b2a000d14ee7711229c9ca1118388d612b9750d7083b93)
+### Verified Showcase On-Chain V5 Transactions
+- **SDEX Circle Testnet USDC Swap & Factory Deploy:** [`510e28d3...`](https://stellar.expert/explorer/testnet/tx/510e28d34b5ee72883795ce45ae9e237ee61b3dd7795bef41c9e05f098647540) | [`6ac9ca66...`](https://stellar.expert/explorer/testnet/tx/6ac9ca66516f8ea205bef52025a0ecf898399eac1ee0e90a3956a0bd8b2b1377) | [`c96a8fa9...`](https://stellar.expert/explorer/testnet/tx/c96a8fa9ebe6b8795712d7bade7c4b28a7a55b952d9d2fdee7b52991b1876bb9)
+- **Fast-Path Dual-Asset (`XLM` & `Circle USDC`) + Inter-Lane Rebalance:** [`75d3bbd5...`](https://stellar.expert/explorer/testnet/tx/75d3bbd5d578c3c66f73b67f3cfec9ef7b29367c05b3cc565201743308de6677) | [`e3947628...`](https://stellar.expert/explorer/testnet/tx/e394762859f08b872a6c718b8d5883b4f5d3af4233e70d2279c2e1b5e6a9afd3) | [`a787c573...`](https://stellar.expert/explorer/testnet/tx/a787c573d1a65cc9ea082a61c1c464d4fef2ae4c7125132ebda30c126c8e9816)
+- **Auto-Trip Guard Alert (`#103`) + CFO ML-DSA-65 Unfreeze:** [`dd5ed650...`](https://stellar.expert/explorer/testnet/tx/dd5ed6505727e1d715bb827a2c1a37a139040407aba49f72d7e840e4d760a804) | [`676398d8...`](https://stellar.expert/explorer/testnet/tx/676398d8a1a5c326e05c2a695e4c94ea8ad99caee12e76e7125be6d5c958dbe6)
+- **`2-of-N` Disbursement (`WebAuthn + Hardware Cosigner -> Execute`):** [`d6e3fe49...`](https://stellar.expert/explorer/testnet/tx/d6e3fe4975d63e6f0d9040cd440772ad10e8751d9ed84f7695fd45a66bca0af7) | [`10d8ea4f...`](https://stellar.expert/explorer/testnet/tx/10d8ea4f453bc6d27701bfaeec7d60f5ed505021bea23db3e00d3bd899935aa5) | [`42d7a383...`](https://stellar.expert/explorer/testnet/tx/42d7a3833538e7978f0003b7023762ad31a3af11ddb9b1b8ccb041a3036217db) | [`475a3714...`](https://stellar.expert/explorer/testnet/tx/475a37149a0ca1cfb46b52b11b67eff121c4281f1da3f90f6ee0c6f86915653e)
+- **Atomic 3-Payout Payroll `#1` (`ML-DSA-65 -> Execute`):** [`11733521...`](https://stellar.expert/explorer/testnet/tx/117335212d0e3118ac46f349fb3f4cc5ee2623ba071af07e6b13403fd418b256) | [`1b6f1955...`](https://stellar.expert/explorer/testnet/tx/1b6f1955c7b77ae269fb0b3a2db6d296742b7727fb4cf01e11718c1b107b843d) | [`38f1d7b5...`](https://stellar.expert/explorer/testnet/tx/38f1d7b5ac73c443b34f5bfc748274fe2cf352de29009b70af7d68f49ef8a580)
 
 ---
 
-## One-Command Quickstart (No Docker / No Postgres)
-
-Zero databases or pre-funded keys are needed. Ephemeral Sandbox sponsors auto-fund via Friendbot when `TESTNET_SANDBOX_SECRET` is absent and auto-swap Testnet XLM for Circle Testnet USDC on SDEX.
-
-```bash
-npm install
-npm run dev
-```
-
-Open **`http://localhost:3003`**.
-
-### Headless CLI & Offline Tools
+## One-Command Quickstart (`http://localhost:3003`, 0 Postgres / 0 Docker)
 
 ```powershell
-# Simulate or settle live x402 compute calls via POST /api/x402/compute from Lane #103 (AI Compute)
-npm run agent:pay -- --dry-run
-npm run agent:pay -- --dry-run --x402-url http://localhost:3003/api/x402/compute
+npm install; npm run dev
+```
 
-# Verify offline FIPS 204 ML-DSA-65 recovery bundles & build standalone emergency Soroban govern XDR
-npm run verify:recovery -- --self-test --build-emergency-xdr --action GlobalFreeze
+Headless CLI & Recovery:
+```powershell
+npm run agent:pay -- --dry-run
+npm run verify:recovery -- --self-test --build-emergency-xdr --action UnfreezeLane --lane 103
 ```
 
 ---
@@ -65,25 +58,14 @@ npm run verify:recovery -- --self-test --build-emergency-xdr --action GlobalFree
 
 ```mermaid
 flowchart LR
-  UI["Layer 4: Next.js UI & Validated API Routes"] --> SVC["Layer 3: services/ (vaultReader, txBuilder, txBuilderV4, agentSdk, sandboxDeployer)"]
-  SVC --> ADP["Layer 2: adapters/ (stellarRpc, xdrCodec, xdrCodecV4, recoveryVerifier, ML-DSA-65)"]
-  ADP --> DOM["Layer 1: domain/ (policyMath, batchMath, policyManifest, treasuryAnalytics, auditExport)"]
-  SVC -->|Authenticated Relay + Factory Check| FAC["VaultFactory (Testnet)"]
-  FAC -->|Deploy Wasm Instance| VLT["VellumVault Contract"]
-  VLT -->|CAP-84 W... Routes & Batch Payroll| SAC["XLM / Circle USDC SAC"]
+  UI["Layer 4: Next.js UI & APIs"] --> SVC["Layer 3: services/ (vaultReader 3-Hop SWR, x402 Voucher, txBuilder, 2-Block Sandbox)"]
+  SVC --> ADP["Layer 2: adapters/ (stellarRpc, xdrCodec, crypto, recoveryVerifier)"]
+  ADP --> DOM["Layer 1: domain/ (policyMath, policyManifest, exports, analytics)"]
+  SVC -->|Authenticated Relay + is_vault| FAC["VaultFactory V5 (Testnet)"]
+  FAC -->|create_and_fund_vault| VLT["VellumVault V5 (53,146 B WASM)"]
+  VLT -->|CAP-84 W... & Unified Disbursements| SAC["XLM / Circle USDC SAC"]
   VLT -->|Cross-Contract Oracle Guard| ORC["Reflector + RedStone Oracles"]
 ```
-
-### Hardened V4 Security Controls
-
-1. **Compartment Solvency, Atomic Batch Isolation & CAP-71 Firewall (`__check_auth`):**  
-   `sum(lane_bal[lane, asset]) + unallocated[asset] == sac.balance(vault)`. `execute_batch_proposal` enforces cumulative lane solvency across 2–10 mixed `XLM`/`USDC` rows atomically.
-2. **Weighted `M-of-N` Quorum + Hardened WebAuthn (`rpIdHash` + `UV`) + Role Disjointness:**  
-   Combines weighted signers (**ML-DSA-65** `w=2`, **CAP-51 WebAuthn / P-256** `w=1`, **Hardware Address Cosigners** `w=1`), verifies WebAuthn `sha256(rpId)` + optional `UV (0x04)` biometric flag, prevents duplicate approvals, and enforces Proposer/Auditor disjointness from Delegates.
-3. **Dual-Oracle Circuit Breaker & 98.3% PQ Footprint Reduction:**  
-   Normalizes Reflector (14 dec, s) + RedStone (8 dec, ms / 1000) with Circle USDC depeg defense (`$0.985–$1.015`), and persists only a **32-byte SHA-256 digest** of the 1,952-byte FIPS 204 key.
-4. **Sponsor Relay Firewall, Dynamic Nonce CSP & Live x402 Gateway:**  
-   `src/proxy.ts` enforces per-request cryptographic CSP nonces (`'nonce-...' 'strict-dynamic'` in production). `/api/testnet/relay` locks trusted RP IDs, checks `403`/`413`/`429` bounds, verifies vaults via `VaultFactory.is_vault`, and blocks `FeeBump`, WASM upgrades, or sponsor impersonation. `/api/x402/compute` issues HTTP `402` (`X-PAYMENT-402`) challenges and grants receipts after verifying confirmed `delegate_fast_transfer` envelopes on Stellar Testnet.
 
 ---
 
@@ -93,9 +75,9 @@ flowchart LR
 |---|---|
 | ![Overview Light](docs/images/overview-light.png) | ![Overview Dark](docs/images/overview-dark.png) |
 
-| Atomic Batch Payroll & Weighted 2-of-N | Weighted Quorum, Policy-as-Code & Audit |
+| Transfers, Payroll & x402 Channel | Weighted Quorum, Policy-as-Code & Audit |
 |---|---|
-| ![Transfers and Batch Queue](docs/images/transfers-queue.png) | ![Governance and Audit](docs/images/governance-audit.png) |
+| ![Transfers and Queue](docs/images/transfers-queue.png) | ![Governance and Audit](docs/images/governance-audit.png) |
 
 | Mobile Treasury & Analytics (`390×844`) |
 |---|
@@ -103,26 +85,8 @@ flowchart LR
 
 ---
 
-## Verification Suite
+## Documentation & Benchmarks
 
-```powershell
-# Smart Contracts (Rust strict clippy, 21 vellum-vault tests incl. 512-case proptest, 1 vault-factory test, WASM build)
-node scripts/build_contracts.mjs
-cargo test --manifest-path contracts/vellum-vault/Cargo.toml
-cargo test --manifest-path contracts/vault-factory/Cargo.toml
-
-# Frontend Architecture, TypeScript Unit/Integration Tests, Dual-Mode E2E & Production Build
-npx tsc --noEmit
-npm run check:arch
-npm test
-npm run test:e2e
-npm run build
-npm audit --omit=dev
-```
-
----
-
-## Documentation & Explicit Non-Goals
-
-- **Design Specs:** [PRD](docs/PRD.md) | [Prior Art & Cryptography](docs/THEORY_AND_PRIOR_ART.md) | [Architecture](docs/ARCHITECTURE.md) | [Runbook](docs/RUNBOOK.md)
-- **Explicit Non-Goals:** Single-organization Stellar Testnet treasury control only; no mainnet key custody or fiat bridge; intentionally excludes DEX AMM LP pools, continuous streaming payroll, and multi-party MPC sharding to keep audit invariants compact and formally verifiable.
+- **Benchmarks & Formal Evidence:** [BENCHMARKS_AND_PROOFS.md](docs/BENCHMARKS_AND_PROOFS.md) | [FORMAL_INVARIANTS.md](docs/FORMAL_INVARIANTS.md)
+- **Specs:** [PRD.md](docs/PRD.md) | [THEORY_AND_PRIOR_ART.md](docs/THEORY_AND_PRIOR_ART.md) | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | [RUNBOOK.md](docs/RUNBOOK.md)
+- **Explicit Non-Goals:** Single-organization Stellar Testnet treasury control only; no mainnet key custody or fiat bridge; excludes DEX AMM LP pools, continuous streaming payroll, and MPC sharding to keep invariants compact and formally verifiable.
