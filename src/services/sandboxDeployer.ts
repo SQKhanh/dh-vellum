@@ -138,6 +138,16 @@ export async function deployIsolatedSandboxServer(
     strictDualOracle: false,
   });
 
+  const x402Merchant = deployment.showcaseLanes?.[2]?.recipients?.[0];
+  const lane103Recipients = [body.vendor1PublicKey, body.vendor2PublicKey];
+  if (
+    x402Merchant &&
+    StrKey.isValidEd25519PublicKey(x402Merchant) &&
+    !lane103Recipients.includes(x402Merchant)
+  ) {
+    lane103Recipients.push(x402Merchant);
+  }
+
   const lanes = xdr.ScVal.scvVec([
     laneInitToScVal(
       { laneId: 101, label: "Engineering", delegate: body.delegate1PublicKey, singleTxCapUsdCents: 1000, dailyCapUsdCents: 3000, maxTxPerDay: 5, expiresAtLedger: expiry, autoTrip: true, frozen: false },
@@ -149,7 +159,7 @@ export async function deployIsolatedSandboxServer(
     ),
     laneInitToScVal(
       { laneId: 103, label: "AI Compute", delegate: body.delegate2PublicKey, singleTxCapUsdCents: 5000, dailyCapUsdCents: 25000, maxTxPerDay: 10, expiresAtLedger: expiry, autoTrip: true, frozen: false },
-      [body.vendor1PublicKey, body.vendor2PublicKey],
+      lane103Recipients,
     ),
   ]);
 

@@ -6,6 +6,7 @@ import { Address, Contract, Operation, nativeToScVal, xdr } from "@stellar/stell
 
 const VELLUM_CONTEXT = new TextEncoder().encode("vellum:v1");
 const VELLUM_GOV_DOMAIN = new TextEncoder().encode("vellum:gov:v1");
+const ALLOWED_EMERGENCY_ACTIONS = new Set(["GlobalFreeze", "UnfreezeLane"]);
 
 function canonicalRecoveryPayload(b) {
   return JSON.stringify({
@@ -50,8 +51,11 @@ function u32Be(v) {
 }
 
 function buildEmergencyActionScVal(actionName, laneId) {
+  if (!ALLOWED_EMERGENCY_ACTIONS.has(actionName)) {
+    throw new Error(`Unsupported emergency action: ${actionName}. Expected GlobalFreeze or UnfreezeLane.`);
+  }
   if (actionName === "UnfreezeLane") {
-    if (!Number.isInteger(laneId) || laneId <= 0) {
+    if (!Number.isSafeInteger(laneId) || laneId <= 0) {
       throw new Error("--lane <positive integer> is required for --action UnfreezeLane");
     }
     return xdr.ScVal.scvVec([
@@ -207,6 +211,17 @@ function buildSelfTestBundle() {
   return JSON.stringify({ ...base, sha256PayloadChecksum: checksum });
 }
 
+function parsePositiveUint(raw, flagName, max = 0xffff_ffff) {
+  if (!raw || !/^\d+$/.test(raw)) {
+    throw new Error(`Invalid ${flagName} "${raw ?? ""}". Expected positive integer.`);
+  }
+  const parsed = Number(raw);
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > max) {
+    throw new Error(`Out-of-range ${flagName} ${raw}. Must be between 1 and ${max}.`);
+  }
+  return parsed;
+}
+
 function main() {
   const args = process.argv.slice(2);
   const selfTest = args.includes("--self-test");
@@ -216,13 +231,28 @@ function main() {
   const laneIdx = args.indexOf("--lane");
   const expIdx = args.indexOf("--expiry-ledger");
 
-  const emergencyOpts = buildXdr
-    ? {
-        action: actionIdx >= 0 && args[actionIdx + 1] ? args[actionIdx + 1] : "GlobalFreeze",
-        lane: laneIdx >= 0 && args[laneIdx + 1] ? Number(args[laneIdx + 1]) : 101,
-        expiryLedger: expIdx >= 0 && args[expIdx + 1] ? Number(args[expIdx + 1]) : 9_999_999,
+  let emergencyOpts = null;
+  if (buildXdr) {
+    let action = "GlobalFreeze";
+    if (actionIdx >= 0) {
+      const candidate = args[actionIdx + 1];
+      if (!candidate || candidate.startsWith("--") || !ALLOWED_EMERGENCY_ACTIONS.has(candidate)) {
+        throw new Error(
+          `Invalid --action "${candidate ?? ""}". Allowed actions: GlobalFreeze, UnfreezeLane`,
+        );
       }
-    : null;
+      action = candidate;
+    }
+    const lane =
+      laneIdx >= 0
+        ? parsePositiveUint(args[laneIdx + 1], "--lane")
+        : 101;
+    const expiryLedger =
+      expIdx >= 0
+        ? parsePositiveUint(args[expIdx + 1], "--expiry-ledger", 0xffff_ffff)
+        : 9_999_999;
+    emergencyOpts = { action, lane, expiryLedger };
+  }
 
   const raw = selfTest
     ? buildSelfTestBundle()

@@ -244,7 +244,23 @@ async function verifyHttpAndSecurityHeaders(modeTag) {
   if (x402Res.status !== 402 || !(x402Res.headers.get("x-payment-402") || "").startsWith("stellar:testnet/")) {
     throw new Error(`${modeTag} /api/x402/compute did not emit HTTP 402 challenge cleanly`);
   }
-  console.log(`[PASS security] ${modeTag}: Proxy CSP nonce, prefetch Vary, /api/health, and HTTP 402 verified`);
+  const typeConfRes = await fetch(`${BASE_URL}/api/x402/compute`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ txHash: 123 }),
+  });
+  if (typeConfRes.status !== 400) {
+    throw new Error(`${modeTag} /api/x402/compute type confusion returned ${typeConfRes.status}, expected 400`);
+  }
+  const recOverrideRes = await fetch(`${BASE_URL}/api/x402/compute`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ recipient: "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF" }),
+  });
+  if (recOverrideRes.status !== 403) {
+    throw new Error(`${modeTag} /api/x402/compute recipient override returned ${recOverrideRes.status}, expected 403`);
+  }
+  console.log(`[PASS security] ${modeTag}: Proxy CSP nonce, prefetch Vary, /api/health, HTTP 402, 400 type guard & 403 pin verified`);
 }
 
 async function verifyShowcaseUiAndFixes(page, modeTag, captureScreenshots) {

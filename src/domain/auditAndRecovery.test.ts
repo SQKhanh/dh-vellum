@@ -8,6 +8,12 @@ import { buildErpAccountingCsv } from "./erpExport";
 import { explorerContractUrl, explorerTxUrl } from "./links";
 import { buildRecoveryPayloadObject, canonicalRecoveryPayload } from "./recoveryKit";
 import { makeMockLane, makeMockVaultState } from "./testFixtures";
+import {
+  VENDOR_TAGS_STORAGE_KEY,
+  computeTreasuryAnalytics,
+  loadVendorTagsFromStorage,
+  type VendorTag,
+} from "./treasuryAnalytics";
 
 describe("canonicalInvoiceString determinism", () => {
   it("trims whitespace across all invoice fields identically", () => {
@@ -185,5 +191,31 @@ describe("buildErpAccountingCsv double-entry journal ([MINOR-7])", () => {
     }
     expect(debitCents).toBeGreaterThan(0);
     expect(debitCents).toBe(creditCents);
+  });
+});
+
+describe("loadVendorTagsFromStorage malformed JSON firewall ([LOW-2])", () => {
+  it("ignores null, array, invalid JSON, and malformed entry objects without throwing", () => {
+    const store = new Map<string, string>();
+    const prevWin = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+      },
+    };
+    try {
+      for (const bad of ["null", "[]", "{broken", JSON.stringify({ G1: { name: { bad: 1 }, category: "AI API" }, G2: { name: "Ok", category: "EvilCat" } })]) {
+        store.set(VENDOR_TAGS_STORAGE_KEY, bad);
+        expect(loadVendorTagsFromStorage()).toEqual({});
+      }
+      store.set(VENDOR_TAGS_STORAGE_KEY, JSON.stringify({ G3: { name: "Anthropic", category: "AI API" } }));
+      expect(loadVendorTagsFromStorage()).toEqual({ G3: { name: "Anthropic", category: "AI API" } });
+    } finally {
+      (globalThis as { window?: unknown }).window = prevWin;
+    }
+
+    const v = makeMockVaultState();
+    const a = computeTreasuryAnalytics(v, { [v.lanes[0].allowedRecipients[0]]: { name: 99, category: "Invalid" } } as unknown as Record<string, VendorTag>);
+    expect(a.vendors[0].label).toContain("Verified Partner");
   });
 });

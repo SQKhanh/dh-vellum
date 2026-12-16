@@ -59,12 +59,30 @@ function estimateUsdCents(
 
 export const VENDOR_TAGS_STORAGE_KEY = "vellum:vendor-tags:v1";
 export const VENDOR_TAGS_EVENT = "vellum:vendor-tags-changed";
+const VALID_VENDOR_CATEGORIES = new Set<VendorCategory>([
+  "AI API",
+  "Cloud",
+  "Payroll",
+  "Security",
+  "Treasury",
+]);
 
 export function loadVendorTagsFromStorage(): Record<string, VendorTag> {
   if (typeof window === "undefined") return {};
   try {
     const raw = window.localStorage.getItem(VENDOR_TAGS_STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as Record<string, VendorTag>) : {};
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const safe: Record<string, VendorTag> = Object.create(null);
+    for (const [addr, val] of Object.entries(parsed)) {
+      if (!addr || !val || typeof val !== "object" || Array.isArray(val)) continue;
+      const rec = val as Record<string, unknown>;
+      if (typeof rec.name !== "string" || typeof rec.category !== "string") continue;
+      if (!VALID_VENDOR_CATEGORIES.has(rec.category as VendorCategory)) continue;
+      safe[addr] = { name: rec.name.slice(0, 80), category: rec.category as VendorCategory };
+    }
+    return safe;
   } catch {
     return {};
   }
@@ -152,7 +170,14 @@ export function computeTreasuryAnalytics(
       if (!existing.lanes.includes(laneId)) existing.lanes.push(laneId);
       return existing;
     }
-    const tag = customTags[addr];
+    const rawTag = Object.hasOwn(customTags, addr) ? customTags[addr] : undefined;
+    const tag =
+      rawTag &&
+      typeof rawTag === "object" &&
+      typeof rawTag.name === "string" &&
+      VALID_VENDOR_CATEGORIES.has(rawTag.category)
+        ? rawTag
+        : undefined;
     const defaultCats: VendorCategory[] = ["AI API", "Cloud", "Security", "Payroll"];
     const entry: VendorSpendSummary = {
       address: addr,

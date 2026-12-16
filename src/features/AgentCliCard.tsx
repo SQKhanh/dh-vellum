@@ -51,7 +51,7 @@ export function AgentCliCard({
       const res = await fetch("/api/x402/compute", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ vaultId, laneId, assetCode, recipient }),
+        body: JSON.stringify({ vaultId, assetCode }),
       });
       const data = await res.json();
       setProbeResult({
