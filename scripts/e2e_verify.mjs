@@ -115,8 +115,37 @@ async function runMode(isProd) {
     await page.locator("svg[aria-label='Cashflow Inflow and Outflow SVG']").waitFor();
     await page.locator("svg[aria-label='XLM Cross-Oracle Spread Gauge SVG']").waitFor();
     await page.locator("svg[aria-label='Circle USDC Peg Corridor SVG']").waitFor();
+    await page.locator("svg[aria-label='Runway Fan Chart SVG']").waitFor();
+    await page.locator("button:has-text('Trace (')").click();
+    await page.locator("text=Glass-Box Cashflow Source Provenance").waitFor();
+    await page.locator("button[aria-label='Close traceability drawer']").click();
     await auditLayout(page, "Desktop-Light");
     if (isProd) await page.screenshot({ path: path.join(IMG_DIR, "overview-light.png"), fullPage: true });
+
+    // Verify Wave 1 Command Palette, Consolidated Strip, Mainnet Read-Only Inspect, and 3-Step Org Wizard
+    await page.locator("button:has-text('Consolidated (')").click();
+    await page.locator("text=Consolidated NAV").waitFor();
+    await page.locator("button:has-text('Mainnet Inspect')").click();
+    await page.locator("text=Mainnet Read-Only Inspect Active").waitFor();
+    assert.equal(await page.locator("button:has-text('Launch Isolated Sandbox Vault')").isDisabled(), true);
+    await page.locator("button:has-text('Testnet Live')").click();
+    await page.locator("button:has-text('New Org Vault')").click();
+    await page.locator("text=Deploy Isolated Organization Treasury (Step 1 / 3)").waitFor();
+    await page.locator("button:has-text('Next Step')").click();
+    await page.locator("text=Deploy Isolated Organization Treasury (Step 2 / 3)").waitFor();
+    await page.locator("button:has-text('Next Step')").click();
+    await page.locator("text=Lane #101 Label").waitFor();
+    await page.locator("button[aria-label='Close wizard']").click();
+    await page.locator("button[aria-label='Open Command Palette']").click();
+    await page.locator("input[aria-label='Command palette query']").fill("xlm -30%");
+    await page.locator("text=Macro Stress XLM -30%").waitFor();
+    await page.keyboard.press("Enter");
+    await page.locator("button[aria-label='Open Command Palette']").click();
+    await page.locator("input[aria-label='Command palette query']").fill("pay 25 usdc");
+    await page.locator("text=Prefill Transfer: 25 USDC").waitFor();
+    await page.keyboard.press("Enter");
+    await page.locator("text=Execute Payment or Queue Disbursement").waitFor();
+    await page.locator("nav[aria-label='Workspace Tabs'] button:has-text('Overview')").click();
 
     await page.locator("button[aria-label='Toggle Light or Dark theme']").click();
     await page.waitForFunction(() => document.documentElement.classList.contains("dark"));
@@ -145,6 +174,12 @@ async function runMode(isProd) {
       if (isProd && tab === "Overview") await page.screenshot({ path: path.join(IMG_DIR, "mobile-overview.png"), fullPage: true });
     }
     await page.locator("nav[aria-label='Workspace Tabs'] button:has-text('Overview')").click();
+    await page.locator("button[aria-label='Open Command Palette']").click();
+    await auditLayout(page, "Mobile-390x844-CommandPalette");
+    await page.locator("button[aria-label='Close command palette']").click();
+    await page.locator("button:has-text('New Org Vault')").click();
+    await auditLayout(page, "Mobile-390x844-OrgWizard");
+    await page.locator("button[aria-label='Close wizard']").click();
 
     const navPromise = page.waitForURL("**/methodology");
     await page.locator("a:has-text('Methodology')").click();

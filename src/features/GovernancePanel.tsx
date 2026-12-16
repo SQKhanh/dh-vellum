@@ -15,14 +15,14 @@ import { QuorumSignerPanel } from "./QuorumSignerPanel";
 import { Panel, StatusLabel } from "./shared/StatusHelpers";
 
 export function GovernancePanel({
-  vault, signers, activeRole, onRefresh, onSignersUpdated, onToast,
+  vault, signers, activeRole, readOnlyInspect = false, onRefresh, onSignersUpdated, onToast,
 }: {
-  vault: VaultState; signers: SandboxSignerSet | null; activeRole: ActiveRole;
+  vault: VaultState; signers: SandboxSignerSet | null; activeRole: ActiveRole; readOnlyInspect?: boolean;
   onRefresh: () => Promise<void>; onSignersUpdated: (s: SandboxSignerSet) => void;
   onToast: (msg: string, tone: "ok" | "error") => void;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
-  const canCfoWrite = Boolean(signers && !vault.isShowcase && activeRole === "cfo");
+  const canCfoWrite = !readOnlyInspect && Boolean(signers && !vault.isShowcase && activeRole === "cfo");
 
   const handleGovern = async (action: GovActionInput, label: string, key = "gov") => {
     if (!signers) return;
@@ -58,7 +58,7 @@ export function GovernancePanel({
         subtitle={`Governance Nonce #${vault.govNonce} · Last TTL Bump Ledger #${vault.lastTtlBumpLedger.toLocaleString()}`}
         right={
           <div className="flex flex-wrap gap-2">
-            <button type="button" disabled={vault.isShowcase || busy !== null} onClick={() => void handleBumpTtl()} className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 text-xs font-medium disabled:opacity-45">
+            <button type="button" disabled={readOnlyInspect || vault.isShowcase || busy !== null} onClick={() => void handleBumpTtl()} className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 text-xs font-medium disabled:opacity-45">
               <Sparkles className="h-3.5 w-3.5" /><span>{busy === "ttl" ? "Extending..." : "Extend Ledger TTLs"}</span>
             </button>
             <button type="button" disabled={!canCfoWrite || busy !== null} onClick={() => void handleGovern({ type: "SetGlobalFreeze", frozen: !vault.config.globalFrozen }, vault.config.globalFrozen ? "Resumed Vault Operations" : "Activated Global Emergency Pause", "freeze")} className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 text-xs font-medium disabled:opacity-45">

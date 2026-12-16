@@ -1,0 +1,60 @@
+"use client";
+
+import { ArrowRight, CheckCircle2, Inbox } from "lucide-react";
+import { deriveActionInboxItems, type InboxRole } from "@/domain/actionInbox";
+import type { VaultState } from "@/domain/types";
+import type { AppTab } from "./CommandHeader";
+import { Panel, StatusLabel } from "./shared/StatusHelpers";
+
+export function ActionInboxCard({
+  vault, activeRole, onJump,
+}: {
+  vault: VaultState; activeRole: InboxRole; onJump: (tab: AppTab) => void;
+}) {
+  const items = deriveActionInboxItems(vault, activeRole);
+  const roleLabel = activeRole === "cfo" ? "CFO" : activeRole === "proposer" ? "Proposer" : activeRole === "delegate" ? "Delegate" : "Auditor";
+
+  return (
+    <Panel
+      title={`Executive Action Inbox (${roleLabel} View)`}
+      subtitle="Role-filtered urgent governance queues, timelock expiries, lane caps & rent alerts."
+      right={
+        <span className="inline-flex items-center gap-1.5 text-xs font-medium" style={{ color: items.length > 0 ? "var(--accent-warn)" : "var(--accent-ok)" }}>
+          <Inbox className="h-3.5 w-3.5" />
+          <span>{items.length} Action(s)</span>
+        </span>
+      }
+    >
+      {items.length === 0 ? (
+        <div className="subtle-panel p-3.5 flex items-center gap-2 text-xs" style={{ color: "var(--accent-ok)" }}>
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>All operational limits, disbursements, and TTL buffers are nominal for the {roleLabel} role.</span>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {items.slice(0, 5).map((item) => (
+            <div key={item.id} className="subtle-panel px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <StatusLabel
+                    tone={item.severity === "critical" ? "danger" : item.severity === "warn" ? "warn" : "ok"}
+                    text={item.severity.toUpperCase()}
+                  />
+                  <span className="font-semibold text-sm">{item.title}</span>
+                </div>
+                <p style={{ color: "var(--ink-secondary)" }}>{item.detail}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onJump(item.targetTab)}
+                className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 font-medium shrink-0"
+              >
+                <span>{item.ctaLabel}</span><ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </Panel>
+  );
+}

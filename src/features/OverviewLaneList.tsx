@@ -12,7 +12,7 @@ export function OverviewLaneList({ vault, onOpenTab }: { vault: VaultState; onOp
       subtitle="Each W... address routes deposits cleanly into a segregated department ledger on 1 contract instance."
       right={<button type="button" onClick={() => onOpenTab("subaccounts")} className="btn-secondary min-h-[44px] px-3 text-xs font-medium">Manage Sub-Accounts</button>}
     >
-      <div className="grid gap-3 md:grid-cols-3">
+      <div className="grid gap-3 md:grid-cols-[1.15fr_1fr_1fr]">
         {vault.lanes.map((l) => {
           const pct = l.dailyCapUsdCents > 0 ? Math.min(100, Math.round((l.dailySpentUsdCents / l.dailyCapUsdCents) * 100)) : 0;
           return (
@@ -29,8 +29,8 @@ export function OverviewLaneList({ vault, onOpenTab }: { vault: VaultState; onOp
                   <span>Daily Spend</span>
                   <span className="num-tabular">{formatUsdCents(l.dailySpentUsdCents)} / {formatUsdCents(l.dailyCapUsdCents)}</span>
                 </div>
-                <div className="h-1.5 rounded-full overflow-hidden" style={{ background: "var(--border-hairline)" }}>
-                  <div className="h-full rounded-full" style={{ width: `${pct}%`, background: pct > 85 ? "var(--accent-warn)" : "var(--accent-primary)" }} />
+                <div className="h-1.5 rounded-sm overflow-hidden" style={{ background: "var(--border-hairline)" }}>
+                  <div className="h-full rounded-sm" style={{ width: `${pct}%`, background: pct > 85 ? "var(--accent-warn)" : "var(--accent-primary)" }} />
                 </div>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">

@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { BookOpen, FlaskConical, HelpCircle, Moon, RefreshCw, Shield, Sun, Wallet } from "lucide-react";
+import { BookOpen, FlaskConical, HelpCircle, Moon, RefreshCw, Search, Shield, Sun, Wallet } from "lucide-react";
+import type { NetworkId } from "@/domain/storageAdapter";
 import { shortenAddr } from "@/domain/policyMath";
 import type { VaultState } from "@/domain/types";
 import { useTheme } from "./shared/ThemeProvider";
@@ -23,16 +24,17 @@ const ROLES: Array<{ id: ActiveRole; label: string }> = [
 ];
 
 export function CommandHeader({
-  vault, showcaseId, sandboxId, isSandboxMode, activeTab, activeRole,
+  vault, network, showcaseId, sandboxId, isSandboxMode, activeTab, activeRole,
   freighterAddr, deploying, refreshing, tourOpen,
-  onSelectTab, onSelectRole, onSwitchVault, onDeploySandbox, onConnectFreighter, onRefresh, onToggleTour,
+  onSelectTab, onSelectRole, onSwitchVault, onDeploySandbox, onConnectFreighter, onRefresh, onToggleTour, onOpenCommandPalette,
 }: {
-  vault: VaultState; showcaseId: string; sandboxId: string | null; isSandboxMode: boolean;
+  vault: VaultState; network?: NetworkId; showcaseId: string; sandboxId: string | null; isSandboxMode: boolean;
   activeTab: AppTab; activeRole: ActiveRole; freighterAddr: string | null; deploying: boolean; refreshing: boolean; tourOpen: boolean;
   onSelectTab: (t: AppTab) => void; onSelectRole: (r: ActiveRole) => void;
-  onSwitchVault: (id: string) => void; onDeploySandbox: () => void; onConnectFreighter: () => void; onRefresh: () => void; onToggleTour: () => void;
+  onSwitchVault: (id: string) => void; onDeploySandbox: () => void; onConnectFreighter: () => void; onRefresh: () => void; onToggleTour: () => void; onOpenCommandPalette: () => void;
 }) {
   const { theme, toggleTheme } = useTheme();
+  const isMainnet = network === "mainnet";
   return (
     <header className="surface-panel p-4 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -42,8 +44,8 @@ export function CommandHeader({
           </div>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-lg font-bold tracking-tight">Vellum Treasury OS</h1>
-              <span className="pill">Protocol {vault.ledger.protocolVersion} · Testnet</span>
+              <h1 className="text-2xl font-bold tracking-tight">Vellum Treasury OS</h1>
+              <span className="pill">Protocol {vault.ledger.protocolVersion} · {isMainnet ? "Mainnet Inspect" : "Testnet"}</span>
               <span className="pill">{isSandboxMode ? "Isolated Sandbox" : "Showcase Vault"}</span>
             </div>
             <p className="text-xs code-addr" style={{ color: "var(--ink-secondary)" }}>
@@ -53,16 +55,19 @@ export function CommandHeader({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={onToggleTour} className={`inline-flex min-h-[44px] items-center gap-1 px-3 text-xs font-medium ${tourOpen ? "btn-primary" : "btn-secondary"}`}>
+          <button type="button" onClick={onOpenCommandPalette} className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 text-xs font-semibold" style={{ borderColor: "var(--border-strong)" }} aria-label="Open Command Palette">
+            <Search className="h-3.5 w-3.5" /><span>⌘K</span>
+          </button>
+          <button type="button" onClick={onToggleTour} className={`inline-flex min-h-[44px] items-center gap-1 px-3 text-xs font-semibold ${tourOpen ? "btn-primary" : "btn-secondary"}`} style={tourOpen ? undefined : { borderColor: "var(--border-strong)" }}>
             <HelpCircle className="h-4 w-4" /><span>? Tour</span>
           </button>
           <Link href="/methodology" className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 text-xs font-medium">
             <BookOpen className="h-4 w-4" /><span>Methodology</span>
           </Link>
-          <button type="button" onClick={onConnectFreighter} className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 text-xs font-medium">
+          <button type="button" disabled={isMainnet} onClick={onConnectFreighter} className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 text-xs font-medium disabled:opacity-45">
             <Wallet className="h-4 w-4" /><span>{freighterAddr ? shortenAddr(freighterAddr, 4, 4) : "Connect Freighter"}</span>
           </button>
-          <button type="button" disabled={deploying} onClick={onDeploySandbox} className="btn-primary inline-flex min-h-[44px] items-center gap-1.5 px-3.5 text-xs font-medium disabled:opacity-50">
+          <button type="button" disabled={deploying || isMainnet} onClick={onDeploySandbox} className="btn-primary inline-flex min-h-[44px] items-center gap-1.5 px-3.5 text-xs font-medium disabled:opacity-50">
             <FlaskConical className="h-4 w-4" /><span>{deploying ? "Deploying Sandbox..." : "Launch Isolated Sandbox Vault"}</span>
           </button>
           {sandboxId && (
@@ -82,7 +87,7 @@ export function CommandHeader({
       <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3" style={{ borderColor: "var(--border-hairline)" }}>
         <nav aria-label="Workspace Tabs" className="flex flex-wrap gap-1.5">
           {TABS.map((t) => (
-            <button key={t.id} type="button" onClick={() => onSelectTab(t.id)} className={`min-h-[44px] rounded-md px-3.5 text-xs font-semibold transition ${activeTab === t.id ? "btn-primary" : "btn-secondary"}`}>
+            <button key={t.id} type="button" onClick={() => onSelectTab(t.id)} style={{ transition: "none" }} className={`min-h-[44px] rounded-md px-3.5 text-xs font-semibold ${activeTab === t.id ? "btn-primary" : "btn-secondary"}`}>
               {t.label}
             </button>
           ))}
@@ -90,7 +95,7 @@ export function CommandHeader({
 
         <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Active Role Selector">
           {ROLES.map((r) => (
-            <button key={r.id} type="button" onClick={() => onSelectRole(r.id)} className={`min-h-[44px] rounded-md px-2.5 text-xs font-medium ${activeRole === r.id ? "btn-primary" : "btn-secondary opacity-85"}`}>
+            <button key={r.id} type="button" onClick={() => onSelectRole(r.id)} style={{ transition: "none" }} className={`min-h-[44px] rounded-md px-2.5 text-xs font-medium ${activeRole === r.id ? "btn-primary" : "btn-secondary opacity-85"}`}>
               {r.label}
             </button>
           ))}

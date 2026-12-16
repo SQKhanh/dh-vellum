@@ -74,16 +74,16 @@ export function BatchPayrollCard({
           const allow = vault.lanes.find((l) => l.laneId === row.laneId)?.allowedRecipients ?? [];
           return (
             <div key={i} className="subtle-panel grid gap-2 p-3 sm:grid-cols-12 items-center">
-              <select value={row.laneId} onChange={(e) => update(i, { laneId: Number(e.target.value) })} aria-label={`Row ${i + 1} Lane`} className="field-input min-h-[44px] px-2.5 sm:col-span-4">
+              <select value={row.laneId} onChange={(e) => update(i, { laneId: Number(e.target.value) })} aria-label={`Row ${i + 1} Lane`} className="field-input min-h-[44px] min-w-0 px-2 sm:col-span-3">
                 {vault.lanes.map((l) => <option key={l.laneId} value={l.laneId}>#{l.laneId} {l.label}</option>)}
               </select>
-              <select value={row.assetCode} onChange={(e) => update(i, { assetCode: e.target.value as AssetCode })} aria-label={`Row ${i + 1} Asset`} className="field-input min-h-[44px] px-2 sm:col-span-2">
+              <select value={row.assetCode} onChange={(e) => update(i, { assetCode: e.target.value as AssetCode })} aria-label={`Row ${i + 1} Asset`} className="field-input min-h-[44px] min-w-0 px-2 sm:col-span-2">
                 <option value="XLM">XLM</option>
                 <option value="USDC">USDC</option>
               </select>
-              <input value={row.to} onChange={(e) => update(i, { to: e.target.value.trim() })} list={`batch-allow-${row.laneId}`} aria-label={`Row ${i + 1} Recipient`} className="field-input code-addr min-h-[44px] px-2.5 sm:col-span-3" placeholder="Allowlisted G..." />
+              <input value={row.to} onChange={(e) => update(i, { to: e.target.value.trim() })} list={`batch-allow-${row.laneId}`} aria-label={`Row ${i + 1} Recipient`} className="field-input code-addr min-h-[44px] min-w-0 px-2.5 sm:col-span-4" placeholder="Allowlisted G..." />
               <datalist id={`batch-allow-${row.laneId}`}>{allow.map((a) => <option key={a} value={a} />)}</datalist>
-              <input value={row.amountStr} onChange={(e) => update(i, { amountStr: e.target.value })} aria-label={`Row ${i + 1} Amount`} className="field-input num-tabular min-h-[44px] px-2 sm:col-span-2" />
+              <input value={row.amountStr} onChange={(e) => update(i, { amountStr: e.target.value })} aria-label={`Row ${i + 1} Amount`} className="field-input num-tabular min-h-[44px] min-w-0 px-2 sm:col-span-2" />
               <button type="button" disabled={rows.length <= 2} onClick={() => onChangeRows(rows.filter((_, idx) => idx !== i))} aria-label={`Remove row ${i + 1}`} className="btn-secondary inline-flex min-h-[44px] items-center justify-center sm:col-span-1 disabled:opacity-40">
                 <Trash2 className="h-3.5 w-3.5" />
               </button>

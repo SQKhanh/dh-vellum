@@ -31,16 +31,29 @@ export function saveSandboxSigners(set: SandboxSignerSet): void {
   if (typeof window !== "undefined") window.localStorage.setItem(`${SB_KEY}${set.vaultId}`, JSON.stringify(set));
 }
 
-export async function launchIsolatedSandboxVault() {
+export interface LaunchSandboxOptions {
+  customPqPkHashHex?: string;
+  customPasskeyPkHex?: string;
+  quorumThreshold?: number;
+  timelockSecs?: number;
+  pqOnlyUsdCents?: number;
+  laneSpecs?: Array<{ label: string; singleTxCapUsdCents: number; dailyCapUsdCents: number; maxTxPerDay: number }>;
+}
+
+export async function launchIsolatedSandboxVault(opts?: LaunchSandboxOptions) {
   const [cfoPq, cfoPasskey] = await Promise.all([generateMlDsa65Bundle(), generatePasskeyP256()]);
   const [cosignerKp, proposerKp, delegate1Kp, delegate2Kp, auditorKp, depositorKp, vendor1Kp, vendor2Kp] = Array.from({ length: 8 }, () => Keypair.random());
+  const pqHash = opts?.customPqPkHashHex && /^[0-9a-fA-F]{64}$/.test(opts.customPqPkHashHex) ? opts.customPqPkHashHex : cfoPq.pkHashHex;
+  const passkeyHex = opts?.customPasskeyPkHex && /^04[0-9a-fA-F]{128}$/.test(opts.customPasskeyPkHex) ? opts.customPasskeyPkHex : cfoPasskey.publicKeyHex;
   const res = await fetch("/api/testnet/deploy-sandbox", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      cfoPqPkHashHex: cfoPq.pkHashHex, cfoPasskeyPkHex: cfoPasskey.publicKeyHex,
+      cfoPqPkHashHex: pqHash, cfoPasskeyPkHex: passkeyHex,
       proposerPublicKey: proposerKp.publicKey(), delegate1PublicKey: delegate1Kp.publicKey(), delegate2PublicKey: delegate2Kp.publicKey(),
       auditorPublicKey: auditorKp.publicKey(), depositorPublicKey: depositorKp.publicKey(), cosignerPublicKey: cosignerKp.publicKey(),
       vendor1PublicKey: vendor1Kp.publicKey(), vendor2PublicKey: vendor2Kp.publicKey(),
+      quorumThreshold: opts?.quorumThreshold, timelockSecs: opts?.timelockSecs,
+      pqOnlyUsdCents: opts?.pqOnlyUsdCents, laneSpecs: opts?.laneSpecs,
     }),
   });
   const data = (await res.json()) as { ok?: boolean; error?: string; vaultId?: string; txHash?: string; seedTxHashes?: string[]; usdcSeeded?: boolean };

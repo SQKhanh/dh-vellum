@@ -1,47 +1,79 @@
-import { Account, Contract, Keypair, Operation, TransactionBuilder, rpc, scValToNative, xdr, Asset } from "@stellar/stellar-sdk";
-import { SIM_READONLY_ACCOUNT, TESTNET_HORIZON_URL, TESTNET_PASSPHRASE, TESTNET_RPC_URL, USDC_ISSUER_TESTNET } from "./constants";
+import { Account, Asset, Contract, Keypair, Operation, TransactionBuilder, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { SIM_READONLY_ACCOUNT, TESTNET_HORIZON_URL, TESTNET_PASSPHRASE, USDC_ISSUER_TESTNET, rpcConfigFor } from "./constants";
 import type { LedgerTelemetry } from "@/domain/types";
 
-let cachedServer: rpc.Server | null = null;
-export const getRpcServer = () => (cachedServer ??= new rpc.Server(TESTNET_RPC_URL));
+const serverPool = new Map<string, rpc.Server>();
+export function getRpcServer(network: "testnet" | "mainnet" = "testnet"): rpc.Server {
+  const { rpcUrl } = rpcConfigFor(network);
+  let srv = serverPool.get(rpcUrl);
+  if (!srv) {
+    srv = new rpc.Server(rpcUrl);
+    serverPool.set(rpcUrl, srv);
+  }
+  return srv;
+}
+
+const TRANSIENT_RX = /429|502|503|504|timeout|econnreset|etimedout|fetch failed|rate limit/i;
+
+export async function withRpcRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
+  let lastErr: unknown;
+  for (let i = 0; i < maxAttempts; i++) {
+    try { return await fn(); } catch (err) {
+      lastErr = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (i >= maxAttempts - 1 || !TRANSIENT_RX.test(msg)) throw err;
+      await new Promise((r) => setTimeout(r, 200 * (i + 1) + Math.floor(Math.random() * 80)));
+    }
+  }
+  throw lastErr;
+}
 
 const dummyAccount = { accountId: () => SIM_READONLY_ACCOUNT, sequenceNumber: () => "0", incrementSequenceNumber: () => {} };
 
-export async function simulateReadOnly<T = unknown>(contractId: string, method: string, ...args: xdr.ScVal[]): Promise<{ ok: true; value: T } | { ok: false; error: string }> {
-  const tx = new TransactionBuilder(dummyAccount, { fee: "100000", networkPassphrase: TESTNET_PASSPHRASE })
+export async function simulateReadOnly<T = unknown>(
+  contractId: string, method: string, ...args: xdr.ScVal[]
+): Promise<{ ok: true; value: T } | { ok: false; error: string }> {
+  return simulateReadOnlyOnNetwork<T>("testnet", contractId, method, ...args);
+}
+
+export async function simulateReadOnlyOnNetwork<T = unknown>(
+  network: "testnet" | "mainnet", contractId: string, method: string, ...args: xdr.ScVal[]
+): Promise<{ ok: true; value: T } | { ok: false; error: string }> {
+  const { passphrase } = rpcConfigFor(network);
+  const tx = new TransactionBuilder(dummyAccount, { fee: "100000", networkPassphrase: passphrase })
     .addOperation(new Contract(contractId).call(method, ...args)).setTimeout(30).build();
-  const sim = await getRpcServer().simulateTransaction(tx);
+  const sim = await withRpcRetry(() => getRpcServer(network).simulateTransaction(tx));
   if (rpc.Api.isSimulationError(sim)) return { ok: false, error: sim.error };
   return sim.result?.retval ? { ok: true, value: scValToNative(sim.result.retval) as T } : { ok: false, error: "Empty return value" };
 }
 
-export async function getLedgerTelemetry(): Promise<LedgerTelemetry> {
-  const server = getRpcServer();
-  const [health, latest] = await Promise.all([server.getHealth(), server.getLatestLedger()]);
+export async function getLedgerTelemetry(network: "testnet" | "mainnet" = "testnet"): Promise<LedgerTelemetry> {
+  const server = getRpcServer(network);
+  const [health, latest] = await withRpcRetry(() => Promise.all([server.getHealth(), server.getLatestLedger()]));
   const hdr = latest.headerXdr as unknown as { scpValue?: { ext?: { signedMsValue?: { closeTimeMs?: bigint | string }; value?: { closeTimeMs?: bigint | string } } } };
   const closeMs = hdr?.scpValue?.ext?.signedMsValue?.closeTimeMs?.toString() ?? hdr?.scpValue?.ext?.value?.closeTimeMs?.toString() ?? String(Number(latest.closeTime) * 1000);
   return { sequence: latest.sequence, closeTimeSec: Number(latest.closeTime), closeTimeMs: closeMs, protocolVersion: Number(latest.protocolVersion), oldestLedger: health.oldestLedger };
 }
 
-export async function fetchLedgerEntriesChunked(keys: xdr.LedgerKey[]): Promise<rpc.Api.LedgerEntryResult[]> {
+export async function fetchLedgerEntriesChunked(keys: xdr.LedgerKey[], network: "testnet" | "mainnet" = "testnet"): Promise<rpc.Api.LedgerEntryResult[]> {
   if (keys.length === 0) return [];
-  const server = getRpcServer();
+  const server = getRpcServer(network);
   const chunks: xdr.LedgerKey[][] = [];
   for (let i = 0; i < keys.length; i += 180) chunks.push(keys.slice(i, i + 180));
-  const res = await Promise.all(chunks.map((c) => server.getLedgerEntries(...c)));
+  const res = await Promise.all(chunks.map((c) => withRpcRetry(() => server.getLedgerEntries(...c))));
   return res.flatMap((r) => r.entries ?? []);
 }
 
-export async function fetchEventsClamped(contractIds: string[], oldestLedger: number, latestLedger: number, lookback = 4000) {
+export async function fetchEventsClamped(contractIds: string[], oldestLedger: number, latestLedger: number, lookback = 4000, network: "testnet" | "mainnet" = "testnet") {
   const safeStart = Math.max(oldestLedger + 2, latestLedger - lookback);
   if (safeStart > latestLedger) return [];
-  const res = await getRpcServer().getEvents({ startLedger: safeStart, filters: [{ type: "contract", contractIds }], limit: 50 });
+  const res = await withRpcRetry(() => getRpcServer(network).getEvents({ startLedger: safeStart, filters: [{ type: "contract", contractIds }], limit: 50 }));
   return res.events ?? [];
 }
 
 export async function fetchHorizonFallbackTxs(accountOrContract: string) {
   try {
-    const res = await fetch(`${TESTNET_HORIZON_URL}/accounts/${accountOrContract}/transactions?limit=15&order=desc`, { cache: "no-store" });
+    const res = await withRpcRetry(() => fetch(`${TESTNET_HORIZON_URL}/accounts/${accountOrContract}/transactions?limit=15&order=desc`, { cache: "no-store" }));
     if (!res.ok) return [];
     const data = (await res.json()) as { _embedded?: { records?: Array<{ hash: string; ledger: number; created_at: string; successful: boolean }> } };
     return (data._embedded?.records ?? []).map((r) => ({ hash: r.hash, ledger: r.ledger, createdAt: r.created_at, successful: r.successful }));

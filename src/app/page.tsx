@@ -1,23 +1,46 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, Info } from "lucide-react";
 import deployment from "@/config/testnet-deployment.json";
-import type { VaultState } from "@/domain/types";
+import type { CommandExecution } from "@/domain/commandEngine";
+import { buildAuditPackCsv, buildErpAccountingCsv } from "@/domain/exports";
+import type { DeficitRebalanceSuggestion, MacroStressInput } from "@/domain/runwayEngine";
+import type { NetworkId, SavedVaultEntity } from "@/domain/storageAdapter";
+import type { AssetCode, VaultState } from "@/domain/types";
 import { CommandHeader, type ActiveRole, type AppTab } from "@/features/CommandHeader";
+import { CommandPaletteModal } from "@/features/CommandPaletteModal";
 import { GovernancePanel } from "@/features/GovernancePanel";
 import { OnboardingWalkthrough } from "@/features/OnboardingWalkthrough";
+import { OrgSetupModal, type OrgWizardDeployPayload } from "@/features/OrgSetupModal";
 import { OverviewPanel } from "@/features/OverviewPanel";
+import { PanelErrorBoundary } from "@/features/shared/PanelErrorBoundary";
+import { useTheme } from "@/features/shared/ThemeProvider";
+import { ShortcutsHelpModal } from "@/features/ShortcutsHelpModal";
 import { SubAccountsPanel } from "@/features/SubAccountsPanel";
 import { TransfersPanel } from "@/features/TransfersPanel";
+import { VaultSwitcherBar } from "@/features/VaultSwitcherBar";
 import { connectFreighterWallet, launchIsolatedSandboxVault, loadSandboxSigners } from "@/services/sandboxClient";
 import type { SandboxSignerSet } from "@/services/txBuilder";
 import { clearVaultCache, loadVaultState } from "@/services/vaultReader";
+import { defaultVaultRegistry } from "@/services/vaultRegistry";
+
+function downloadCsv(filename: string, content: string) {
+  const blob = new Blob([content], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = filename; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 export default function HomePage() {
+  const { toggleTheme } = useTheme();
   const [vaultId, setVaultId] = useState(deployment.showcaseVaultId);
+  const [network, setNetwork] = useState<NetworkId>("testnet");
+  const [entities, setEntities] = useState<SavedVaultEntity[]>([]);
   const [sandboxId, setSandboxId] = useState<string | null>(null);
   const [vault, setVault] = useState<VaultState | null>(null);
+  const [vaultCacheByKey, setVaultCacheByKey] = useState<Record<string, VaultState | null>>({});
   const [signers, setSigners] = useState<SandboxSignerSet | null>(null);
   const [activeTab, setActiveTab] = useState<AppTab>("overview");
   const [activeRole, setActiveRole] = useState<ActiveRole>("cfo");
@@ -26,39 +49,95 @@ export default function HomePage() {
   const [refreshing, setRefreshing] = useState(false);
   const [showBanner, setShowBanner] = useState(true);
   const [tourOpen, setTourOpen] = useState(false);
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [externalMacro, setExternalMacro] = useState<MacroStressInput | null>(null);
+  const [stagedRebalance, setStagedRebalance] = useState<DeficitRebalanceSuggestion | null>(null);
+  const [prefillPay, setPrefillPay] = useState<{ key: number; assetCode: AssetCode; amountStr: string } | null>(null);
   const [toast, setToast] = useState<{ msg: string; tone: "ok" | "error" } | null>(null);
+  const gPressedAt = useRef<number>(0);
 
   const notify = useCallback((msg: string, tone: "ok" | "error") => {
     setToast({ msg, tone });
     setTimeout(() => setToast((cur) => (cur?.msg === msg ? null : cur)), 6500);
   }, []);
 
-  const refresh = useCallback(async (id = vaultId, force = true) => {
+  useEffect(() => {
+    const reg = defaultVaultRegistry();
+    setEntities(reg.listVaults());
+    const savedNet = reg.getNetwork();
+    setNetwork(savedNet);
+    setVaultId(reg.getActiveVaultId(deployment.showcaseVaultId));
+  }, []);
+
+  const refresh = useCallback(async (id = vaultId, net: NetworkId = network, force = true) => {
+    if (net === "mainnet" && id === deployment.showcaseVaultId) {
+      setSigners(null);
+      notify("Mainnet Inspect ready — attach a Mainnet C... Soroban vault via + Track C... Contract.", "ok");
+      return;
+    }
     setRefreshing(true);
     try {
-      if (force) clearVaultCache(id);
-      const next = await loadVaultState(id, { forceRefresh: force });
+      if (force) clearVaultCache(id, net);
+      const next = await loadVaultState(id, { forceRefresh: force, network: net });
       setVault(next);
-      setSigners(next.isShowcase ? null : loadSandboxSigners(id));
+      setVaultCacheByKey((m) => ({ ...m, [`${net}:${id}`]: next }));
+      setSigners(net === "mainnet" || next.isShowcase ? null : loadSandboxSigners(id));
     } catch (e) {
-      notify(e instanceof Error ? e.message : "Failed to load vault state", "error");
+      const msg = e instanceof Error ? e.message : "Failed to load vault state";
+      notify(net === "mainnet" ? `Mainnet inspect skipped: ${msg} — attach a valid Mainnet C... contract via + Track C... Contract.` : msg, "error");
     } finally {
       setRefreshing(false);
     }
-  }, [vaultId, notify]);
+  }, [vaultId, network, notify]);
+
+  useEffect(() => { void refresh(vaultId, network, false); }, [vaultId, network, refresh]);
 
   useEffect(() => {
-    void refresh(vaultId, false);
-  }, [vaultId, refresh]);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+        return;
+      }
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target as HTMLElement | null)?.isContentEditable) return;
+      if (e.key === "Escape") { setPaletteOpen(false); setWizardOpen(false); setShortcutsOpen(false); return; }
+      if (e.key === "?") { e.preventDefault(); setShortcutsOpen((v) => !v); return; }
+      const k = e.key.toLowerCase();
+      if (k === "g") { gPressedAt.current = Date.now(); return; }
+      if (Date.now() - gPressedAt.current < 900) {
+        gPressedAt.current = 0;
+        const tabMap: Record<string, AppTab> = { o: "overview", t: "transfers", s: "subaccounts", g: "governance" };
+        if (tabMap[k]) { e.preventDefault(); setActiveTab(tabMap[k]); }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
-  const handleDeploySandbox = async () => {
+  const deployAndActivate = async (wizardPayload?: OrgWizardDeployPayload) => {
     setDeploying(true);
     try {
-      const res = await launchIsolatedSandboxVault();
+      const res = await launchIsolatedSandboxVault(wizardPayload);
+      const reg = defaultVaultRegistry();
+      const updated = reg.saveVault({
+        vaultId: res.vaultId, name: wizardPayload?.name ?? `Sandbox Vault ${res.vaultId.slice(0, 6)}`,
+        network: "testnet", preset: wizardPayload?.preset ?? "startup", pinned: false, addedAtIso: new Date().toISOString(),
+      });
+      reg.setNetwork("testnet");
+      reg.setActiveVaultId(res.vaultId);
+      setEntities(updated);
+      setNetwork("testnet");
       setSandboxId(res.vaultId);
       setVaultId(res.vaultId);
       setSigners(res.signers);
-      await refresh(res.vaultId, true);
+      setWizardOpen(false);
+      setPrefillPay(null);
+      setExternalMacro(null);
+      setStagedRebalance(null);
+      await refresh(res.vaultId, "testnet", true);
       notify(`Isolated Sandbox deployed (${res.vaultId.slice(0, 10)}...)`, "ok");
     } catch (e) {
       notify(e instanceof Error ? e.message : "Sandbox deploy failed", "error");
@@ -67,27 +146,31 @@ export default function HomePage() {
     }
   };
 
-  const handleConnectFreighter = async () => {
-    try {
-      const addr = await connectFreighterWallet();
-      setFreighterAddr(addr);
-      notify(`Connected Freighter ${addr.slice(0, 6)}...`, "ok");
-    } catch (e) {
-      notify(e instanceof Error ? e.message : "Freighter unavailable", "error");
-    }
+  const handleCommandExec = (exec: CommandExecution) => {
+    if (exec.tab) setActiveTab(exec.tab);
+    if (exec.type === "prefill_pay" && exec.assetCode && exec.amountStr) {
+      setPrefillPay({ key: Date.now(), assetCode: exec.assetCode, amountStr: exec.amountStr });
+    } else if (exec.type === "stress_macro" && exec.xlmShockPct !== undefined) {
+      setExternalMacro({ xlmShockPct: exec.xlmShockPct, usdcPriceUsd: 1, burnMultiplierPct: 100 });
+    } else if (exec.type === "theme") toggleTheme();
+    else if (exec.type === "open_wizard") setWizardOpen(true);
+    else if (exec.type === "open_shortcuts") setShortcutsOpen(true);
+    else if (exec.type === "export_audit" && vault) downloadCsv(`vellum-audit-${vault.vaultId.slice(0, 8)}.csv`, buildAuditPackCsv(vault));
+    else if (exec.type === "export_erp" && vault) downloadCsv(`vellum-erp-${vault.vaultId.slice(0, 8)}.csv`, buildErpAccountingCsv(vault));
   };
 
+  const readOnlyInspect = network === "mainnet";
   return (
-    <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 space-y-5">
-      {showBanner && (
+    <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 space-y-4">
+      {showBanner && (!vault || vault.isShowcase) && (
         <div className="surface-panel p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="flex items-start gap-2.5">
-            <Info className="h-4 w-4 shrink-0 mt-0.5" style={{ color: "var(--accent-primary)" }} />
+          <div className="flex items-center gap-2.5">
+            <Info className="h-4 w-4 shrink-0" style={{ color: "var(--accent-primary)" }} />
             <div style={{ color: "var(--ink-secondary)" }}>
               <strong>Live Stellar Testnet (Protocol 30):</strong> Showcase Vault holds read-only seeded proofs. Click <strong>Launch Isolated Sandbox Vault</strong> to deploy an ephemeral 2-block sandbox with interactive ML-DSA-65, Passkey, and x402 actions.
             </div>
           </div>
-          <button type="button" onClick={() => setShowBanner(false)} className="btn-secondary min-h-[44px] px-3 text-xs font-medium">Dismiss</button>
+          <button type="button" onClick={() => setShowBanner(false)} className="btn-secondary min-h-[44px] px-3 text-xs font-medium shrink-0">Dismiss</button>
         </div>
       )}
 
@@ -100,21 +183,62 @@ export default function HomePage() {
 
       {!vault ? (
         <div className="surface-panel p-10 text-center text-sm" style={{ color: "var(--ink-secondary)" }}>
-          Synchronizing live Stellar Testnet ledger state...
+          Synchronizing live Stellar ledger state...
         </div>
       ) : (
         <>
           <CommandHeader
-            vault={vault} showcaseId={deployment.showcaseVaultId} sandboxId={sandboxId} isSandboxMode={!vault.isShowcase}
+            vault={vault} network={network} showcaseId={deployment.showcaseVaultId} sandboxId={sandboxId} isSandboxMode={!vault.isShowcase}
             activeTab={activeTab} activeRole={activeRole} freighterAddr={freighterAddr} deploying={deploying} refreshing={refreshing} tourOpen={tourOpen}
-            onSelectTab={setActiveTab} onSelectRole={setActiveRole} onSwitchVault={setVaultId}
-            onDeploySandbox={() => void handleDeploySandbox()} onConnectFreighter={() => void handleConnectFreighter()} onRefresh={() => void refresh(vault.vaultId, true)} onToggleTour={() => setTourOpen((v) => !v)}
+            onSelectTab={setActiveTab} onSelectRole={setActiveRole} onSwitchVault={(id) => { defaultVaultRegistry().setActiveVaultId(id); setVaultId(id); }}
+            onDeploySandbox={() => void deployAndActivate()}
+            onConnectFreighter={() => void connectFreighterWallet().then((a) => { setFreighterAddr(a); notify(`Connected Freighter ${a.slice(0, 6)}...`, "ok"); }).catch((e) => notify(e instanceof Error ? e.message : "Freighter unavailable", "error"))}
+            onRefresh={() => void refresh(vault.vaultId, network, true)} onToggleTour={() => setTourOpen((v) => !v)} onOpenCommandPalette={() => setPaletteOpen(true)}
           />
-          {tourOpen && <OnboardingWalkthrough isSandboxMode={!vault.isShowcase} onDeploySandbox={() => void handleDeploySandbox()} onOpenTab={setActiveTab} onClose={() => setTourOpen(false)} />}
-          {activeTab === "overview" && <OverviewPanel vault={vault} onOpenTab={setActiveTab} />}
-          {activeTab === "transfers" && <TransfersPanel key={vault.vaultId} vault={vault} signers={signers} activeRole={activeRole} freighterAddr={freighterAddr} onRefresh={() => refresh(vault.vaultId, true)} onToast={notify} />}
-          {activeTab === "subaccounts" && <SubAccountsPanel key={vault.vaultId} vault={vault} signers={signers} activeRole={activeRole} freighterAddr={freighterAddr} onRefresh={() => refresh(vault.vaultId, true)} onToast={notify} />}
-          {activeTab === "governance" && <GovernancePanel key={vault.vaultId} vault={vault} signers={signers} activeRole={activeRole} onRefresh={() => refresh(vault.vaultId, true)} onSignersUpdated={setSigners} onToast={notify} />}
+          <VaultSwitcherBar
+            entities={entities} activeVaultId={vaultId} network={network} vaultCacheByKey={vaultCacheByKey}
+            onSelectVault={(ent) => { const reg = defaultVaultRegistry(); reg.setNetwork(ent.network); reg.setActiveVaultId(ent.vaultId); setPrefillPay(null); setExternalMacro(null); setStagedRebalance(null); setNetwork(ent.network); setVaultId(ent.vaultId); }}
+            onChangeNetwork={(net) => { defaultVaultRegistry().setNetwork(net); setToast(null); setNetwork(net); }}
+            onAddCustomVault={(id, name) => {
+              const reg = defaultVaultRegistry();
+              setEntities(reg.saveVault({ vaultId: id, name, network, preset: "enterprise", pinned: false, addedAtIso: new Date().toISOString() }));
+              reg.setActiveVaultId(id);
+              setVaultId(id);
+            }}
+            onRemoveVault={(id) => {
+              const reg = defaultVaultRegistry();
+              const nextList = reg.deleteVault(id);
+              setEntities(nextList);
+              if (vaultId === id) setVaultId(deployment.showcaseVaultId);
+            }}
+            onOpenWizard={() => setWizardOpen(true)}
+          />
+          {tourOpen && <OnboardingWalkthrough isSandboxMode={!vault.isShowcase} onDeploySandbox={() => void deployAndActivate()} onOpenTab={setActiveTab} onClose={() => setTourOpen(false)} />}
+
+          {activeTab === "overview" && (
+            <PanelErrorBoundary panelName="Overview">
+              <OverviewPanel vault={vault} activeRole={activeRole} externalMacro={externalMacro} onOpenTab={setActiveTab} onStageRebalance={(s) => { setStagedRebalance(s); setActiveTab("subaccounts"); }} />
+            </PanelErrorBoundary>
+          )}
+          {activeTab === "transfers" && (
+            <PanelErrorBoundary panelName="Transfers">
+              <TransfersPanel key={vault.vaultId} vault={vault} signers={readOnlyInspect ? null : signers} activeRole={activeRole} freighterAddr={readOnlyInspect ? null : freighterAddr} readOnlyInspect={readOnlyInspect} prefill={prefillPay} onRefresh={() => refresh(vault.vaultId, network, true)} onToast={notify} />
+            </PanelErrorBoundary>
+          )}
+          {activeTab === "subaccounts" && (
+            <PanelErrorBoundary panelName="Sub-Accounts">
+              <SubAccountsPanel key={vault.vaultId} vault={vault} signers={readOnlyInspect ? null : signers} activeRole={activeRole} freighterAddr={readOnlyInspect ? null : freighterAddr} readOnlyInspect={readOnlyInspect} stagedRebalance={stagedRebalance} onRefresh={() => refresh(vault.vaultId, network, true)} onToast={notify} />
+            </PanelErrorBoundary>
+          )}
+          {activeTab === "governance" && (
+            <PanelErrorBoundary panelName="Governance">
+              <GovernancePanel key={vault.vaultId} vault={vault} signers={readOnlyInspect ? null : signers} activeRole={activeRole} readOnlyInspect={readOnlyInspect} onRefresh={() => refresh(vault.vaultId, network, true)} onSignersUpdated={setSigners} onToast={notify} />
+            </PanelErrorBoundary>
+          )}
+
+          <OrgSetupModal open={wizardOpen} deploying={deploying} freighterAddr={freighterAddr} onClose={() => setWizardOpen(false)} onDeploy={(p) => void deployAndActivate(p)} />
+          <CommandPaletteModal open={paletteOpen} vault={vault} onClose={() => setPaletteOpen(false)} onExecute={handleCommandExec} />
+          <ShortcutsHelpModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
         </>
       )}
     </main>

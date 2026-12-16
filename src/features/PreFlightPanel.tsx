@@ -20,7 +20,7 @@ export function PreFlightPanel({
         subtitle="Strict aggregate check across departments, allowlists & dual oracles."
         right={<StatusLabel tone={batch.valid ? "ok" : "danger"} text={batch.valid ? "Valid Atomic Batch" : `${batch.errors.length} Check(s) Failed`} />}
       >
-        <div className="grid grid-cols-3 gap-2 text-xs">
+        <div className="grid sm:grid-cols-[1.1fr_1fr_1fr] gap-2 text-xs">
           <div className="subtle-panel p-2.5">
             <div style={{ color: "var(--ink-muted)" }}>Payout Rows</div>
             <div className="mt-0.5 text-sm font-semibold num-tabular">{batch.resolvedItems.length} / 10 max</div>
@@ -51,7 +51,7 @@ export function PreFlightPanel({
       subtitle={`Compartment #${lane.laneId} (${lane.label}) deterministic state diff.`}
       right={<StatusLabel tone={routeTone} text={single.route.replace(/_/g, " ")} />}
     >
-      <div className="grid grid-cols-3 gap-2 text-xs">
+      <div className="grid sm:grid-cols-[1.1fr_1fr_1fr] gap-2 text-xs">
         <div className="subtle-panel p-2.5"><div style={{ color: "var(--ink-muted)" }}>Transfer Value</div><div className="mt-0.5 text-sm font-semibold num-tabular">{formatUsdCents(single.usdCents)}</div></div>
         <div className="subtle-panel p-2.5"><div style={{ color: "var(--ink-muted)" }}>Projected Daily</div><div className="mt-0.5 text-sm font-semibold num-tabular">{formatUsdCents(single.projectedDailyUsdCents)}</div></div>
         <div className="subtle-panel p-2.5"><div style={{ color: "var(--ink-muted)" }}>Daily Cap Usage</div><div className="mt-0.5 text-sm font-semibold num-tabular">{single.dailyUtilizationPct}%</div></div>

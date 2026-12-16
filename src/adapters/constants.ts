@@ -2,8 +2,17 @@ export const TESTNET_RPC_URL = "https://soroban-testnet.stellar.org";
 export const TESTNET_HORIZON_URL = "https://horizon-testnet.stellar.org";
 export const FRIENDBOT_URL = "https://friendbot.stellar.org";
 export const TESTNET_PASSPHRASE = "Test SDF Network ; September 2015";
-export const SIM_READONLY_ACCOUNT = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 
+export const MAINNET_RPC_URL = "https://mainnet.sorobanrpc.com";
+export const MAINNET_HORIZON_URL = "https://horizon.stellar.org";
+export const MAINNET_PASSPHRASE = "Public Global Stellar Network ; September 2015";
+
+export const rpcConfigFor = (network: "testnet" | "mainnet") =>
+  network === "mainnet"
+    ? { rpcUrl: MAINNET_RPC_URL, horizonUrl: MAINNET_HORIZON_URL, passphrase: MAINNET_PASSPHRASE }
+    : { rpcUrl: TESTNET_RPC_URL, horizonUrl: TESTNET_HORIZON_URL, passphrase: TESTNET_PASSPHRASE };
+
+export const SIM_READONLY_ACCOUNT = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 export const XLM_SAC_TESTNET = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
 export const USDC_SAC_TESTNET = "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA";
 export const USDC_ISSUER_TESTNET = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
@@ -22,7 +31,7 @@ export const VELLUM_AUTH_CONTEXT = "vellum:v1";
 export const VELLUM_GOV_DOMAIN = "vellum:gov:v1";
 export const VELLUM_APPROVE_DOMAIN = "vellum:approve:v1";
 
-export const explorerContractUrl = (contractId: string) =>
-  `https://stellar.expert/explorer/testnet/contract/${contractId}`;
-export const explorerTxUrl = (txHash: string) =>
-  `https://stellar.expert/explorer/testnet/tx/${txHash}`;
+export const explorerContractUrl = (contractId: string, network: "testnet" | "mainnet" = "testnet") =>
+  `https://stellar.expert/explorer/${network === "mainnet" ? "public" : "testnet"}/contract/${contractId}`;
+export const explorerTxUrl = (txHash: string, network: "testnet" | "mainnet" = "testnet") =>
+  `https://stellar.expert/explorer/${network === "mainnet" ? "public" : "testnet"}/tx/${txHash}`;

@@ -29,9 +29,9 @@ By late 2026, Stellar hosts `$5B+` in tokenized RWAs and institutional stablecoi
 
 ## 3. Core Product Workflows (4 Clean Screens)
 
-1. **`Overview` (Command Desk):**
-   - Total Treasury USD balance (priced live via Reflector + RedStone), segregated `W...` Sub-Accounts summary, `Action Required` queue (`Pending / Cooling` proposals & unallocated inflows), and compact Oracle + Ledger Rent status bar.
-   - Loads **Reference Showcase Vault** immediately on first paint (`0` wallet required), with **`Launch Isolated Sandbox Vault`** calling `VaultFactory` to deploy an isolated personal Testnet vault (`?vault=C...`) in one click.
+1. **`Overview` (Command Desk, Multi-Vault Switcher & Runway Lab):**
+   - Total Treasury USD balance (priced live via Reflector + RedStone), **Executive Action Inbox** (role-filtered urgent sign/execute/TTL/freeze alerts), **Multi-Vault & Network Switcher** (`Testnet Live` ↔ `Mainnet Safe Read-Only Inspect` + **Consolidated Liquidity** + **3-Step Org Setup Wizard**), segregated `W...` Sub-Accounts, **Glass-Box Runway & Macro Stress-Test Lab** (`XLM`, `USDC`, `Burn` sliders, Fan Chart SVG, Click-to-Trace Provenance Drawer, 1-Click Stage Rebalance), **⌘K Command Palette**, and compact Oracle + Ledger Telemetry.
+   - Loads **Reference Showcase Vault** immediately on first paint (`0` wallet required), with **`Launch Isolated Sandbox Vault`** calling `VaultFactory` to deploy an isolated personal Testnet vault in 2 blocks.
 2. **`Transfers & Queue`:**
    - Create Proposal (`Proposer`), create **Atomic Batch Payroll Proposal** (`create_batch_proposal`, `2–10` allowlisted payouts across XLM/USDC lanes settled atomically after quorum & timelock), or Fast-Path Payout (`Operational Delegate`).
    - **Pre-Flight Policy Diff Inspector:** Before signing, displays exact Dual-Oracle USD valuation (XLM + Circle Testnet USDC), % of combined daily USD cap consumed, required route (`Fast-Path` vs `Weighted CFO M-of-N + Timelock`), and Soroban firewall status.
@@ -53,4 +53,4 @@ By late 2026, Stellar hosts `$5B+` in tokenized RWAs and institutional stablecoi
 - ❌ No Confidential ZK UltraHonk provers (avoids heavy prover/build friction).
 - ❌ No Postgres, Redis, Docker, or external worker daemons (`npm install; npm run dev` runs identically locally and on Vercel).
 - ❌ No SEP-24/31 Fiat Ramps, AMM Swaps, Blend Yield Farming, Cross-Chain Bridges, or AI Chatbot UIs.
-- ❌ No Mainnet custody or committed secret keys (`0$` Friendbot Testnet only).
+- ❌ No Mainnet write custody or committed secret keys (`Mainnet` mode enforces strict read-only inspection; writes run exclusively on `$0` Friendbot Testnet).

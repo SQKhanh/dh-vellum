@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { formatContractErrorMessage, tokensToStroops } from "@/domain/policyMath";
+import type { DeficitRebalanceSuggestion } from "@/domain/runwayEngine";
 import type { AssetCode, VaultState } from "@/domain/types";
 import { generateRandomTestAddress, type SandboxSignerSet } from "@/services/sandboxClient";
 import { submitDepositToLane, submitGovernAction } from "@/services/txBuilder";
@@ -12,10 +13,11 @@ import { SubAccountCards } from "./SubAccountCards";
 import { VendorDirectoryCard } from "./VendorDirectoryCard";
 
 export function SubAccountsPanel({
-  vault, signers, activeRole, freighterAddr, onRefresh, onToast,
+  vault, signers, activeRole, freighterAddr, readOnlyInspect = false, stagedRebalance, onRefresh, onToast,
 }: {
   vault: VaultState; signers: SandboxSignerSet | null; activeRole: ActiveRole;
-  freighterAddr: string | null; onRefresh: () => Promise<void>; onToast: (msg: string, tone: "ok" | "error") => void;
+  freighterAddr: string | null; readOnlyInspect?: boolean; stagedRebalance?: DeficitRebalanceSuggestion | null;
+  onRefresh: () => Promise<void>; onToast: (msg: string, tone: "ok" | "error") => void;
 }) {
   const [depLane, setDepLane] = useState<number>(() => vault.lanes[0]?.laneId ?? 101);
   const [depAsset, setDepAsset] = useState<AssetCode>("XLM");
@@ -25,8 +27,8 @@ export function SubAccountsPanel({
   const [newDailyUsd, setNewDailyUsd] = useState("250");
   const [busy, setBusy] = useState<string | null>(null);
 
-  const canCfoWrite = Boolean(signers && !vault.isShowcase && activeRole === "cfo");
-  const canDeposit = (Boolean(signers) || Boolean(freighterAddr)) && !vault.isShowcase && activeRole !== "auditor";
+  const canCfoWrite = !readOnlyInspect && Boolean(signers && !vault.isShowcase && activeRole === "cfo");
+  const canDeposit = !readOnlyInspect && (Boolean(signers) || Boolean(freighterAddr)) && !vault.isShowcase && activeRole !== "auditor";
 
   const exec = async (key: string, fn: () => Promise<{ hash: string }>, label: string) => {
     setBusy(key);
@@ -73,7 +75,7 @@ export function SubAccountsPanel({
     <div className="space-y-5">
       <div className="grid gap-5 lg:grid-cols-2">
         <Panel title="Deposit to CAP-84 Muxed Sub-Account" subtitle="Credits W... muxed ledger balance directly in 1 atomic Soroban invocation.">
-          <div className="grid gap-3 sm:grid-cols-3 text-xs">
+          <div className="grid gap-3 sm:grid-cols-[1.2fr_0.9fr_1fr] text-xs">
             <label className="space-y-1 font-medium"><span>Target Lane</span><select value={depLane} onChange={(e) => setDepLane(Number(e.target.value))} className="field-input min-h-[44px] w-full px-2.5">{vault.lanes.map((l) => <option key={l.laneId} value={l.laneId}>#{l.laneId} {l.label}</option>)}</select></label>
             <label className="space-y-1 font-medium"><span>Asset</span><select value={depAsset} onChange={(e) => setDepAsset(e.target.value as AssetCode)} className="field-input min-h-[44px] w-full px-2.5"><option value="XLM">XLM</option><option value="USDC">USDC</option></select></label>
             <label className="space-y-1 font-medium"><span>Amount</span><input value={depAmt} onChange={(e) => setDepAmt(e.target.value)} className="field-input num-tabular min-h-[44px] w-full px-2.5" /></label>
@@ -82,7 +84,7 @@ export function SubAccountsPanel({
         </Panel>
 
         <Panel title="Provision New Department Sub-Account" subtitle="Mints a new segregated CAP-84 department policy under CFO ML-DSA-65.">
-          <div className="grid gap-3 sm:grid-cols-3 text-xs">
+          <div className="grid gap-3 sm:grid-cols-[1.2fr_1fr_1fr] text-xs">
             <label className="space-y-1 font-medium"><span>Label</span><input value={newLabel} onChange={(e) => setNewLabel(e.target.value)} className="field-input min-h-[44px] w-full px-2.5" /></label>
             <label className="space-y-1 font-medium"><span>Single Cap ($)</span><input value={newSingleUsd} onChange={(e) => setNewSingleUsd(e.target.value)} className="field-input num-tabular min-h-[44px] w-full px-2.5" /></label>
             <label className="space-y-1 font-medium"><span>Daily Cap ($)</span><input value={newDailyUsd} onChange={(e) => setNewDailyUsd(e.target.value)} className="field-input num-tabular min-h-[44px] w-full px-2.5" /></label>
@@ -99,7 +101,7 @@ export function SubAccountsPanel({
       />
 
       <RebalanceLanesCard
-        vault={vault} signers={signers} canCfoWrite={canCfoWrite}
+        vault={vault} signers={signers} canCfoWrite={canCfoWrite} staged={stagedRebalance}
         onGovern={(action, label) => signers && void exec("rebal", () => submitGovernAction({ vaultId: vault.vaultId, nonce: vault.govNonce, currentLedger: vault.ledger.sequence, cfoPq: signers.cfoPq, action }), label)}
         onError={(m) => onToast(m, "error")}
       />

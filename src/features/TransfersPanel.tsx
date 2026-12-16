@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   buildDefaultBatchRows, evaluateBatchPreFlight, evaluatePreFlight, formatContractErrorMessage, tokensToStroops,
   type BatchDraftRow,
@@ -20,26 +20,34 @@ import { PreFlightPanel } from "./PreFlightPanel";
 import { SingleTransferCard } from "./SingleTransferCard";
 
 export function TransfersPanel({
-  vault, signers, activeRole, freighterAddr, onRefresh, onToast,
+  vault, signers, activeRole, freighterAddr, readOnlyInspect = false, prefill, onRefresh, onToast,
 }: {
   vault: VaultState; signers: SandboxSignerSet | null; activeRole: ActiveRole;
-  freighterAddr: string | null; onRefresh: () => Promise<void>; onToast: (msg: string, tone: "ok" | "error") => void;
+  freighterAddr: string | null; readOnlyInspect?: boolean;
+  prefill?: { key: number; assetCode: AssetCode; amountStr: string } | null;
+  onRefresh: () => Promise<void>; onToast: (msg: string, tone: "ok" | "error") => void;
 }) {
   const [laneId, setLaneId] = useState<number>(() => vault.lanes[0]?.laneId ?? 101);
-  const [assetCode, setAssetCode] = useState<AssetCode>("XLM");
+  const [assetCode, setAssetCode] = useState<AssetCode>(() => prefill?.assetCode ?? "XLM");
   const activeLane = vault.lanes.find((l) => l.laneId === laneId) ?? vault.lanes[0] ?? null;
   const [toAddr, setToAddr] = useState<string>(() => vault.lanes[0]?.allowedRecipients[0] ?? "");
-  const [amountStr, setAmountStr] = useState("5");
+  const [amountStr, setAmountStr] = useState(() => prefill?.amountStr ?? "5");
   const [invoiceRef, setInvoiceRef] = useState("INV-2026-0412");
   const [memo, setMemo] = useState("Operating vendor payout");
   const [batchRows, setBatchRows] = useState<BatchDraftRow[]>(() => buildDefaultBatchRows(vault));
   const [busy, setBusy] = useState<string | null>(null);
 
-  const canWriteSandbox = Boolean(signers && !vault.isShowcase);
+  useEffect(() => {
+    if (!prefill) return;
+    setAssetCode(prefill.assetCode);
+    setAmountStr(prefill.amountStr);
+  }, [prefill]);
+
+  const canWriteSandbox = !readOnlyInspect && Boolean(signers && !vault.isShowcase);
   const isCfo = activeRole === "cfo";
   const canPropose = canWriteSandbox && (activeRole === "proposer" || isCfo);
-  const hasHardwareCosigner = Boolean((signers?.cosigner || freighterAddr) && !vault.isShowcase);
-  const canFastDelegate = (canWriteSandbox || Boolean(freighterAddr && !vault.isShowcase)) && activeRole === "delegate";
+  const hasHardwareCosigner = !readOnlyInspect && Boolean((signers?.cosigner || freighterAddr) && !vault.isShowcase);
+  const canFastDelegate = !readOnlyInspect && (canWriteSandbox || Boolean(freighterAddr && !vault.isShowcase)) && activeRole === "delegate";
 
   const delegateSecretForLane = () => {
     if (!signers || !activeLane || activeRole !== "delegate") return undefined;
@@ -134,7 +142,7 @@ export function TransfersPanel({
 
       <DisbursementQueueCard
         vault={vault} signers={signers} ledgerNowSec={vault.ledger.closeTimeSec}
-        hasHardwareCosigner={hasHardwareCosigner} canWriteSandbox={canWriteSandbox} isCfo={isCfo} isReadOnlyAuditor={activeRole === "auditor"} busy={busy}
+        hasHardwareCosigner={hasHardwareCosigner} canWriteSandbox={canWriteSandbox} isCfo={isCfo} isReadOnlyAuditor={readOnlyInspect || activeRole === "auditor"} busy={busy}
         onApprove={(id, mode: ApprovalAuthMode) => signers && void runAction(`${vault.disbursements.find((x) => x.id === id)?.items.length === 1 ? "p" : "b"}-${mode === "secp256r1" ? "passkey" : mode === "address" ? "addr" : mode === "ml_dsa_65" ? "pq" : "webauthn"}-${id}`, () => submitApproveDisbursement({ vaultId: vault.vaultId, disbursementId: id, currentLedger: vault.ledger.sequence, authMode: mode, cfoPq: signers.cfoPq, cfoPasskey: signers.cfoPasskey, cfoWebAuthn: signers.cfoWebAuthn, cosigner: signers.cosigner, freighterAddr }), `Approval (${mode})`)}
         onExecute={(id) => void runAction(`${vault.disbursements.find((x) => x.id === id)?.items.length === 1 ? "p" : "b"}-exec-${id}`, () => submitExecuteDisbursement(vault.vaultId, id), `Settlement #${id}`)}
         onCancel={(id) => signers && void runAction(`${vault.disbursements.find((x) => x.id === id)?.items.length === 1 ? "p" : "b"}-cancel-${id}`, () => submitGovernAction({ vaultId: vault.vaultId, nonce: vault.govNonce, currentLedger: vault.ledger.sequence, action: { type: "CancelProposal", proposalId: id }, cfoPq: signers.cfoPq }), `Cancelled #${id}`)}

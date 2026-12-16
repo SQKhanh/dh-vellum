@@ -1,13 +1,23 @@
 "use client";
 
+import type { InboxRole } from "@/domain/actionInbox";
 import { formatTokens, formatUsdCents, stroopsToUsdCentsCeil } from "@/domain/policyMath";
+import type { DeficitRebalanceSuggestion, MacroStressInput } from "@/domain/runwayEngine";
 import type { VaultState } from "@/domain/types";
+import { ActionInboxCard } from "./ActionInboxCard";
 import type { AppTab } from "./CommandHeader";
 import { OverviewLaneList } from "./OverviewLaneList";
+import { RunwayLabCard } from "./RunwayLabCard";
+import { PanelErrorBoundary } from "./shared/PanelErrorBoundary";
 import { Panel, StatusLabel, formatUtcMillis } from "./shared/StatusHelpers";
 import { TreasuryAnalyticsPanel } from "./TreasuryAnalyticsPanel";
 
-export function OverviewPanel({ vault, onOpenTab }: { vault: VaultState; onOpenTab: (t: AppTab) => void }) {
+export function OverviewPanel({
+  vault, activeRole, externalMacro, onOpenTab, onStageRebalance,
+}: {
+  vault: VaultState; activeRole: InboxRole; externalMacro?: MacroStressInput | null;
+  onOpenTab: (t: AppTab) => void; onStageRebalance: (s: DeficitRebalanceSuggestion) => void;
+}) {
   const xP = BigInt(Math.max(vault.xlmOracle.conservativeMicro, 0));
   const uP = BigInt(Math.max(vault.usdcOracle.conservativeMicro, 0));
   const totalUsd = xP > 0n ? stroopsToUsdCentsCeil(BigInt(vault.totalAllocXlmStroops), xP) + stroopsToUsdCentsCeil(BigInt(vault.totalAllocUsdcStroops), uP) : 0;
@@ -49,7 +59,15 @@ export function OverviewPanel({ vault, onOpenTab }: { vault: VaultState; onOpenT
         </div>
       </section>
 
+      <PanelErrorBoundary panelName="Executive Action Inbox">
+        <ActionInboxCard vault={vault} activeRole={activeRole} onJump={onOpenTab} />
+      </PanelErrorBoundary>
+
       <OverviewLaneList vault={vault} onOpenTab={onOpenTab} />
+
+      <PanelErrorBoundary panelName="Runway & Macro Lab">
+        <RunwayLabCard vault={vault} externalMacro={externalMacro} onStageRebalance={onStageRebalance} />
+      </PanelErrorBoundary>
 
       <div className="grid gap-5 lg:grid-cols-2">
         <Panel

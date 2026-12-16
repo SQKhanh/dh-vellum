@@ -24,7 +24,7 @@ export function SubAccountCards({
 
   return (
     <div className="space-y-5">
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid gap-4 lg:grid-cols-[1.08fr_1fr_1fr]">
         {vault.lanes.map((lane) => {
           const isEditing = editId === lane.laneId;
           return (

@@ -9,10 +9,18 @@ import { HttpGuardError } from "./rateLimiter";
 import { registerVerifiedVault } from "./relayValidator";
 import { fetchAccountBalances, getSandboxSponsor, prepareTxWithSponsor, submitAndConfirmTx } from "./serverSponsor";
 
+export interface WizardLaneSpec {
+  label: string;
+  singleTxCapUsdCents: number;
+  dailyCapUsdCents: number;
+  maxTxPerDay: number;
+}
+
 export interface DeploySandboxInput {
   cfoPqPkHashHex: string; cfoPasskeyPkHex: string | null; proposerPublicKey: string;
   delegate1PublicKey: string; delegate2PublicKey: string; auditorPublicKey: string;
   depositorPublicKey?: string; cosignerPublicKey?: string; vendor1PublicKey: string; vendor2PublicKey: string;
+  quorumThreshold?: number; timelockSecs?: number; pqOnlyUsdCents?: number; laneSpecs?: WizardLaneSpec[];
 }
 
 function assertValidInput(b: DeploySandboxInput): void {
@@ -26,6 +34,7 @@ function assertValidInput(b: DeploySandboxInput): void {
   if (b.delegate1PublicKey === b.proposerPublicKey || b.delegate1PublicKey === b.auditorPublicKey || b.delegate2PublicKey === b.proposerPublicKey || b.delegate2PublicKey === b.auditorPublicKey) {
     throw new HttpGuardError(400, "Operational delegates must differ from Proposer and Auditor");
   }
+  if (b.laneSpecs && b.laneSpecs.length !== 3) throw new HttpGuardError(400, "Exactly 3 department lanes required");
 }
 
 export async function deployIsolatedSandboxServer(body: DeploySandboxInput, trustedRpId = "localhost") {
@@ -93,11 +102,26 @@ export async function deployIsolatedSandboxServer(body: DeploySandboxInput, trus
   const x402Merchant = deployment.showcaseLanes?.[2]?.recipients?.[0];
   const l103Recips = [body.vendor1PublicKey, body.vendor2PublicKey];
   if (x402Merchant && StrKey.isValidEd25519PublicKey(x402Merchant) && !l103Recips.includes(x402Merchant)) l103Recips.push(x402Merchant);
+  const spec = (idx: number, fallbackLabel: string, fallbackSingle: number, fallbackDaily: number, fallbackMax: number) => {
+    const s = body.laneSpecs?.[idx];
+    if (!s) return { label: fallbackLabel, singleTxCapUsdCents: fallbackSingle, dailyCapUsdCents: fallbackDaily, maxTxPerDay: fallbackMax };
+    const label = s.label.replace(/[^a-zA-Z0-9 _-]/g, "").trim().slice(0, 28) || fallbackLabel;
+    const singleTxCapUsdCents = Math.min(50_000_000, Math.max(100, Math.round(s.singleTxCapUsdCents)));
+    const dailyCapUsdCents = Math.min(200_000_000, Math.max(singleTxCapUsdCents, Math.round(s.dailyCapUsdCents)));
+    const maxTxPerDay = Math.min(100, Math.max(1, Math.round(s.maxTxPerDay)));
+    return { label, singleTxCapUsdCents, dailyCapUsdCents, maxTxPerDay };
+  };
+  const s0 = spec(0, "Engineering", 1000, 3000, 5);
+  const s1 = spec(1, "Operations", 2500, 15000, 10);
+  const s2 = spec(2, "AI Compute", 5000, 25000, 10);
   const lanes = xdr.ScVal.scvVec([
-    laneInitToScVal({ laneId: 101, label: "Engineering", delegate: body.delegate1PublicKey, singleTxCapUsdCents: 1000, dailyCapUsdCents: 3000, maxTxPerDay: 5, expiresAtLedger: expiry, autoTrip: true, frozen: false }, [body.vendor1PublicKey]),
-    laneInitToScVal({ laneId: 102, label: "Operations", delegate: body.delegate2PublicKey, singleTxCapUsdCents: 2500, dailyCapUsdCents: 15000, maxTxPerDay: 10, expiresAtLedger: expiry, autoTrip: true, frozen: false }, [body.vendor1PublicKey, body.vendor2PublicKey]),
-    laneInitToScVal({ laneId: 103, label: "AI Compute", delegate: body.delegate2PublicKey, singleTxCapUsdCents: 5000, dailyCapUsdCents: 25000, maxTxPerDay: 10, expiresAtLedger: expiry, autoTrip: true, frozen: false }, l103Recips),
+    laneInitToScVal({ laneId: 101, ...s0, delegate: body.delegate1PublicKey, expiresAtLedger: expiry, autoTrip: true, frozen: false }, [body.vendor1PublicKey]),
+    laneInitToScVal({ laneId: 102, ...s1, delegate: body.delegate2PublicKey, expiresAtLedger: expiry, autoTrip: true, frozen: false }, [body.vendor1PublicKey, body.vendor2PublicKey]),
+    laneInitToScVal({ laneId: 103, ...s2, delegate: body.delegate2PublicKey, expiresAtLedger: expiry, autoTrip: true, frozen: false }, l103Recips),
   ]);
+  const quorum = Math.min(3, Math.max(1, Math.round(body.quorumThreshold ?? 1)));
+  const timelock = BigInt(Math.min(86_400, Math.max(30, Math.round(body.timelockSecs ?? 45))));
+  const pqFloor = BigInt(Math.min(10_000_000, Math.max(100, Math.round(body.pqOnlyUsdCents ?? 10_000))));
   const deposits: Array<[bigint, string, bigint]> = [
     [101n, XLM_SAC_TESTNET, 2_000_000_000n], [102n, XLM_SAC_TESTNET, 8_000_000_000n], [103n, XLM_SAC_TESTNET, 2_500_000_000n],
   ];
@@ -109,10 +133,10 @@ export async function deployIsolatedSandboxServer(body: DeploySandboxInput, trus
     xdr.ScVal.scvBytes(hexToBytes(body.cfoPqPkHashHex)),
     body.cfoPasskeyPkHex ? xdr.ScVal.scvBytes(hexToBytes(body.cfoPasskeyPkHex)) : xdr.ScVal.scvVoid(),
     xdr.ScVal.scvBytes(Uint8Array.from(createHash("sha256").update(trustedRpId).digest())),
-    xdr.ScVal.scvBool(false), nativeToScVal(1, { type: "u32" }),
+    xdr.ScVal.scvBool(false), nativeToScVal(quorum, { type: "u32" }),
     new Address(body.proposerPublicKey).toScVal(), new Address(body.auditorPublicKey).toScVal(),
     new Address(XLM_SAC_TESTNET).toScVal(), new Address(USDC_SAC_TESTNET).toScVal(),
-    ocfg, nativeToScVal(45n, { type: "u64" }), nativeToScVal(10_000n, { type: "i128" }), lanes, depScVal,
+    ocfg, nativeToScVal(timelock, { type: "u64" }), nativeToScVal(pqFloor, { type: "i128" }), lanes, depScVal,
   );
   const prep = await prepareTxWithSponsor(createOp, undefined, sponsor);
   const deployed = await submitAndConfirmTx(TransactionBuilder.fromXDR(prep.txXdrBase64, TESTNET_PASSPHRASE) as Transaction, true, sponsor);

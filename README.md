@@ -10,14 +10,11 @@
 
 **Vellum** turns a single audited Soroban smart account (`VellumVault`) into a corporate treasury operating system featuring **CAP-84 `W...` muxed sub-accounts**, **multi-asset reserves (native XLM + Circle Testnet USDC)**, **unified `1..=10` Disbursements & Atomic Batch Payroll**, **Weighted M-of-N Quorum Governance** (**FIPS 204 ML-DSA-65 `32B` hash** + **CAP-51 WebAuthn P-256 `rpIdHash + UV`** + **Hardware Cosigners**), **CFO Inter-Lane Liquidity Rebalance**, **Policy-as-Code JSON Diffs**, **Dual-Oracle Circuit Breakers (Reflector + RedStone + Chainlink)**, a **`<0.5ms` Prepaid Signed Voucher x402 Gateway** (`POST /api/x402/compute` + `npm run agent:pay`), **Double-Entry ERP Journal CSV**, and **Offline ML-DSA-65 Recovery (`npm run verify:recovery`)**.
 
-### V7 Highlights (`V6.1 -> V7`)
-- **Codebase Slimmed by 53.4%:** Non-test Production LOC cut from **`14,386`** (`95` files) to **`6,699` non-blank LOC** (`79` files) via unified V5 `Disbursement` engine, compact XDR codecs, batched `getLedgerEntries` reader, and shared UI primitives — with **every source file `<= 300` LOC**.
-- **`vellum_vault.wasm` Reduced 23.0%:** **`68,980 B` -> `53,146 B`** (`overflow-checks = true` preserved).
-- **`100×–142,833×` Hot-Path Speedups:**
-  - `x402` Settlement: **`~5,000 ms` -> `0.358 ms` p50** (`13,966×` faster) via Prepaid Ed25519 Voucher Channel + L1 TX fallback.
-  - `loadVaultState()` Warm Cache: **`1,371.2 ms` -> `0.0096 ms`** (`142,833×` faster via Ledger-Sequence SWR).
-  - `loadVaultState()` Cold Refresh: **`11,338.9 ms` (`36` RPCs) -> `2,691.9 ms` (`9` RPCs)** (`4.21×` faster, `-90.6%` Soroban simulations).
-  - Isolated Sandbox Deploy: **`~53 s` -> `11.76 s` PROD** (`4.51×` faster, 2 L1 blocks via `VaultFactory::create_and_fund_vault`).
+### V7 + Wave 1 Institutional OS Highlights
+- **Executive Command & Multi-Entity Setup (`Pillar 1`):** Role-filtered **Executive Action Inbox** (1-click jump), **Multi-Vault Entity Switcher & Consolidated Liquidity View**, **Network Rail (`Testnet Live` ↔ `Mainnet Safe Read-Only Inspect` via `mainnet.sorobanrpc.com`)**, and a **3-Step Organization Vault Setup Wizard** (`Startup Seed` / `DAO Ops` / `Enterprise Treasury` -> custody & `W...` caps -> 2-block deploy).
+- **Glass-Box Runway & Macro Stress-Test Lab (`Pillar 2`):** Real ledger-indexed burn engine with **What-If Sliders** (`XLM -60%..+100%`, `USDC $0.95..$1.03`, `Burn 50%..300%`), **Probabilistic Runway Fan Chart SVG**, `#18` depeg & PQ escalation flags, **1-Click Stage Deficit Rebalance**, and **Click-to-Trace Cashflow Provenance Drawer**.
+- **Deterministic `⌘K` Command Palette & Resilience (`Pillar 8`):** `0ms` (`0 LLM`) Treasury Command Palette (`xlm -30%`, `pay 25 usdc`, `runway`, `ttl`, CSV exports), Linear shortcuts (`G O/T/S/G`, `?`, `Esc`), React Panel `ErrorBoundary`, and Soroban RPC exponential retry/backoff.
+- **V7 Slim Kernel & Hot-Path Speedups:** `vellum_vault.wasm` **`53,146 B`** (`overflow-checks = true`), `x402` Prepaid Voucher `<0.5ms`, `loadVaultState()` 3-Hop SWR (`0.0099 ms` warm / `2,456 ms` cold), and **100% modules `<= 300` LOC** (`max 246 lines` across `78` non-test TS/MJS files + `29/29` Rust files).
 
 ---
 
@@ -87,6 +84,6 @@ flowchart LR
 
 ## Documentation & Benchmarks
 
-- **Benchmarks & Formal Evidence:** [BENCHMARKS_AND_PROOFS.md](docs/BENCHMARKS_AND_PROOFS.md) | [FORMAL_INVARIANTS.md](docs/FORMAL_INVARIANTS.md)
+- **Benchmarks & Formal Evidence:** [BENCHMARKS_AND_PROOFS.md](docs/BENCHMARKS_AND_PROOFS.md) | [FORMAL_INVARIANTS.md](docs/FORMAL_INVARIANTS.md) | [SCALING_AND_OPERATIONS.md](docs/SCALING_AND_OPERATIONS.md)
 - **Specs:** [PRD.md](docs/PRD.md) | [THEORY_AND_PRIOR_ART.md](docs/THEORY_AND_PRIOR_ART.md) | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | [RUNBOOK.md](docs/RUNBOOK.md)
-- **Explicit Non-Goals:** Single-organization Stellar Testnet treasury control only; no mainnet key custody or fiat bridge; excludes DEX AMM LP pools, continuous streaming payroll, and MPC sharding to keep invariants compact and formally verifiable.
+- **Explicit Non-Goals:** No mainnet key custody or signing (Mainnet mode is strictly read-only inspect); no fiat bridge, DEX AMM LP pools, continuous streaming payroll, or AI chat fabrication.

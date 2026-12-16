@@ -1,7 +1,7 @@
 import { Address, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { CHAINLINK_FEED_IDS, CHAINLINK_PROXY_TESTNET } from "@/adapters/constants";
 import { encodeMuxedContractAddress, hexToBytes } from "@/adapters/crypto";
-import { simulateReadOnly } from "@/adapters/stellarRpc";
+import { simulateReadOnlyOnNetwork } from "@/adapters/stellarRpc";
 import { errorLabel, formatTokens, formatUsdCents } from "@/domain/policyMath";
 import type { AssetCode, ChainlinkFeedView, LedgerEventItem, OracleSnapshotView } from "@/domain/types";
 
@@ -16,8 +16,10 @@ const GOV_ACTION_NAMES: Record<number, string> = {
   18: "Remove CFO Signer", 19: "Update Quorum Threshold", 20: "Update WebAuthn Policy",
 };
 
-export async function readOracleSnapshot(vaultId: string, assetAddr: string, asset: AssetCode): Promise<OracleSnapshotView> {
-  const res = await simulateReadOnly<Record<string, unknown>>(vaultId, "get_oracle_snapshot", new Address(assetAddr).toScVal());
+export async function readOracleSnapshot(
+  vaultId: string, assetAddr: string, asset: AssetCode, network: "testnet" | "mainnet" = "testnet",
+): Promise<OracleSnapshotView> {
+  const res = await simulateReadOnlyOnNetwork<Record<string, unknown>>(network, vaultId, "get_oracle_snapshot", new Address(assetAddr).toScVal());
   if (!res.ok) {
     const m = res.error.match(/Error\(Contract,\s*#(\d+)\)/);
     return { asset, reflectorMicro: 0, reflectorTs: 0, redstoneMicro: 0, redstoneTs: 0, spreadBps: 0, conservativeMicro: 0, mode: "UNAVAILABLE", errorCode: m ? Number(m[1]) : 15 };
@@ -30,10 +32,11 @@ export async function readOracleSnapshot(vaultId: string, assetAddr: string, ass
   };
 }
 
-export async function readChainlinkRefs(): Promise<ChainlinkFeedView[]> {
+export async function readChainlinkRefs(network: "testnet" | "mainnet" = "testnet"): Promise<ChainlinkFeedView[]> {
+  if (network === "mainnet") return [];
   const feeds = CHAINLINK_FEED_IDS.filter((f) => f.pair === "USDC/USD");
   const out = await Promise.all(feeds.map(async (f) => {
-    const res = await simulateReadOnly<Record<string, unknown>>(CHAINLINK_PROXY_TESTNET, "latest_round", xdr.ScVal.scvBytes(hexToBytes(f.dataIdHex)), nativeToScVal(8, { type: "u32" }));
+    const res = await simulateReadOnlyOnNetwork<Record<string, unknown>>("testnet", CHAINLINK_PROXY_TESTNET, "latest_round", xdr.ScVal.scvBytes(hexToBytes(f.dataIdHex)), nativeToScVal(8, { type: "u32" }));
     return res.ok ? { pair: f.pair, priceUsd: toNum(res.value.answer) / 1e8, roundId: toNum(res.value.round_id), timestamp: toNum(res.value.timestamp) } : null;
   }));
   return out.filter((x): x is ChainlinkFeedView => x !== null);

@@ -29,9 +29,11 @@ const toHex = (v: unknown): string => {
 const vaultCache = new Map<string, { ledgerSeq: number; fetchedAtMs: number; state: VaultState }>();
 const inFlightLoads = new Map<string, Promise<VaultState>>();
 
-export function clearVaultCache(vaultId?: string): void {
-  if (vaultId) vaultCache.delete(vaultId);
-  else vaultCache.clear();
+export function clearVaultCache(vaultId?: string, network?: "testnet" | "mainnet"): void {
+  if (!vaultId) { vaultCache.clear(); return; }
+  if (network) { vaultCache.delete(`${network}:${vaultId}`); return; }
+  vaultCache.delete(`testnet:${vaultId}`);
+  vaultCache.delete(`mainnet:${vaultId}`);
 }
 
 const u64k = (n: number | bigint) => nativeToScVal(BigInt(n), { type: "u64" });
@@ -47,11 +49,11 @@ function buildLaneKeys(keys: xdr.LedgerKey[], vaultId: string, id: number, xlmSa
   );
 }
 
-async function fetchFreshVaultState(vaultId: string): Promise<VaultState> {
+async function fetchFreshVaultState(vaultId: string, network: "testnet" | "mainnet" = "testnet"): Promise<VaultState> {
   // Hop 1: Ledger telemetry + Vault ContractInstance (Config, Counters, OracleCfg, Instance TTL) in parallel
   const [ledger, instEntries] = await Promise.all([
-    getLedgerTelemetry(),
-    fetchLedgerEntriesChunked([buildInstanceKey(vaultId)]),
+    getLedgerTelemetry(network),
+    fetchLedgerEntriesChunked([buildInstanceKey(vaultId)], network),
   ]);
   if (instEntries.length === 0) throw new Error(`Vault ContractInstance not found for ${vaultId}`);
   const inst = decodeInstanceMap(instEntries[0]);
@@ -85,11 +87,11 @@ async function fetchFreshVaultState(vaultId: string): Promise<VaultState> {
   for (const id of specIds) buildLaneKeys(k2, vaultId, id, xlmSac, usdcSac, day);
 
   const [persEntries, xlmOracle, usdcOracle, chainlinkRefs, rawEvents] = await Promise.all([
-    fetchLedgerEntriesChunked(k2),
-    readOracleSnapshot(vaultId, xlmSac, "XLM"),
-    readOracleSnapshot(vaultId, usdcSac, "USDC"),
-    readChainlinkRefs(),
-    fetchEventsClamped([vaultId], ledger.oldestLedger, ledger.sequence).catch(() => []),
+    fetchLedgerEntriesChunked(k2, network),
+    readOracleSnapshot(vaultId, xlmSac, "XLM", network),
+    readOracleSnapshot(vaultId, usdcSac, "USDC", network),
+    readChainlinkRefs(network),
+    fetchEventsClamped([vaultId], ledger.oldestLedger, ledger.sequence, 4000, network).catch(() => []),
   ]);
 
   const byTag = new Map<string, { val: unknown; liveUntil: number }>();
@@ -120,7 +122,7 @@ async function fetchFreshVaultState(vaultId: string): Promise<VaultState> {
   const k3: xdr.LedgerKey[] = [];
   for (const h of signerHashes) k3.push(buildContractKey(vaultId, [sym("CfoSigner"), xdr.ScVal.scvBytes(h)]));
   for (const id of laneIds) if (!specIds.includes(id)) buildLaneKeys(k3, vaultId, id, xlmSac, usdcSac, day);
-  if (k3.length > 0) ingest(await fetchLedgerEntriesChunked(k3));
+  if (k3.length > 0) ingest(await fetchLedgerEntriesChunked(k3, network));
 
   const totalAllocXlm = BigInt((byTag.get(`TotalAlloc:${xlmSac}`)?.val as bigint | string | undefined) ?? 0);
   const totalAllocUsdc = BigInt((byTag.get(`TotalAlloc:${usdcSac}`)?.val as bigint | string | undefined) ?? 0);
@@ -189,8 +191,9 @@ async function fetchFreshVaultState(vaultId: string): Promise<VaultState> {
     ...disbursements.slice(0, 3).map((d) => mkTtl(`Disbursement #${d.id}`, "Persistent", byTag.get(`Disbursement:${d.id}`)?.liveUntil ?? ledger.sequence)),
   ];
 
+  const isShowcase = network === "testnet" && vaultId === deployment.showcaseVaultId;
   const state: VaultState = {
-    vaultId, isShowcase: vaultId === deployment.showcaseVaultId,
+    vaultId, isShowcase,
     config: {
       cfoPqPkHashHex: toHex(cfgRaw.cfo_pq_pk_hash), cfoPasskeyPkHex: cfgRaw.cfo_passkey_pk ? toHex(cfgRaw.cfo_passkey_pk) : null,
       webauthnRpIdHashHex: cfgRaw.webauthn_rp_id_hash ? toHex(cfgRaw.webauthn_rp_id_hash) : null,
@@ -210,23 +213,26 @@ async function fetchFreshVaultState(vaultId: string): Promise<VaultState> {
     unallocatedUsdcStroops: (sacUsdc > totalAllocUsdc ? sacUsdc - totalAllocUsdc : 0n).toString(),
     cfoSigners, lanes, disbursements, incidents, xlmOracle, usdcOracle, chainlinkRefs, ledger, ttlEntries,
     recentEvents: rawEvents.map((e) => decodeVaultEvent(vaultId, xlmSac, usdcSac, e)).reverse(),
-    seedTxHashes: vaultId === deployment.showcaseVaultId ? deployment.seedTxHashes : {},
+    seedTxHashes: isShowcase ? deployment.seedTxHashes : {},
   };
-  const prev = vaultCache.get(vaultId);
-  if (!prev || ledger.sequence >= prev.ledgerSeq) vaultCache.set(vaultId, { ledgerSeq: ledger.sequence, fetchedAtMs: Date.now(), state });
+  const cacheKey = `${network}:${vaultId}`;
+  const prev = vaultCache.get(cacheKey);
+  if (!prev || ledger.sequence >= prev.ledgerSeq) vaultCache.set(cacheKey, { ledgerSeq: ledger.sequence, fetchedAtMs: Date.now(), state });
   return state;
 }
 
-export async function loadVaultState(vaultId: string, opts?: { forceRefresh?: boolean }): Promise<VaultState> {
+export async function loadVaultState(vaultId: string, opts?: { forceRefresh?: boolean; network?: "testnet" | "mainnet" }): Promise<VaultState> {
+  const network = opts?.network ?? "testnet";
+  const cacheKey = `${network}:${vaultId}`;
   if (!opts?.forceRefresh) {
-    const cached = vaultCache.get(vaultId);
+    const cached = vaultCache.get(cacheKey);
     if (cached && Date.now() - cached.fetchedAtMs < SWR_WINDOW_MS) return cached.state;
-    const existing = inFlightLoads.get(vaultId);
+    const existing = inFlightLoads.get(cacheKey);
     if (existing) return existing;
   }
-  const p = fetchFreshVaultState(vaultId).finally(() => {
-    if (inFlightLoads.get(vaultId) === p) inFlightLoads.delete(vaultId);
+  const p = fetchFreshVaultState(vaultId, network).finally(() => {
+    if (inFlightLoads.get(cacheKey) === p) inFlightLoads.delete(cacheKey);
   });
-  inFlightLoads.set(vaultId, p);
+  inFlightLoads.set(cacheKey, p);
   return p;
 }

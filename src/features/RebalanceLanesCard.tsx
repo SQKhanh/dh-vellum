@@ -1,23 +1,32 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowRightLeft } from "lucide-react";
 import { isValidPositiveDecimal, tokensToStroops } from "@/domain/policyMath";
+import type { DeficitRebalanceSuggestion } from "@/domain/runwayEngine";
 import type { AssetCode, VaultState } from "@/domain/types";
 import type { SandboxSignerSet } from "@/services/txBuilder";
 import { Panel } from "./shared/StatusHelpers";
 
 export function RebalanceLanesCard({
-  vault, signers, canCfoWrite, onGovern, onError,
+  vault, signers, canCfoWrite, staged, onGovern, onError,
 }: {
-  vault: VaultState; signers: SandboxSignerSet | null; canCfoWrite: boolean;
+  vault: VaultState; signers: SandboxSignerSet | null; canCfoWrite: boolean; staged?: DeficitRebalanceSuggestion | null;
   onGovern: (action: { type: "RebalanceLanes"; fromLane: number; toLane: number; asset: string; amount: bigint }, label: string) => void;
   onError: (msg: string) => void;
 }) {
-  const [fromLane, setFromLane] = useState<number>(() => vault.lanes[0]?.laneId ?? 101);
-  const [toLane, setToLane] = useState<number>(() => vault.lanes[1]?.laneId ?? 102);
-  const [assetCode, setAssetCode] = useState<AssetCode>("XLM");
-  const [amountStr, setAmountStr] = useState("25");
+  const [fromLane, setFromLane] = useState<number>(() => staged?.fromLaneId ?? vault.lanes[0]?.laneId ?? 101);
+  const [toLane, setToLane] = useState<number>(() => staged?.toLaneId ?? vault.lanes[1]?.laneId ?? 102);
+  const [assetCode, setAssetCode] = useState<AssetCode>(() => staged?.assetCode ?? "XLM");
+  const [amountStr, setAmountStr] = useState(() => staged?.amountDisplay ?? "25");
+
+  useEffect(() => {
+    if (!staged) return;
+    setFromLane(staged.fromLaneId);
+    setToLane(staged.toLaneId);
+    setAssetCode(staged.assetCode);
+    setAmountStr(staged.amountDisplay);
+  }, [staged]);
 
   const handleSubmit = () => {
     if (fromLane === toLane) return onError("Source and destination lanes must differ.");
