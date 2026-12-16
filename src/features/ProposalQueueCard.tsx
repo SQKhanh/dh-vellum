@@ -55,7 +55,13 @@ export function ProposalQueueCard({
     mode: "ml_dsa_65" | "secp256r1" | "webauthn",
   ) => {
     if (!canWriteSandbox || !signers || !isCfo) return;
-    setBusy(`app-${proposalId}`);
+    setBusy(
+      mode === "ml_dsa_65"
+        ? `app-pq-${proposalId}`
+        : mode === "webauthn"
+          ? `app-webauthn-${proposalId}`
+          : `app-passkey-${proposalId}`,
+    );
     try {
       const res = await submitApproveProposal({
         vaultId: vault.vaultId,
@@ -188,7 +194,7 @@ export function ProposalQueueCard({
                         className="btn-secondary min-h-[44px] px-3 text-xs font-medium disabled:opacity-45"
                         title={!isCfo ? "Switch Active Role to CFO Approver" : needsPq ? "Exceeds P-256 cap; ML-DSA-65 required" : "Sign with local Sandbox P-256 key"}
                       >
-                        Approve (Sandbox P-256)
+                        {busy === `app-passkey-${p.id}` ? "Approving..." : "Approve (Sandbox P-256)"}
                       </button>
                       {signers?.cfoWebAuthn && (
                         <button
@@ -198,7 +204,7 @@ export function ProposalQueueCard({
                           className="btn-secondary min-h-[44px] px-3 text-xs font-medium disabled:opacity-45"
                           title={!isCfo ? "Switch Active Role to CFO Approver" : needsPq ? "Exceeds P-256 cap; ML-DSA-65 required" : "Sign with enrolled WebAuthn hardware passkey"}
                         >
-                          Approve (WebAuthn Passkey)
+                          {busy === `app-webauthn-${p.id}` ? "Approving..." : "Approve (WebAuthn Passkey)"}
                         </button>
                       )}
                       <button
@@ -207,7 +213,7 @@ export function ProposalQueueCard({
                         onClick={() => handleApprove(p.id, "ml_dsa_65")}
                         className="btn-primary min-h-[44px] px-3 text-xs font-medium disabled:opacity-45"
                       >
-                        {busy === `app-${p.id}` ? "Approving..." : "Approve (ML-DSA-65)"}
+                        {busy === `app-pq-${p.id}` ? "Approving..." : "Approve (ML-DSA-65)"}
                       </button>
                     </>
                   )}

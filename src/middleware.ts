@@ -31,18 +31,10 @@ export function middleware(req: NextRequest) {
     request: { headers: requestHeaders },
   });
   response.headers.set("Content-Security-Policy", csp);
-  response.headers.set("Vary", "Origin");
+  response.headers.set("Vary", "Origin, Purpose, Next-Router-Prefetch");
   return response;
 }
 
 export const config = {
-  matcher: [
-    {
-      source: "/((?!_next/static|_next/image|icon.svg).*)",
-      missing: [
-        { type: "header", key: "next-router-prefetch" },
-        { type: "header", key: "purpose", value: "prefetch" },
-      ],
-    },
-  ],
+  matcher: ["/((?!_next/static|_next/image|icon.svg).*)"],
 };

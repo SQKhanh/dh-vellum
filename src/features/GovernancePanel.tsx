@@ -37,8 +37,8 @@ export function GovernancePanel({
     label: string,
     action: Parameters<typeof submitGovernAction>[0]["action"],
     afterSigners?: SandboxSignerSet,
-  ) => {
-    if (!canGov || !signers) return;
+  ): Promise<boolean> => {
+    if (!canGov || !signers) return false;
     setBusy(label);
     try {
       const res = await submitGovernAction({
@@ -50,8 +50,10 @@ export function GovernancePanel({
       });
       if (afterSigners) onSignersUpdated(afterSigners);
       await onTxSuccess(label, res.hash);
+      return true;
     } catch (e) {
       onError(e instanceof Error ? e.message : "Governance TX failed");
+      return false;
     } finally {
       setBusy(null);
     }

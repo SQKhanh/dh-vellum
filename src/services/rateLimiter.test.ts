@@ -32,6 +32,19 @@ describe("rateLimiter security guards", () => {
     expect(() => enforceRateLimit(bucket, "10.0.0.99", 2, 60_000, 4)).toThrow(HttpGuardError);
   });
 
+  it("prevents a blocked abusive IP from filling the global bucket and DoSing clean IPs", () => {
+    const bucket = `selfdos-${Date.now()}`;
+    // Attacker IP hits perIpMax (2) cleanly; next 20 spam attempts are rejected per-IP BEFORE global increment
+    enforceRateLimit(bucket, "203.0.113.50", 2, 60_000, 5);
+    enforceRateLimit(bucket, "203.0.113.50", 2, 60_000, 5);
+    for (let i = 0; i < 20; i++) {
+      expect(() => enforceRateLimit(bucket, "203.0.113.50", 2, 60_000, 5)).toThrow(HttpGuardError);
+    }
+    // Clean IP B must still have full perIpMax=2 requests available within globalMax=5
+    enforceRateLimit(bucket, "198.51.100.77", 2, 60_000, 5);
+    enforceRateLimit(bucket, "198.51.100.77", 2, 60_000, 5);
+  });
+
   it("aborts streaming request bodies larger than 64 KB with 413 and blocks cross-origin 403", async () => {
     const bigChunk = new Uint8Array(70_000).fill(97);
     const stream = new ReadableStream({

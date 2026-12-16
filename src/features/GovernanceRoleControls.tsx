@@ -20,7 +20,7 @@ export function GovernanceRoleControls({
   canGov: boolean;
   busy: string | null;
   signers: SandboxSignerSet | null;
-  onRunGov: (label: string, action: GovAction, afterSigners?: SandboxSignerSet) => Promise<void>;
+  onRunGov: (label: string, action: GovAction, afterSigners?: SandboxSignerSet) => Promise<boolean>;
   onError: (msg: string) => void;
 }) {
   const [proposerAddr, setProposerAddr] = useState("");
@@ -57,25 +57,25 @@ export function GovernanceRoleControls({
     }
   };
 
-  const rotateAddress = (kind: "proposer" | "auditor", raw: string) => {
+  const rotateAddress = async (kind: "proposer" | "auditor", raw: string) => {
     const trimmed = raw.trim();
     if (!/^[GC][A-Z2-7]{55}$/.test(trimmed)) {
       onError("Enter a valid Stellar G... or C... public address");
       return;
     }
     if (kind === "proposer") {
-      void onRunGov("Rotated CFO-designated Proposer account", {
+      const ok = await onRunGov("Rotated CFO-designated Proposer account", {
         type: "SetProposer",
         proposer: trimmed,
       });
-      setProposerAddr("");
+      if (ok) setProposerAddr("");
       return;
     }
-    void onRunGov("Rotated CFO-designated Auditor account", {
+    const ok = await onRunGov("Rotated CFO-designated Auditor account", {
       type: "SetAuditor",
       auditor: trimmed,
     });
-    setAuditorAddr("");
+    if (ok) setAuditorAddr("");
   };
 
   return (
@@ -110,7 +110,7 @@ export function GovernanceRoleControls({
       </div>
 
       <details className="subtle-panel p-3 text-xs">
-        <summary className="cursor-pointer font-semibold">
+        <summary className="flex min-h-[44px] cursor-pointer items-center font-semibold">
           Role Assignment (Rotate Proposer &amp; Auditor)
         </summary>
         <div className="mt-3 space-y-2.5">
@@ -126,7 +126,7 @@ export function GovernanceRoleControls({
               <button
                 type="button"
                 disabled={!canGov || busy !== null || !proposerAddr.trim()}
-                onClick={() => rotateAddress("proposer", proposerAddr)}
+                onClick={() => void rotateAddress("proposer", proposerAddr)}
                 className="btn-secondary min-h-[44px] shrink-0 px-3 text-xs disabled:opacity-45"
               >
                 Set Proposer
@@ -145,7 +145,7 @@ export function GovernanceRoleControls({
               <button
                 type="button"
                 disabled={!canGov || busy !== null || !auditorAddr.trim()}
-                onClick={() => rotateAddress("auditor", auditorAddr)}
+                onClick={() => void rotateAddress("auditor", auditorAddr)}
                 className="btn-secondary min-h-[44px] shrink-0 px-3 text-xs disabled:opacity-45"
               >
                 Set Auditor

@@ -84,15 +84,19 @@ export async function readBoundedJsonBody<T>(
   }
 }
 
-function checkWindow(key: string, maxRequests: number, windowMs: number, now: number): void {
+function getActiveTimestamps(
+  key: string,
+  maxRequests: number,
+  windowMs: number,
+  now: number,
+): number[] {
   const recent = (rateBuckets.get(key) ?? []).filter((ts) => now - ts < windowMs);
   if (recent.length >= maxRequests) {
     const oldest = recent[0] ?? now;
     const retryAfter = Math.max(1, Math.ceil((windowMs - (now - oldest)) / 1000));
     throw new HttpGuardError(429, `Rate limit exceeded. Retry in ${retryAfter}s.`, retryAfter);
   }
-  recent.push(now);
-  rateBuckets.set(key, recent);
+  return recent;
 }
 
 export function enforceRateLimit(
@@ -103,8 +107,17 @@ export function enforceRateLimit(
   globalMax = perIpMax * 4,
 ): void {
   const now = Date.now();
-  checkWindow(`${bucket}:global`, globalMax, windowMs, now);
-  checkWindow(`${bucket}:${ip}`, perIpMax, windowMs, now);
+  const ipKey = `${bucket}:${ip}`;
+  const globalKey = `${bucket}:global`;
+
+  // Evaluate per-IP gate BEFORE counting toward global cap so one abusive IP cannot self-DoS clean users.
+  const ipRecent = getActiveTimestamps(ipKey, perIpMax, windowMs, now);
+  const globalRecent = getActiveTimestamps(globalKey, globalMax, windowMs, now);
+
+  ipRecent.push(now);
+  globalRecent.push(now);
+  rateBuckets.set(ipKey, ipRecent);
+  rateBuckets.set(globalKey, globalRecent);
 
   if (rateBuckets.size > 1_000) {
     for (const [k, list] of rateBuckets.entries()) {
