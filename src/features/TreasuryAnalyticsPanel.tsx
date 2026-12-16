@@ -5,9 +5,10 @@ import { explorerTxUrl } from "@/domain/links";
 import { formatUsdCents } from "@/domain/policyMath";
 import { computeTreasuryAnalytics, loadVendorTagsFromStorage, VENDOR_TAGS_EVENT, type VendorTag } from "@/domain/treasuryAnalytics";
 import type { VaultState } from "@/domain/types";
-import { AddressLink, Panel, StatusLabel } from "./shared/StatusHelpers";
+import { AddressLink, Panel, StatusLabel, useVaultNetwork } from "./shared/StatusHelpers";
 
 export function TreasuryAnalyticsPanel({ vault }: { vault: VaultState }) {
+  const network = useVaultNetwork();
   const [tags, setTags] = useState<Record<string, VendorTag>>({});
   const [selectedLedger, setSelectedLedger] = useState<number | null>(null);
   useEffect(() => {
@@ -91,7 +92,7 @@ export function TreasuryAnalyticsPanel({ vault }: { vault: VaultState }) {
           {ledgerTraceEvents.map((ev) => (
             <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 border-t pt-1" style={{ borderColor: "var(--border-hairline)" }}>
               <span>{ev.detail}</span>
-              <a href={explorerTxUrl(ev.txHash)} target="_blank" rel="noreferrer" className="code-addr inline-flex min-h-[44px] items-center underline" style={{ color: "var(--accent-primary)" }}>{ev.txHash.slice(0, 14)}...</a>
+              <a href={explorerTxUrl(ev.txHash, network)} target="_blank" rel="noreferrer" className="code-addr inline-flex min-h-[44px] items-center underline" style={{ color: "var(--accent-primary)" }}>{ev.txHash.slice(0, 14)}...</a>
             </div>
           ))}
         </div>

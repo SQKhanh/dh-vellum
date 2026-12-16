@@ -11,9 +11,9 @@ const STEPS = [
 ];
 
 export function OnboardingWalkthrough({
-  isSandboxMode, onDeploySandbox, onOpenTab, onClose,
+  isSandboxMode, readOnlyInspect = false, onDeploySandbox, onOpenTab, onClose,
 }: {
-  isSandboxMode: boolean; onDeploySandbox: () => void; onOpenTab: (t: AppTab) => void; onClose: () => void;
+  isSandboxMode: boolean; readOnlyInspect?: boolean; onDeploySandbox: () => void; onOpenTab: (t: AppTab) => void; onClose: () => void;
 }) {
   const [stepIdx, setStepIdx] = useState(0);
   const step = STEPS[stepIdx] ?? STEPS[0];
@@ -22,16 +22,17 @@ export function OnboardingWalkthrough({
     <Panel
       title={`Guided Evaluator Tour (${stepIdx + 1}/${STEPS.length})`}
       subtitle={step.title}
-      right={<StatusLabel tone={isSandboxMode ? "ok" : "neutral"} text={isSandboxMode ? "Sandbox Active" : "Showcase Mode"} />}
+      right={<StatusLabel tone={isSandboxMode ? "ok" : "neutral"} text={readOnlyInspect ? "Mainnet Inspect" : isSandboxMode ? "Sandbox Active" : "Showcase Mode"} />}
     >
       <p className="text-xs" style={{ color: "var(--ink-secondary)" }}>{step.desc}</p>
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <button
           type="button"
+          disabled={stepIdx === 1 && readOnlyInspect}
           onClick={() => (stepIdx === 1 ? onDeploySandbox() : onOpenTab(step.tab))}
-          className="btn-primary min-h-[44px] px-3.5 font-medium"
+          className="btn-primary min-h-[44px] px-3.5 font-medium disabled:opacity-45"
         >
-          {step.cta}
+          {stepIdx === 1 && readOnlyInspect ? "Switch to Testnet to Deploy Sandbox" : step.cta}
         </button>
         <div className="flex items-center gap-2">
           <button type="button" onClick={onClose} className="btn-secondary min-h-[44px] px-3 font-medium">Skip</button>

@@ -7,7 +7,7 @@ import { explorerTxUrl } from "@/domain/links";
 import { filterLedgerEvents } from "@/domain/treasuryAnalytics";
 import type { AssetCode, VaultState } from "@/domain/types";
 import { generateAndVerifyRecoveryBundle, type SandboxSignerSet } from "@/services/sandboxClient";
-import { Panel, StatusLabel } from "./shared/StatusHelpers";
+import { Panel, StatusLabel, useVaultNetwork } from "./shared/StatusHelpers";
 
 function triggerDownload(filename: string, content: string, mime: string) {
   const blob = new Blob([content], { type: mime });
@@ -22,6 +22,7 @@ export function AuditTrailCard({
 }: {
   vault: VaultState; signers: SandboxSignerSet | null; onToast: (msg: string, tone: "ok" | "error") => void;
 }) {
+  const network = useVaultNetwork();
   const [recoveryPreview, setRecoveryPreview] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [laneFilter, setLaneFilter] = useState<string>("ALL");
@@ -78,7 +79,7 @@ export function AuditTrailCard({
           {filtered.map((ev) => (
             <div key={ev.id} className="subtle-panel p-2.5 flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0 break-all"><StatusLabel tone="neutral" text={ev.kind} /> <span className="ml-1.5">{ev.detail}</span></div>
-              <a href={explorerTxUrl(ev.txHash)} target="_blank" rel="noreferrer" className="code-addr inline-flex min-h-[44px] items-center underline shrink-0" style={{ color: "var(--accent-primary)" }}>
+              <a href={explorerTxUrl(ev.txHash, network)} target="_blank" rel="noreferrer" className="code-addr inline-flex min-h-[44px] items-center underline shrink-0" style={{ color: "var(--accent-primary)" }}>
                 L#{ev.ledger} · {ev.txHash.slice(0, 8)}...
               </a>
             </div>

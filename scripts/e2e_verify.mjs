@@ -154,6 +154,8 @@ async function runMode(isProd) {
 
     await page.locator("nav[aria-label='Workspace Tabs'] button:has-text('Governance')").click();
     await page.locator("text=Dual-Oracle Circuit Breaker").waitFor();
+    await page.locator("text=Fireblocks-Grade Policy Attack-Path Simulator (8 Scenarios)").waitFor();
+    await page.locator("button:has-text('Re-Run 8 Attack Paths')").click();
     const area = page.locator("textarea[aria-label='Policy manifest JSON']");
     await area.fill((await area.inputValue()).replace(/"timelockSecs": \d+/, '"timelockSecs": 120'));
     await page.locator("text=1 Pending Diff(s)").waitFor();
@@ -163,6 +165,11 @@ async function runMode(isProd) {
 
     await page.locator("nav[aria-label='Workspace Tabs'] button:has-text('Transfers')").click();
     await page.locator("text=Batch Pre-Flight Simulation").waitFor();
+    await page.locator("text=Clear-Sign Impact & Ledger State Diff").first().waitFor();
+    await page.locator("button:has-text('Live SDEX Quote')").click();
+    await page.locator("text=Est. Receive:").waitFor({ timeout: 15_000 });
+    await page.locator("button:has-text('Scan Claimables')").click();
+    await page.locator("text=Pending Claimable Balances:").waitFor({ timeout: 15_000 });
     await page.locator("button:has-text('Probe Live HTTP 402 Challenge')").click();
     await page.locator("text=HTTP 402 | X-PAYMENT-402:").waitFor({ timeout: 15_000 });
     if (isProd) await page.screenshot({ path: path.join(IMG_DIR, "transfers-queue.png"), fullPage: true });

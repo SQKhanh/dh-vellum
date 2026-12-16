@@ -1,4 +1,5 @@
 import { deriveActionInboxItems } from "./actionInbox";
+import { runAttackPathSimulation } from "./attackPathEngine";
 import { formatUsdCents } from "./policyMath";
 import { deriveRunwaySnapshot, type RunwaySnapshot } from "./runwayEngine";
 import { computeTreasuryAnalytics } from "./treasuryAnalytics";
@@ -14,7 +15,7 @@ export interface CommandPaletteResult {
   id: string; kind: "answer" | "action"; title: string; subtitle: string; badge: string; action: CommandExecution;
 }
 
-export function runTreasuryCommand(rawQuery: string, vault: VaultState, runway: RunwaySnapshot): CommandPaletteResult[] {
+export function runTreasuryCommand(rawQuery: string, vault: VaultState, runway: RunwaySnapshot, readOnlyInspect = false): CommandPaletteResult[] {
   const q = rawQuery.trim().toLowerCase();
   const analytics = computeTreasuryAnalytics(vault);
   const inbox = deriveActionInboxItems(vault, "cfo");
@@ -34,7 +35,7 @@ export function runTreasuryCommand(rawQuery: string, vault: VaultState, runway: 
   }
 
   const payMatch = q.match(/^pay\s+(\d+(?:\.\d{1,4})?)\s*(xlm|usdc)?$/);
-  if (payMatch) {
+  if (payMatch && !readOnlyInspect) {
     const asset: AssetCode = (payMatch[2] || "xlm").toUpperCase() === "USDC" ? "USDC" : "XLM";
     out.push({
       id: "act-pay", kind: "action",
@@ -91,8 +92,29 @@ export function runTreasuryCommand(rawQuery: string, vault: VaultState, runway: 
     }
   }
 
+  if (q.includes("blast") || q.includes("attack") || q.includes("posture") || q.includes("grade")) {
+    const rep = runAttackPathSimulation(vault);
+    out.push({
+      id: "q-attack", kind: "answer",
+      title: `Security Posture Grade ${rep.grade} (${rep.score}/100) · ${rep.protectedCount}/8 Protected`,
+      subtitle: rep.scenarios[0] ? `Delegate Max Blast: ${rep.scenarios[0].blastRadiusLabel}` : "Run 8-scenario simulation in Governance",
+      badge: "Attack Sim",
+      action: { type: "navigate", tab: "governance" },
+    });
+  }
+
+  if (q.includes("fx") || q.includes("sdex") || q.includes("swift") || q.includes("claim")) {
+    out.push({
+      id: "q-fx", kind: "action",
+      title: "Open Stellar Cross-Border SDEX FX & Claimable Escrow",
+      subtitle: "Compare live orderbook quotes vs SWIFT ($35 + 3.5%) & scan Trustline readiness",
+      badge: "Stellar FX",
+      action: { type: "navigate", tab: "transfers" },
+    });
+  }
+
   const staticActions: CommandPaletteResult[] = [
-    { id: "act-org", kind: "action", title: "Create New Organization Treasury (3-Step Wizard)", subtitle: "Pick Startup / DAO / Enterprise preset & deploy isolated vault", badge: "Wizard", action: { type: "open_wizard" } },
+    ...(readOnlyInspect ? [] : [{ id: "act-org", kind: "action" as const, title: "Create New Organization Treasury (3-Step Wizard)", subtitle: "Pick Startup / DAO / Enterprise preset & deploy isolated vault", badge: "Wizard", action: { type: "open_wizard" as const } }]),
     { id: "act-erp", kind: "action", title: "Download Double-Entry ERP Accounting CSV", subtitle: "RFC 4180 guarded Debit == Credit journal", badge: "Export", action: { type: "export_erp" } },
     { id: "act-audit", kind: "action", title: "Download Complete Treasury Audit CSV", subtitle: "Lanes, disbursements, incidents & digests", badge: "Export", action: { type: "export_audit" } },
     { id: "act-rebal", kind: "action", title: "Jump to Sub-Accounts & Cross-Lane Rebalance", subtitle: "Move XLM/USDC reserves across CAP-84 W... compartments", badge: "Navigate", action: { type: "navigate", tab: "subaccounts" } },

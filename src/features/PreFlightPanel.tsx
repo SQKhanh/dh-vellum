@@ -1,17 +1,23 @@
 "use client";
 
 import { AlertTriangle, CheckCircle2, ShieldAlert } from "lucide-react";
+import type { FraudShieldReport } from "@/domain/fraudShield";
 import { formatUsdCents, type BatchPreFlightResult } from "@/domain/policyMath";
 import type { PreFlightDiff, SubAccountLane } from "@/domain/types";
+import type { HorizonAccountReadiness } from "@/services/stellarFxService";
+import { FraudShieldStrip } from "./FraudShieldStrip";
 import { Panel, StatusLabel } from "./shared/StatusHelpers";
 
 export function PreFlightPanel({
-  mode, lane, single, batch,
+  mode, lane, single, batch, shield, recipients = [], readinessMap = {},
 }: {
   mode: "single" | "batch";
   lane?: SubAccountLane | null;
   single?: PreFlightDiff | null;
   batch?: BatchPreFlightResult;
+  shield?: FraudShieldReport | null;
+  recipients?: string[];
+  readinessMap?: Record<string, HorizonAccountReadiness>;
 }) {
   if (mode === "batch" && batch) {
     return (
@@ -39,6 +45,7 @@ export function PreFlightPanel({
             {batch.errors.map((e, i) => <li key={i} className="flex items-start gap-1.5"><AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" /><span>{e}</span></li>)}
           </ul>
         )}
+        {shield && <FraudShieldStrip report={shield} recipients={recipients} readinessMap={readinessMap} />}
       </Panel>
     );
   }
@@ -64,6 +71,7 @@ export function PreFlightPanel({
       <ul className="space-y-1 text-xs" style={{ color: "var(--ink-secondary)" }}>
         {single.firewallGuarantees.map((g) => <li key={g} className="flex items-center gap-1.5"><CheckCircle2 className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--accent-ok)" }} /><span>{g}</span></li>)}
       </ul>
+      {shield && <FraudShieldStrip report={shield} recipients={recipients} readinessMap={readinessMap} />}
     </Panel>
   );
 }

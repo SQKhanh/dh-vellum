@@ -2,6 +2,7 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { deriveActionInboxItems, deriveConsolidatedLiquidity } from "./actionInbox";
 import { runTreasuryCommand } from "./commandEngine";
+import { explorerContractUrl, explorerTxUrl } from "./links";
 import { deriveRunwaySnapshot } from "./runwayEngine";
 import {
   defaultSavedVaults, removeSavedVault, safeJsonParse, sanitizeSavedVaults, upsertSavedVault,
@@ -104,6 +105,16 @@ describe("commandEngine deterministic query & parser safety", () => {
     expect(payRes?.action.assetCode).toBe("USDC");
     expect(payRes?.action.amountStr).toBe("25");
     expect(runTreasuryCommand("runway", v, runway).some((r) => r.id === "q-runway")).toBe(true);
+    // [MEDIUM-1] NaN/Infinity macro inputs and massive timestamps never throw
+    const oddSnap = deriveRunwaySnapshot(
+      makeMockVaultState({ lanes: [makeMockLane({ dailySpentUsdCents: 1 })], ledger: { sequence: 5000, closeTimeSec: Number.MAX_SAFE_INTEGER, closeTimeMs: "0", protocolVersion: 30, oldestLedger: 1 } }),
+      { xlmShockPct: Number.NaN, usdcPriceUsd: Number.POSITIVE_INFINITY, burnMultiplierPct: Number.NaN },
+    );
+    expect(oddSnap.zeroCashDateIso).toBe("9999+");
+    // [LOW-1] Network-aware explorer links + [LOW-2] Mainnet command lockout
+    expect(explorerContractUrl(C2, "mainnet")).toContain("/explorer/public/contract/");
+    expect(explorerTxUrl("ab".repeat(32), "mainnet")).toContain("/explorer/public/tx/");
+    expect(runTreasuryCommand("pay 25 usdc", v, runway, true).some((r) => r.action.type === "prefill_pay")).toBe(false);
 
     fc.assert(fc.property(fc.string({ maxLength: 60 }), (s) => {
       const res = runTreasuryCommand(s, v, runway);

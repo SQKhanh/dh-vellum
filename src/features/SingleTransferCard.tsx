@@ -6,13 +6,13 @@ import { Panel } from "./shared/StatusHelpers";
 
 export function SingleTransferCard({
   vault, activeLane, laneId, assetCode, toAddr, amountStr, invoiceRef, memo,
-  canPropose, canFastDelegate, busy, preFlight,
+  canPropose, canFastDelegate, fraudBlocked = false, busy, preFlight,
   onChangeLane, onChangeAsset, onChangeTo, onChangeAmount, onChangeInvoiceRef, onChangeMemo,
   onSubmitFast, onSubmitProposal,
 }: {
   vault: VaultState; activeLane: SubAccountLane | null; laneId: number; assetCode: AssetCode;
   toAddr: string; amountStr: string; invoiceRef: string; memo: string;
-  canPropose: boolean; canFastDelegate: boolean; busy: string | null; preFlight: PreFlightDiff | null;
+  canPropose: boolean; canFastDelegate: boolean; fraudBlocked?: boolean; busy: string | null; preFlight: PreFlightDiff | null;
   onChangeLane: (id: number) => void; onChangeAsset: (a: AssetCode) => void; onChangeTo: (v: string) => void;
   onChangeAmount: (v: string) => void; onChangeInvoiceRef: (v: string) => void; onChangeMemo: (v: string) => void;
   onSubmitFast: () => void; onSubmitProposal: () => void;
@@ -67,15 +67,15 @@ export function SingleTransferCard({
       <div className="flex flex-wrap gap-2 pt-1">
         <button
           type="button"
-          disabled={!canFastDelegate || !validAmt || preFlight?.route !== "FAST_PATH" || busy !== null}
+          disabled={!canFastDelegate || !validAmt || fraudBlocked || preFlight?.route !== "FAST_PATH" || busy !== null}
           onClick={onSubmitFast}
           className="btn-primary min-h-[44px] px-4 text-xs font-medium disabled:opacity-45"
         >
-          {busy === "fast" ? "Settling..." : "Execute Fast Path Transfer"}
+          {busy === "fast" ? "Settling..." : fraudBlocked ? "Blocked by Fraud Shield" : "Execute Fast Path Transfer"}
         </button>
         <button
           type="button"
-          disabled={!canPropose || !validAmt || busy !== null}
+          disabled={!canPropose || !validAmt || fraudBlocked || busy !== null}
           onClick={onSubmitProposal}
           className="btn-secondary min-h-[44px] px-4 text-xs font-medium disabled:opacity-45"
         >

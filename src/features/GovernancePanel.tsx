@@ -6,12 +6,14 @@ import { formatContractErrorMessage } from "@/domain/policyMath";
 import type { VaultState } from "@/domain/types";
 import type { SandboxSignerSet } from "@/services/txBuilder";
 import { submitBumpTtl, submitGovernAction, type GovActionInput } from "@/services/txBuilder";
+import { AttackPathPanel } from "./AttackPathPanel";
 import { AuditTrailCard } from "./AuditTrailCard";
 import type { ActiveRole } from "./CommandHeader";
 import { GovernanceRoleControls } from "./GovernanceRoleControls";
 import { OracleWatchdogCard } from "./OracleWatchdogCard";
 import { PolicyCodePanel } from "./PolicyCodePanel";
 import { QuorumSignerPanel } from "./QuorumSignerPanel";
+import { PanelErrorBoundary } from "./shared/PanelErrorBoundary";
 import { Panel, StatusLabel } from "./shared/StatusHelpers";
 
 export function GovernancePanel({
@@ -79,6 +81,12 @@ export function GovernancePanel({
 
       <GovernanceRoleControls vault={vault} signers={signers} canCfoWrite={canCfoWrite} busy={busy} onGovern={(a, l, k) => void handleGovern(a, l, k)} onSignersUpdated={onSignersUpdated} onToast={onToast} />
       <QuorumSignerPanel vault={vault} signers={signers} canCfoWrite={canCfoWrite} busy={busy} onGovern={(a, l, k) => void handleGovern(a, l, k)} onError={(m) => onToast(m, "error")} />
+      <PanelErrorBoundary panelName="Attack-Path Simulator">
+        <AttackPathPanel
+          vault={vault} canCfoWrite={canCfoWrite} busy={busy}
+          onHardenTimelock={(tl) => void handleGovern({ type: "SetTimelockPolicy", timelockSecs: tl, pqOnlyUsdCents: vault.config.pqOnlyUsdCents }, `Hardened Timelock to ${tl}s`, "harden-tl")}
+        />
+      </PanelErrorBoundary>
       <OracleWatchdogCard vault={vault} />
       <PolicyCodePanel vault={vault} canCfoWrite={canCfoWrite} busy={busy} onGovern={(a, l, k) => void handleGovern(a, l, k)} />
       <AuditTrailCard vault={vault} signers={signers} onToast={onToast} />

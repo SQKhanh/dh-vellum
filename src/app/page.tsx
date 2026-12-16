@@ -15,6 +15,7 @@ import { OnboardingWalkthrough } from "@/features/OnboardingWalkthrough";
 import { OrgSetupModal, type OrgWizardDeployPayload } from "@/features/OrgSetupModal";
 import { OverviewPanel } from "@/features/OverviewPanel";
 import { PanelErrorBoundary } from "@/features/shared/PanelErrorBoundary";
+import { NetworkProvider } from "@/features/shared/StatusHelpers";
 import { useTheme } from "@/features/shared/ThemeProvider";
 import { ShortcutsHelpModal } from "@/features/ShortcutsHelpModal";
 import { SubAccountsPanel } from "@/features/SubAccountsPanel";
@@ -186,7 +187,7 @@ export default function HomePage() {
           Synchronizing live Stellar ledger state...
         </div>
       ) : (
-        <>
+        <NetworkProvider network={network}>
           <CommandHeader
             vault={vault} network={network} showcaseId={deployment.showcaseVaultId} sandboxId={sandboxId} isSandboxMode={!vault.isShowcase}
             activeTab={activeTab} activeRole={activeRole} freighterAddr={freighterAddr} deploying={deploying} refreshing={refreshing} tourOpen={tourOpen}
@@ -213,7 +214,7 @@ export default function HomePage() {
             }}
             onOpenWizard={() => setWizardOpen(true)}
           />
-          {tourOpen && <OnboardingWalkthrough isSandboxMode={!vault.isShowcase} onDeploySandbox={() => void deployAndActivate()} onOpenTab={setActiveTab} onClose={() => setTourOpen(false)} />}
+          {tourOpen && <OnboardingWalkthrough isSandboxMode={!vault.isShowcase} readOnlyInspect={readOnlyInspect} onDeploySandbox={() => void deployAndActivate()} onOpenTab={setActiveTab} onClose={() => setTourOpen(false)} />}
 
           {activeTab === "overview" && (
             <PanelErrorBoundary panelName="Overview">
@@ -237,9 +238,9 @@ export default function HomePage() {
           )}
 
           <OrgSetupModal open={wizardOpen} deploying={deploying} freighterAddr={freighterAddr} onClose={() => setWizardOpen(false)} onDeploy={(p) => void deployAndActivate(p)} />
-          <CommandPaletteModal open={paletteOpen} vault={vault} onClose={() => setPaletteOpen(false)} onExecute={handleCommandExec} />
+          <CommandPaletteModal open={paletteOpen} vault={vault} readOnlyInspect={readOnlyInspect} onClose={() => setPaletteOpen(false)} onExecute={handleCommandExec} />
           <ShortcutsHelpModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
-        </>
+        </NetworkProvider>
       )}
     </main>
   );

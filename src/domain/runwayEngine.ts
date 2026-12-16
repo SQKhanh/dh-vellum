@@ -29,9 +29,12 @@ const isOutflowEvent = (e: LedgerEventItem) =>
   e.kind === "Policy Transfer" || e.kind === "Proposal Settled" || e.kind === "Batch Settled" || e.kind === "Disbursement Settled";
 
 export function deriveRunwaySnapshot(vault: VaultState, macro: MacroStressInput = { xlmShockPct: 0, usdcPriceUsd: 1, burnMultiplierPct: 100 }): RunwaySnapshot {
-  const clampXlmPct = Math.max(-60, Math.min(100, macro.xlmShockPct));
-  const clampUsdc = Math.max(0.95, Math.min(1.03, macro.usdcPriceUsd));
-  const clampBurnPct = Math.max(50, Math.min(300, macro.burnMultiplierPct));
+  const rawXlm = Number.isFinite(macro.xlmShockPct) ? macro.xlmShockPct : 0;
+  const rawUsdc = Number.isFinite(macro.usdcPriceUsd) ? macro.usdcPriceUsd : 1;
+  const rawBurn = Number.isFinite(macro.burnMultiplierPct) ? macro.burnMultiplierPct : 100;
+  const clampXlmPct = Math.max(-60, Math.min(100, rawXlm));
+  const clampUsdc = Math.max(0.95, Math.min(1.03, rawUsdc));
+  const clampBurnPct = Math.max(50, Math.min(300, rawBurn));
 
   const baseXp = BigInt(Math.max(vault.xlmOracle.conservativeMicro, 0));
   const baseUp = BigInt(Math.max(vault.usdcOracle.conservativeMicro, 0));
@@ -98,7 +101,11 @@ export function deriveRunwaySnapshot(vault: VaultState, macro: MacroStressInput 
   }));
 
   const zeroDay = stressedRunwayDays;
-  const zeroCashDateIso = zeroDay !== null ? new Date((vault.ledger.closeTimeSec + zeroDay * 86_400) * 1000).toISOString().slice(0, 10) : null;
+  const baseSec = Number.isFinite(vault.ledger.closeTimeSec) ? vault.ledger.closeTimeSec : 0;
+  const zeroMs = zeroDay !== null ? (baseSec + zeroDay * 86_400) * 1000 : null;
+  const zeroCashDateIso = zeroMs !== null && Number.isFinite(zeroMs)
+    ? (Math.abs(zeroMs) <= 8.64e15 ? new Date(zeroMs).toISOString().slice(0, 10) : "9999+")
+    : null;
   const suggestion = buildDeficitSuggestion(laneRunways, shockXp, shockUp);
 
   return { baseNavUsdCents: baseNav, shockedNavUsdCents: shockNav, dailyBurnUsdCents: dailyBurn, stressedBurnUsdCents: stressedBurn, baseRunwayDays, stressedRunwayDays, bearRunwayDays, zeroCashDateIso, depegTriggered, pqEscalationCount, laneRunways, fanSeries, sourceEvents, suggestion };

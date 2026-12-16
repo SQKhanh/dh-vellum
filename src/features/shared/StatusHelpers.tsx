@@ -1,9 +1,16 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { Check, Copy, ExternalLink } from "lucide-react";
 import { explorerContractUrl } from "@/domain/links";
 import { shortenAddr } from "@/domain/policyMath";
+import type { NetworkId } from "@/domain/storageAdapter";
+
+const VaultNetworkContext = createContext<NetworkId>("testnet");
+export function NetworkProvider({ network, children }: { network: NetworkId; children: ReactNode }) {
+  return <VaultNetworkContext.Provider value={network}>{children}</VaultNetworkContext.Provider>;
+}
+export const useVaultNetwork = () => useContext(VaultNetworkContext);
 
 export type Tone = "ok" | "warn" | "danger" | "neutral";
 const TONE_CSS: Record<Tone, { bg: string; color: string }> = {
@@ -44,9 +51,10 @@ export function StatusLabel({ tone, text }: { tone: Tone; text: string }) {
 }
 
 export function AddressLink({ address, chars = 6 }: { address: string; chars?: number }) {
+  const network = useVaultNetwork();
   return (
     <a
-      href={explorerContractUrl(address)}
+      href={explorerContractUrl(address, network)}
       target="_blank"
       rel="noreferrer"
       className="code-addr inline-flex min-h-[44px] items-center gap-1 underline-offset-2 hover:underline"

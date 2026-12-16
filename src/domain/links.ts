@@ -45,11 +45,13 @@ export function muxedToBaseContractId(wAddr: string): string | null {
   return encodeB32(payload);
 }
 
-export function explorerContractUrl(address: string): string {
-  if (!address) return "https://stellar.expert/explorer/testnet";
-  if (address.startsWith("G")) return `https://stellar.expert/explorer/testnet/account/${address}`;
+export function explorerContractUrl(address: string, network: "testnet" | "mainnet" = "testnet"): string {
+  const seg = network === "mainnet" ? "public" : "testnet";
+  if (!address) return `https://stellar.expert/explorer/${seg}`;
+  if (address.startsWith("G")) return `https://stellar.expert/explorer/${seg}/account/${address}`;
   const target = address.startsWith("W") ? (muxedToBaseContractId(address) ?? address) : address;
-  return `https://stellar.expert/explorer/testnet/contract/${target}`;
+  return `https://stellar.expert/explorer/${seg}/contract/${target}`;
 }
 
-export const explorerTxUrl = (txHash: string) => `https://stellar.expert/explorer/testnet/tx/${txHash}`;
+export const explorerTxUrl = (txHash: string, network: "testnet" | "mainnet" = "testnet") =>
+  `https://stellar.expert/explorer/${network === "mainnet" ? "public" : "testnet"}/tx/${txHash}`;

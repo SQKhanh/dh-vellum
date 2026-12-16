@@ -23,23 +23,59 @@ export interface DeploySandboxInput {
   quorumThreshold?: number; timelockSecs?: number; pqOnlyUsdCents?: number; laneSpecs?: WizardLaneSpec[];
 }
 
-function assertValidInput(b: DeploySandboxInput): void {
-  if (!/^[0-9a-fA-F]{64}$/.test(b.cfoPqPkHashHex || "")) throw new HttpGuardError(400, "Invalid CFO ML-DSA-65 digest");
-  if (b.cfoPasskeyPkHex !== null && !/^04[0-9a-fA-F]{128}$/.test(b.cfoPasskeyPkHex || "")) throw new HttpGuardError(400, "Invalid P-256 pk");
-  const addrs = [b.proposerPublicKey, b.delegate1PublicKey, b.delegate2PublicKey, b.auditorPublicKey, b.vendor1PublicKey, b.vendor2PublicKey];
-  if (b.depositorPublicKey) addrs.push(b.depositorPublicKey);
-  if (b.cosignerPublicKey) addrs.push(b.cosignerPublicKey);
-  if (addrs.some((a) => !StrKey.isValidEd25519PublicKey(a))) throw new HttpGuardError(400, "Invalid Stellar role key");
-  if (b.proposerPublicKey === b.auditorPublicKey) throw new HttpGuardError(400, "Proposer and Auditor must be distinct");
-  if (b.delegate1PublicKey === b.proposerPublicKey || b.delegate1PublicKey === b.auditorPublicKey || b.delegate2PublicKey === b.proposerPublicKey || b.delegate2PublicKey === b.auditorPublicKey) {
+export function assertValidDeployInput(raw: unknown): DeploySandboxInput {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new HttpGuardError(400, "Deploy payload must be a JSON object");
+  }
+  const b = raw as Record<string, unknown>;
+  if (typeof b.cfoPqPkHashHex !== "string" || !/^[0-9a-fA-F]{64}$/.test(b.cfoPqPkHashHex)) {
+    throw new HttpGuardError(400, "Invalid CFO ML-DSA-65 digest");
+  }
+  if (b.cfoPasskeyPkHex !== null && (typeof b.cfoPasskeyPkHex !== "string" || !/^04[0-9a-fA-F]{128}$/.test(b.cfoPasskeyPkHex))) {
+    throw new HttpGuardError(400, "Invalid P-256 pk");
+  }
+  const reqKeys = ["proposerPublicKey", "delegate1PublicKey", "delegate2PublicKey", "auditorPublicKey", "vendor1PublicKey", "vendor2PublicKey"] as const;
+  for (const k of reqKeys) {
+    if (typeof b[k] !== "string" || !StrKey.isValidEd25519PublicKey(b[k] as string)) {
+      throw new HttpGuardError(400, `Invalid Stellar role key: ${k}`);
+    }
+  }
+  for (const optKey of ["depositorPublicKey", "cosignerPublicKey"] as const) {
+    if (b[optKey] !== undefined && (typeof b[optKey] !== "string" || !StrKey.isValidEd25519PublicKey(b[optKey] as string))) {
+      throw new HttpGuardError(400, `Invalid optional key: ${optKey}`);
+    }
+  }
+  const d = b as unknown as DeploySandboxInput;
+  if (d.proposerPublicKey === d.auditorPublicKey) throw new HttpGuardError(400, "Proposer and Auditor must be distinct");
+  if (d.delegate1PublicKey === d.proposerPublicKey || d.delegate1PublicKey === d.auditorPublicKey || d.delegate2PublicKey === d.proposerPublicKey || d.delegate2PublicKey === d.auditorPublicKey) {
     throw new HttpGuardError(400, "Operational delegates must differ from Proposer and Auditor");
   }
-  if (b.laneSpecs && b.laneSpecs.length !== 3) throw new HttpGuardError(400, "Exactly 3 department lanes required");
+  const checkBound = (val: unknown, name: string, min: number, max: number) => {
+    if (val === undefined) return;
+    if (typeof val !== "number" || !Number.isFinite(val) || val < min || val > max) {
+      throw new HttpGuardError(400, `${name} must be finite within ${min}..${max}`);
+    }
+  };
+  checkBound(b.quorumThreshold, "quorumThreshold", 1, 3);
+  checkBound(b.timelockSecs, "timelockSecs", 30, 86_400);
+  checkBound(b.pqOnlyUsdCents, "pqOnlyUsdCents", 100, 10_000_000);
+  if (b.laneSpecs !== undefined) {
+    if (!Array.isArray(b.laneSpecs) || b.laneSpecs.length !== 3) throw new HttpGuardError(400, "Exactly 3 department lanes required");
+    for (const s of b.laneSpecs) {
+      if (!s || typeof s !== "object" || Array.isArray(s)) throw new HttpGuardError(400, "Invalid laneSpec item");
+      const r = s as Record<string, unknown>;
+      if (typeof r.label !== "string" || !r.label.trim()) throw new HttpGuardError(400, "Invalid laneSpec label");
+      checkBound(r.singleTxCapUsdCents, "laneSpecs.singleTxCapUsdCents", 100, 50_000_000);
+      checkBound(r.dailyCapUsdCents, "laneSpecs.dailyCapUsdCents", 100, 200_000_000);
+      checkBound(r.maxTxPerDay, "laneSpecs.maxTxPerDay", 1, 100);
+    }
+  }
+  return d;
 }
 
-export async function deployIsolatedSandboxServer(body: DeploySandboxInput, trustedRpId = "localhost") {
+export async function deployIsolatedSandboxServer(rawBody: DeploySandboxInput, trustedRpId = "localhost") {
   if (!deployment.factoryId) throw new HttpGuardError(500, "VaultFactory address not configured");
-  assertValidInput(body);
+  const body = assertValidDeployInput(rawBody);
 
   const sponsor = await getSandboxSponsor(2300);
   const srv = getRpcServer();

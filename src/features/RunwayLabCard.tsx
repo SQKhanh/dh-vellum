@@ -6,7 +6,7 @@ import { explorerTxUrl } from "@/domain/links";
 import { formatUsdCents } from "@/domain/policyMath";
 import { deriveRunwaySnapshot, type DeficitRebalanceSuggestion, type MacroStressInput } from "@/domain/runwayEngine";
 import type { VaultState } from "@/domain/types";
-import { Panel, StatusLabel } from "./shared/StatusHelpers";
+import { Panel, StatusLabel, useVaultNetwork } from "./shared/StatusHelpers";
 
 export function RunwayLabCard({
   vault, externalMacro, onStageRebalance,
@@ -15,6 +15,7 @@ export function RunwayLabCard({
   externalMacro?: MacroStressInput | null;
   onStageRebalance: (suggestion: DeficitRebalanceSuggestion) => void;
 }) {
+  const network = useVaultNetwork();
   const [macro, setMacro] = useState<MacroStressInput>({ xlmShockPct: 0, usdcPriceUsd: 1.0, burnMultiplierPct: 100 });
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -128,7 +129,7 @@ export function RunwayLabCard({
               {snap.sourceEvents.slice(0, 8).map((ev) => (
                 <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 border-t pt-1.5" style={{ borderColor: "var(--border-hairline)" }}>
                   <span>Ledger #{ev.ledger.toLocaleString()} · {ev.detail}</span>
-                  <a href={explorerTxUrl(ev.txHash)} target="_blank" rel="noreferrer" className="code-addr inline-flex min-h-[44px] items-center gap-1 underline" style={{ color: "var(--accent-primary)" }}>
+                  <a href={explorerTxUrl(ev.txHash, network)} target="_blank" rel="noreferrer" className="code-addr inline-flex min-h-[44px] items-center gap-1 underline" style={{ color: "var(--accent-primary)" }}>
                     <span>{ev.txHash.slice(0, 12)}...</span><ExternalLink className="h-3 w-3" />
                   </a>
                 </div>

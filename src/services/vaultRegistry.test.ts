@@ -1,5 +1,8 @@
+import { Keypair } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
 import { createMemoryStorage } from "@/domain/storageAdapter";
+import { HttpGuardError } from "./rateLimiter";
+import { assertValidDeployInput } from "./sandboxDeployer";
 import { VaultRegistryService } from "./vaultRegistry";
 
 const C2 = "CBOY247RDDV4IFO4JY6SW2KDEN5UQKUYSVYG46XMO2Z5EKVV2XL74THF";
@@ -16,7 +19,22 @@ describe("VaultRegistryService", () => {
 
     reg.setActiveVaultId(C3);
     expect(reg.getActiveVaultId(C2)).toBe(C3);
+    const poisoned = new VaultRegistryService(createMemoryStorage({ "vellum:active-vault:v1": "javascript:alert(1)" }));
+    expect(poisoned.getActiveVaultId(C2)).toBe(C2);
     reg.setNetwork("mainnet");
     expect(reg.getNetwork()).toBe("mainnet");
+  });
+
+  it("[HIGH-1] rejects non-object, NaN scalars, and bad laneSpecs with 400 before sponsor lookup", () => {
+    const k = () => Keypair.random().publicKey();
+    const base = {
+      cfoPqPkHashHex: "ab".repeat(32), cfoPasskeyPkHex: null,
+      proposerPublicKey: k(), delegate1PublicKey: k(), delegate2PublicKey: k(), auditorPublicKey: k(),
+      vendor1PublicKey: k(), vendor2PublicKey: k(),
+    };
+    for (const bad of [null, [], { ...base, timelockSecs: "NaN" }, { ...base, quorumThreshold: Number.NaN }, { ...base, laneSpecs: [null, null, null] }]) {
+      expect(() => assertValidDeployInput(bad)).toThrowError(HttpGuardError);
+    }
+    expect(assertValidDeployInput({ ...base, timelockSecs: 60 }).timelockSecs).toBe(60);
   });
 });

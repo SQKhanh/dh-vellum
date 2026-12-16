@@ -1,0 +1,45 @@
+import { Keypair } from "@stellar/stellar-sdk";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { clearReadinessCache, quoteSdexWithSwiftComparison, scanBatchReadiness } from "./stellarFxService";
+
+describe("stellarFxService Horizon readiness & SDEX quote", () => {
+  afterEach(() => {
+    clearReadinessCache();
+    vi.unstubAllGlobals();
+  });
+
+  it("scans active Horizon accounts, identifies missing USDC trustlines, and returns 404 safely", async () => {
+    const activeAddr = Keypair.random().publicKey();
+    const missingAddr = Keypair.random().publicKey();
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.includes(activeAddr)) {
+        return new Response(JSON.stringify({
+          subentry_count: 1,
+          last_modified_ledger: 6_280_900,
+          balances: [{ asset_type: "native", balance: "120.5000000" }],
+        }), { status: 200 });
+      }
+      return new Response("Not Found", { status: 404 });
+    }));
+
+    const map = await scanBatchReadiness([activeAddr, missingAddr], "testnet");
+    expect(map[activeAddr].exists).toBe(true);
+    expect(map[activeAddr].hasUsdcTrustline).toBe(false);
+    expect(map[activeAddr].xlmBalance).toBe("120.50");
+    expect(map[missingAddr].exists).toBe(false);
+  });
+
+  it("quotes live SDEX strict-send path and compares fee against SWIFT", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      _embedded: { records: [{ destination_amount: "23.0800000", path: [] }] },
+    }), { status: 200 })));
+
+    const res = await quoteSdexWithSwiftComparison({
+      fromAsset: "XLM", toAsset: "USDC", sendAmount: "100",
+      xlmUsdPrice: 0.232, usdcUsdPrice: 1.0, network: "testnet",
+    });
+    expect(res.quote.receiveAmount).toBe("23.0800");
+    expect(res.comparison.swiftFeeUsdCents).toBeGreaterThan(3500);
+    expect(res.comparison.savingsUsdCents).toBeGreaterThan(3400);
+  });
+});

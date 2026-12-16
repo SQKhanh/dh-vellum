@@ -7,15 +7,21 @@ import { deriveRunwaySnapshot } from "@/domain/runwayEngine";
 import type { VaultState } from "@/domain/types";
 
 export function CommandPaletteModal({
-  open, vault, onClose, onExecute,
+  open, vault, readOnlyInspect = false, onClose, onExecute,
 }: {
-  open: boolean; vault: VaultState; onClose: () => void; onExecute: (exec: CommandExecution) => void;
+  open: boolean; vault: VaultState; readOnlyInspect?: boolean; onClose: () => void; onExecute: (exec: CommandExecution) => void;
 }) {
   const [query, setQuery] = useState("");
   const [idx, setIdx] = useState(0);
 
-  const runway = useMemo(() => deriveRunwaySnapshot(vault), [vault]);
-  const results = useMemo(() => runTreasuryCommand(query, vault, runway), [query, vault, runway]);
+  const runway = useMemo(() => {
+    if (!open) return null;
+    try { return deriveRunwaySnapshot(vault); } catch { return null; }
+  }, [open, vault]);
+  const results = useMemo(() => {
+    if (!open || !runway) return [];
+    try { return runTreasuryCommand(query, vault, runway, readOnlyInspect); } catch { return []; }
+  }, [open, query, vault, runway, readOnlyInspect]);
 
   useEffect(() => {
     if (!open) { setQuery(""); setIdx(0); }

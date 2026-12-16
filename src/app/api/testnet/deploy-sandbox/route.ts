@@ -6,6 +6,7 @@ import {
   scrubPublicError,
 } from "@/services/rateLimiter";
 import {
+  assertValidDeployInput,
   deployIsolatedSandboxServer,
   type DeploySandboxInput,
 } from "@/services/sandboxDeployer";
@@ -39,9 +40,10 @@ function resolveTrustedRpId(req: Request): string {
 export async function POST(req: Request) {
   try {
     const { body, clientIp } = await readBoundedJsonBody<DeploySandboxInput>(req);
+    const validated = assertValidDeployInput(body);
     enforceRateLimit("deploy-sandbox", clientIp, 6, 600_000);
     const trustedRpId = resolveTrustedRpId(req);
-    const result = await deployIsolatedSandboxServer(body, trustedRpId);
+    const result = await deployIsolatedSandboxServer(validated, trustedRpId);
     return NextResponse.json(result);
   } catch (err) {
     if (err instanceof HttpGuardError) {

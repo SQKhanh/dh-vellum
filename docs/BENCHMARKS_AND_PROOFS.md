@@ -69,13 +69,13 @@ Measured directly against live Testnet V5 Showcase (`CBOY247RDDV4IFO4JY6SW2KDEN5
 
 ---
 
-## 5. End-to-End & Security Verification Gates (`V7 + Wave 1`)
+## 5. End-to-End & Security Verification Gates (`V7 + Wave 1 + Wave 2`)
 
 | Gate | Command | Result |
 |---|---|---|
-| Anti-Slop Design & UI Audit | `node kill_ai_slop_scan.mjs src` | **`0` slop signals** across `88` source files |
-| TypeScript & Layer Firewall | `npx tsc --noEmit && npm run check:arch` | **0 TS errors**, **0 ESLint errors/warnings**, **0 depcruise violations** (`108` modules, `426` deps), **`78/78` non-test TS/MJS files `<= 300` LOC (max `246`)**, **`29/29` Rust files `<= 300` LOC** |
-| TypeScript Unit & Property Suite | `npm test` | **15 files, 211/211 passed** (incl. `fast-check` + Wave 1 Runway/Inbox/Registry/Command engines + `<0.5ms` `x402` Prepaid Voucher suite) |
+| Anti-Slop Design & UI Audit | `node kill_ai_slop_scan.mjs src` | **`0` slop signals** across `99` source files |
+| TypeScript & Layer Firewall | `npx tsc --noEmit && npm run check:arch` | **0 TS errors**, **0 ESLint errors/warnings**, **0 depcruise violations** (`119` modules, `492` deps), **`87/87` non-test TS/MJS files `<= 300` LOC (max `247`)**, **`29/29` Rust files `<= 300` LOC** |
+| TypeScript Unit & Property Suite | `npm test` | **17 files, 218/218 passed** (incl. `fast-check` + Red-Team Wave 1 fixes + Fraud Shield + Attack-Path Simulator + SDEX/SWIFT + Claimable Escrow + `<0.5ms` `x402`) |
 | Dependency Security | `npm audit --omit=dev` | **0 vulnerabilities** |
 | CLI Agent & Offline Recovery | `npm run agent:pay -- --dry-run` & `npm run verify:recovery -- --self-test --build-emergency-xdr --action UnfreezeLane --lane 103` | Live `LaneCfg #103` verified via `getLedgerEntries`; offline FIPS 204 `ML-DSA-65` recovery XDR verified |
-| Dual-Mode Playwright E2E | `npm run test:e2e` (`DEV` + `PROD` on port `3003`) | **DEV (`16.70s` sandbox) + PROD (`29.50s` sandbox) 100% pass**, `0` console/page errors, WCAG `>= 44px` tap targets & `0` overflow across **all 4 tabs + `/methodology` + `⌘K` Command Palette + 3-Step Org Wizard at `390×844`**, Dynamic Nonce CSP verified (`mainnet.sorobanrpc.com` inspect ready), live 45s timelock countdown -> **`Execute Settlement`** settled on-chain! |
+| Dual-Mode Playwright E2E | `npm run test:e2e` (`DEV` + `PROD` on port `3003`) | **DEV (`16.21s` sandbox) + PROD (`17.82s` sandbox) 100% pass**, `0` console/page errors, WCAG `>= 44px` tap targets & `0` overflow across **all 4 tabs (incl. Attack-Path Simulator, Clear-Sign Fraud Shield, Live Horizon SDEX Quote & Scan Claimables) + `/methodology` + `⌘K` + Org Wizard at `390×844`**, Dynamic Nonce CSP verified, live 45s timelock countdown -> **`Execute Settlement`** settled on-chain! |

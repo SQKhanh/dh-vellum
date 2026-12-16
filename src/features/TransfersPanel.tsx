@@ -1,13 +1,15 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { canonicalInvoiceString } from "@/domain/exports";
+import { evaluateBatchFraudShield, evaluateSingleFraudShield } from "@/domain/fraudShield";
 import {
   buildDefaultBatchRows, evaluateBatchPreFlight, evaluatePreFlight, formatContractErrorMessage, tokensToStroops,
   type BatchDraftRow,
 } from "@/domain/policyMath";
-import { canonicalInvoiceString } from "@/domain/exports";
 import type { AssetCode, VaultState } from "@/domain/types";
 import { rememberInvoiceMetadata, type SandboxSignerSet } from "@/services/sandboxClient";
+import { scanBatchReadiness, type HorizonAccountReadiness } from "@/services/stellarFxService";
 import {
   submitApproveDisbursement, submitCreateDisbursement, submitDelegateFastTransfer,
   submitExecuteDisbursement, submitGovernAction, type ApprovalAuthMode,
@@ -15,8 +17,11 @@ import {
 import { AgentCliCard } from "./AgentCliCard";
 import { BatchPayrollCard } from "./BatchPayrollCard";
 import type { ActiveRole } from "./CommandHeader";
+import { CrossBorderFxCard } from "./CrossBorderFxCard";
 import { DisbursementQueueCard } from "./DisbursementQueueCard";
 import { PreFlightPanel } from "./PreFlightPanel";
+import { PanelErrorBoundary } from "./shared/PanelErrorBoundary";
+import { useVaultNetwork } from "./shared/StatusHelpers";
 import { SingleTransferCard } from "./SingleTransferCard";
 
 export function TransfersPanel({
@@ -34,8 +39,16 @@ export function TransfersPanel({
   const [amountStr, setAmountStr] = useState(() => prefill?.amountStr ?? "5");
   const [invoiceRef, setInvoiceRef] = useState("INV-2026-0412");
   const [memo, setMemo] = useState("Operating vendor payout");
+  const network = useVaultNetwork();
   const [batchRows, setBatchRows] = useState<BatchDraftRow[]>(() => buildDefaultBatchRows(vault));
+  const [readinessMap, setReadinessMap] = useState<Record<string, HorizonAccountReadiness>>({});
   const [busy, setBusy] = useState<string | null>(null);
+
+  useEffect(() => {
+    const addrs = [toAddr, ...batchRows.map((r) => r.to)];
+    const t = setTimeout(() => { void scanBatchReadiness(addrs, network).then(setReadinessMap).catch(() => {}); }, 300);
+    return () => clearTimeout(t);
+  }, [toAddr, batchRows, network]);
 
   useEffect(() => {
     if (!prefill) return;
@@ -67,6 +80,12 @@ export function TransfersPanel({
     xlmPriceMicro: vault.xlmOracle.conservativeMicro, usdcPriceMicro: vault.usdcOracle.conservativeMicro,
     pqOnlyUsdCents: vault.config.pqOnlyUsdCents, globalFrozen: vault.config.globalFrozen,
   }), [batchRows, vault]);
+
+  const singleShield = useMemo(() => evaluateSingleFraudShield({
+    vault, laneId, assetCode, recipient: toAddr, amountStr, usdCents: preFlight?.usdCents ?? 0,
+  }), [vault, laneId, assetCode, toAddr, amountStr, preFlight]);
+
+  const batchShield = useMemo(() => evaluateBatchFraudShield(vault, batchRows), [vault, batchRows]);
 
   const runAction = async (key: string, fn: () => Promise<{ hash: string }>, label: string) => {
     setBusy(key);
@@ -123,21 +142,21 @@ export function TransfersPanel({
         <SingleTransferCard
           vault={vault} activeLane={activeLane} laneId={laneId} assetCode={assetCode} toAddr={toAddr} amountStr={amountStr}
           invoiceRef={invoiceRef} memo={memo} canPropose={canPropose} canFastDelegate={canFastDelegate}
-          busy={busy} preFlight={preFlight}
+          fraudBlocked={singleShield.blockedByDanger} busy={busy} preFlight={preFlight}
           onChangeLane={(id) => { setLaneId(id); const l = vault.lanes.find((x) => x.laneId === id); if (l?.allowedRecipients[0]) setToAddr(l.allowedRecipients[0]); }}
           onChangeAsset={setAssetCode} onChangeTo={setToAddr} onChangeAmount={setAmountStr}
           onChangeInvoiceRef={setInvoiceRef} onChangeMemo={setMemo} onSubmitFast={handleFast} onSubmitProposal={handleCreateProposal}
         />
-        <PreFlightPanel mode="single" lane={activeLane} single={preFlight} />
+        <PreFlightPanel mode="single" lane={activeLane} single={preFlight} shield={singleShield} recipients={[toAddr]} readinessMap={readinessMap} />
       </div>
 
       <div className="grid gap-5 lg:grid-cols-2">
         <BatchPayrollCard
           vault={vault} rows={batchRows} batchPreFlight={batchPreFlight} canPropose={canPropose}
-          busy={busy} onChangeRows={setBatchRows}
+          fraudBlocked={batchShield.blockedByDanger} busy={busy} onChangeRows={setBatchRows}
           onSubmitBatch={handleCreateBatch} onNotifyError={(m) => onToast(m, "error")}
         />
-        <PreFlightPanel mode="batch" batch={batchPreFlight} />
+        <PreFlightPanel mode="batch" batch={batchPreFlight} shield={batchShield} recipients={batchRows.map((r) => r.to)} readinessMap={readinessMap} />
       </div>
 
       <DisbursementQueueCard
@@ -148,6 +167,10 @@ export function TransfersPanel({
         onCancel={(id) => signers && void runAction(`${vault.disbursements.find((x) => x.id === id)?.items.length === 1 ? "p" : "b"}-cancel-${id}`, () => submitGovernAction({ vaultId: vault.vaultId, nonce: vault.govNonce, currentLedger: vault.ledger.sequence, action: { type: "CancelProposal", proposalId: id }, cfoPq: signers.cfoPq }), `Cancelled #${id}`)}
         onTimelockExpired={() => void onRefresh()}
       />
+
+      <PanelErrorBoundary panelName="Cross-Border FX & Claimable Escrow">
+        <CrossBorderFxCard vault={vault} signers={signers} freighterAddr={freighterAddr} readOnlyInspect={readOnlyInspect} onRefresh={onRefresh} onToast={onToast} />
+      </PanelErrorBoundary>
 
       <AgentCliCard vault={vault} />
     </div>

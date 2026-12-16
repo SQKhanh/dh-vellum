@@ -4,6 +4,7 @@ import {
 } from "@/domain/storageAdapter";
 
 const VAULTS_KEY = "vellum:vaults:v1";
+const CONTRACT_RX = /^C[A-Z2-7]{55}$/;
 const NETWORK_KEY = "vellum:network:v1";
 const ACTIVE_KEY = "vellum:active-vault:v1";
 
@@ -69,7 +70,8 @@ export class VaultRegistryService {
     return next;
   }
   getActiveVaultId(fallbackId: string): string {
-    return this.storage.getItem(ACTIVE_KEY) || fallbackId;
+    const saved = this.storage.getItem(ACTIVE_KEY);
+    return saved && CONTRACT_RX.test(saved) ? saved : fallbackId;
   }
   setActiveVaultId(vaultId: string): void {
     this.storage.setItem(ACTIVE_KEY, vaultId);

@@ -7,11 +7,11 @@ import type { AssetCode, VaultState } from "@/domain/types";
 import { Panel } from "./shared/StatusHelpers";
 
 export function BatchPayrollCard({
-  vault, rows, batchPreFlight, canPropose, busy,
+  vault, rows, batchPreFlight, canPropose, fraudBlocked = false, busy,
   onChangeRows, onSubmitBatch, onNotifyError,
 }: {
   vault: VaultState; rows: BatchDraftRow[]; batchPreFlight: BatchPreFlightResult;
-  canPropose: boolean; busy: string | null;
+  canPropose: boolean; fraudBlocked?: boolean; busy: string | null;
   onChangeRows: (r: BatchDraftRow[]) => void; onSubmitBatch: () => void; onNotifyError: (msg: string) => void;
 }) {
   const [showCsv, setShowCsv] = useState(false);
@@ -94,11 +94,11 @@ export function BatchPayrollCard({
 
       <button
         type="button"
-        disabled={!canPropose || !batchPreFlight.valid || busy !== null}
+        disabled={!canPropose || !batchPreFlight.valid || fraudBlocked || busy !== null}
         onClick={onSubmitBatch}
         className="btn-primary min-h-[44px] px-4 text-xs font-medium disabled:opacity-45"
       >
-        {busy === "batch" ? "Creating Atomic Batch..." : canPropose ? "Create Batch Proposal" : "Switch to Proposer/CFO to Create"}
+        {busy === "batch" ? "Creating Atomic Batch..." : fraudBlocked ? "Blocked by Fraud Shield" : canPropose ? "Create Batch Proposal" : "Switch to Proposer/CFO to Create"}
       </button>
     </Panel>
   );
