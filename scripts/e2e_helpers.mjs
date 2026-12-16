@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import fs from "node:fs";
 import { Keypair } from "@stellar/stellar-sdk";
 
 export const BASE_URL = "http://127.0.0.1:3003";
@@ -88,4 +89,48 @@ export async function testX402PrepaidVoucherFlow(vaultId) {
     }),
   });
   assert.equal(openTry.status, 402);
+}
+
+export async function verifyWave10ReceiptBatch(page, baseUrl, payrollHash) {
+  await page.goto(`${baseUrl}/receipt/${payrollHash}?net=testnet`, { waitUntil: "networkidle" });
+  await page.locator("text=VERIFIED SETTLEMENT RECEIPT").waitFor({ timeout: 20_000 });
+  await page.locator("text=Soroban Execution · Atomic Batch (").waitFor();
+  const [dl] = await Promise.all([
+    page.waitForEvent("download"),
+    page.locator("button:has-text('Batch Allocation Certificate (JSON)')").click(),
+  ]);
+  const dlPath = await dl.path();
+  const cert = JSON.parse(fs.readFileSync(dlPath, "utf8"));
+  assert.equal(cert.schema, "vellum.batch-allocation-certificate.v1");
+  assert.ok(/^[0-9a-f]{64}$/.test(cert.integritySha256Hex), "Invalid Batch Certificate digest");
+  assert.ok(cert.allocations.length >= 2 && cert.assetTotals.length >= 1, "Invalid Batch Certificate rows");
+
+  await page.goto(`${baseUrl}/receipt/${payrollHash}?item=0&net=testnet`, { waitUntil: "networkidle" });
+  await page.locator("text=Individual Batch Paystub (Item #0)").waitFor({ timeout: 20_000 });
+  const bodyText = (await page.locator("main").textContent()) || "";
+  assert.equal(bodyText.includes("900.0000000"), false);
+  assert.equal(bodyText.includes("Batch Allocation Certificate"), false);
+}
+
+export async function verifyWave10AnchorChecklist(page) {
+  await page.locator("text=Live Horizon SDEX Liquidity Depth & Spread").waitFor();
+  await page.locator("text=SEP-31 / SEP-12 Beneficiary Compliance Schema").waitFor();
+  await page.locator("text=Best Bid/Ask:").first().waitFor({ timeout: 15_000 });
+  const checks = page.locator("section:has-text('Global Anchor & Fiat Off-Ramp Desk') input[type='checkbox']");
+  const count = await checks.count();
+  assert.ok(count >= 3, `Expected >= 3 SEP-31/SEP-12 fields, saw ${count}`);
+  for (let i = 0; i < count; i++) await checks.nth(i).check();
+  await page.locator(`text=${count}/${count} Checked`).waitFor();
+}
+
+export async function verifyWave10GroupAndSubsidiary(page) {
+  await page.locator("text=IFRS 10 / ASC 810 Multi-Entity Consolidation").waitFor();
+  await page.locator("text=Gross Combined Entities").waitFor();
+  await page.locator("text=Intercompany Eliminations (DR/CR)").waitFor();
+  await page.locator("text=Net Consolidated Group (Gross - Elim)").waitFor();
+  const subStart = Date.now();
+  await page.locator("div[role='dialog'] button:has-text('Deploy Subsidiary Sandbox')").click();
+  await page.locator("div[role='dialog'] button:has-text('Group (2)')").waitFor({ timeout: 60_000 });
+  await page.locator("text=2/2 TESTNET Entities").waitFor({ timeout: 15_000 });
+  console.log(`[BENCH] Live Subsidiary Sandbox Group Consolidation: ${((Date.now() - subStart) / 1000).toFixed(2)}s`);
 }

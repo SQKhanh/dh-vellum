@@ -3,7 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { chromium } from "playwright";
 import {
-  auditLayout, BASE_URL, runCmdSync, spawnCmd, stopProc, testX402PrepaidVoucherFlow, verifySecurityHeaders, waitHealth,
+  auditLayout, BASE_URL, runCmdSync, spawnCmd, stopProc, testX402PrepaidVoucherFlow,
+  verifySecurityHeaders, verifyWave10AnchorChecklist, verifyWave10GroupAndSubsidiary,
+  verifyWave10ReceiptBatch, waitHealth,
 } from "./e2e_helpers.mjs";
 
 const ROOT = process.cwd();
@@ -104,6 +106,7 @@ async function runMode(isProd) {
 
     await page.locator("nav[aria-label='Workspace Tabs'] button:has-text('Governance')").click();
     await page.locator("text=Adaptive Treasury Policy Rules Matrix (Fireblocks TAP)").waitFor();
+    await page.locator("text=Local What-If Preview (Showcase Read-Only — Launch Sandbox to Commit On-Chain)").waitFor();
     await page.locator("button:has-text('Save Rule Matrix')").click();
     await page.locator("text=Saved Adaptive Treasury Policy Matrix rules").waitFor();
     await page.locator("text=Dual-Oracle Circuit Breaker").waitFor();
@@ -134,6 +137,7 @@ async function runMode(isProd) {
     await page.locator("text=Global Anchor & Fiat Off-Ramp Desk (SEP-24 / SEP-31)").waitFor();
     await page.locator("select[aria-label='Off-Ramp Anchor Corridor']").selectOption("eur-circle-sepa");
     await page.locator("text=Circle EURC SEPA (SEP-31)").waitFor();
+    await verifyWave10AnchorChecklist(page);
     await page.locator("button:has-text('Quote on Live SDEX')").click();
     await page.locator("text=Loaded EURC SDEX quote target").waitFor();
     await page.locator("button:has-text('Scan Claimables')").click();
@@ -158,7 +162,7 @@ async function runMode(isProd) {
     await page.locator("button:has-text('Open Executive Board Pack')").click();
     await page.locator("text=3-Scenario Side-by-Side Boardroom Stress Matrix").waitFor();
     await page.locator("button:has-text('Group (')").click();
-    await page.locator("text=Group Balance Summary").waitFor();
+    await verifyWave10GroupAndSubsidiary(page);
     await page.locator("button:has-text('Single Entity')").click();
     await auditLayout(page, "Desktop-BoardReport");
     await page.locator("button[aria-label='Close board report']").click();
@@ -172,7 +176,6 @@ async function runMode(isProd) {
     for (const tab of ["Overview", "Transfers", "Sub-Accounts", "Close & Billing", "Governance"]) {
       await page.locator(`nav[aria-label='Workspace Tabs'] button:has-text('${tab}')`).click();
       await auditLayout(page, `Mobile-390x844-${tab}`);
-      if (isProd && tab === "Overview") await page.screenshot({ path: path.join(IMG_DIR, "mobile-overview.png"), fullPage: true });
       if (tab === "Close & Billing") {
         await page.locator("button:has-text('Open Executive Board Pack')").click();
         await auditLayout(page, "Mobile-390x844-BoardReport");
@@ -206,9 +209,7 @@ async function runMode(isProd) {
     await auditLayout(page, "Mobile-390x844-ApprovePortal");
     const payrollHash = dep.seedTxHashes?.executePayroll1;
     if (payrollHash) {
-      await page.goto(`${BASE_URL}/receipt/${payrollHash}?item=0&net=testnet`, { waitUntil: "networkidle" });
-      await page.locator("text=Individual Batch Paystub (Item #0)").waitFor({ timeout: 20_000 });
-      assert.equal((await page.locator("main").textContent())?.includes("900.0000000"), false);
+      await verifyWave10ReceiptBatch(page, BASE_URL, payrollHash);
       await auditLayout(page, "Mobile-390x844-Paystub");
     }
     const sampleHash = Object.values(dep.seedTxHashes || {})[0];
@@ -219,6 +220,11 @@ async function runMode(isProd) {
       await auditLayout(page, "Mobile-390x844-Receipt");
     }
     await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    await page.locator("main > div.surface-panel button:has-text('Dismiss')").click();
+    await page.locator("svg[aria-label='Cashflow Inflow and Outflow SVG']").waitFor();
+    assert.equal(await page.locator("div[role='status']").count(), 0);
+    await auditLayout(page, "Mobile-390x844-CleanOverview");
+    if (isProd) await page.screenshot({ path: path.join(IMG_DIR, "mobile-overview.png"), fullPage: true });
     const auditOverlay = async (open, label, closeSel) => { await open(); await auditLayout(page, label); await page.locator(closeSel).click(); };
     await auditOverlay(() => page.locator("button[aria-label='Open Command Palette']").click(), "Mobile-390x844-CommandPalette", "button[aria-label='Close command palette']");
     await auditOverlay(() => page.locator("button:has-text('New Org Vault')").click(), "Mobile-390x844-OrgWizard", "button[aria-label='Close wizard']");

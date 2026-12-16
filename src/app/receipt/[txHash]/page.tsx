@@ -3,12 +3,15 @@
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import { AlertCircle, ArrowLeft, CheckCircle2, ExternalLink, Printer, Shield } from "lucide-react";
+import { AlertCircle, ArrowLeft, CheckCircle2, Download, ExternalLink, Printer, Shield } from "lucide-react";
 import { explorerTxUrl, formatReceiptOperationLabel, paystubReceiptPath } from "@/domain/links";
 import { shortenAddr } from "@/domain/policyMath";
+import { formatBatchLedgerOperationDisplay, summarizeBatchTransferTotals } from "@/domain/receiptCertificate";
 import type { NetworkId } from "@/domain/storageAdapter";
 import { CopyPill } from "@/features/shared/StatusHelpers";
-import { loadCryptographicReceipt, type CryptographicReceiptView } from "@/services/receiptService";
+import {
+  loadCryptographicReceipt, signBatchAllocationCertificate, type CryptographicReceiptView,
+} from "@/services/receiptService";
 
 function ReceiptInner() {
   const params = useParams<{ txHash: string }>();
@@ -22,6 +25,24 @@ function ReceiptInner() {
   const itemIdx = parsedIdx !== null && Number.isSafeInteger(parsedIdx) && parsedIdx >= 0 ? parsedIdx : null;
   const [receipt, setReceipt] = useState<CryptographicReceiptView | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [downloadingCert, setDownloadingCert] = useState(false);
+
+  const downloadBatchCertificate = async () => {
+    if (!receipt || hasItemParam || receipt.transferItems.length < 2) return;
+    setDownloadingCert(true);
+    try {
+      const cert = await signBatchAllocationCertificate(receipt);
+      const blob = new Blob([JSON.stringify(cert, null, 2)], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `vellum-batch-certificate-${receipt.txHash.slice(0, 10)}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } finally {
+      setDownloadingCert(false);
+    }
+  };
 
   useEffect(() => {
     setError(null);
@@ -120,8 +141,25 @@ function ReceiptInner() {
           })() : (
             <div className="space-y-3">
               {receipt.transferItems.length > 1 && (
-                <div className="space-y-1.5">
-                  <div className="font-semibold">Consolidated Batch Transfers ({receipt.transferItems.length})</div>
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <div className="font-semibold">Consolidated Batch Transfers ({receipt.transferItems.length})</div>
+                      <div className="text-[11px] num-tabular" style={{ color: "var(--ink-secondary)" }}>
+                        Settled Totals:{" "}
+                        {summarizeBatchTransferTotals(receipt.transferItems).map((t) => `${t.totalAmount} ${t.assetCode} (${t.transferCount})`).join(" · ")}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={downloadingCert}
+                      onClick={() => void downloadBatchCertificate()}
+                      className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 font-medium print:hidden"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>{downloadingCert ? "Signing..." : "Batch Allocation Certificate (JSON)"}</span>
+                    </button>
+                  </div>
                   {receipt.transferItems.map((it) => (
                     <div key={it.index} className="subtle-panel p-3 flex flex-wrap items-center justify-between gap-2">
                       <div className="space-y-0.5">
@@ -140,11 +178,20 @@ function ReceiptInner() {
               <div className="space-y-1.5">
                 <div className="font-semibold">Verified Ledger Operations ({receipt.operations.length})</div>
                 {receipt.operations.map((op) => {
-                  const lbl = formatReceiptOperationLabel(op.type, op.contractFunction);
+                  const view = receipt.transferItems.length > 1
+                    ? formatBatchLedgerOperationDisplay(op, receipt.transferItems, shortenAddr)
+                    : (() => {
+                        const lbl = formatReceiptOperationLabel(op.type, op.contractFunction);
+                        return {
+                          headline: lbl.typeLabel,
+                          detail: lbl.detailLabel,
+                          amountSummary: `${op.amount ? `${op.amount} ${op.assetCode}` : op.assetCode}${op.to ? ` -> ${shortenAddr(op.to, 6, 6)}` : ""}`,
+                        };
+                      })();
                   return (
                     <div key={op.id} className="subtle-panel p-3 flex flex-wrap items-center justify-between gap-2">
-                      <span><strong>{lbl.typeLabel}</strong>{lbl.detailLabel ? ` (${lbl.detailLabel})` : ""}</span>
-                      <span className="num-tabular">{op.amount ? `${op.amount} ${op.assetCode}` : op.assetCode}{op.to ? ` -> ${shortenAddr(op.to, 6, 6)}` : ""}</span>
+                      <span><strong>{view.headline}</strong>{view.detail ? ` (${view.detail})` : ""}</span>
+                      <span className="num-tabular">{view.amountSummary}</span>
                     </div>
                   );
                 })}

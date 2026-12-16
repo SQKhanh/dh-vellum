@@ -62,6 +62,11 @@ export function AdaptivePolicyMatrixCard({
       right={
         <div className="flex flex-wrap items-center gap-2">
           <StatusLabel tone={triggeredCount > 0 ? "warn" : "ok"} text={triggeredCount > 0 ? `${triggeredCount}/4 Triggered` : "All Rules Compliant"} />
+          {readOnlyInspect ? (
+            <StatusLabel tone="warn" text="Mainnet Read-Only Inspect (All Edits Locked)" />
+          ) : vault.isShowcase ? (
+            <StatusLabel tone="warn" text="Local What-If Preview (Showcase Read-Only — Launch Sandbox to Commit On-Chain)" />
+          ) : null}
           <button type="button" disabled={readOnlyInspect} onClick={() => saveMatrix(cfg)} className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 text-xs font-medium disabled:opacity-45">
             <Save className="h-3.5 w-3.5" /><span>Save Rule Matrix</span>
           </button>
@@ -72,6 +77,11 @@ export function AdaptivePolicyMatrixCard({
       }
     >
       <div className="space-y-2.5 text-xs">
+        {vault.isShowcase && !readOnlyInspect && (
+          <div role="note" className="subtle-panel px-3 py-2 flex flex-wrap items-center justify-between gap-2" style={{ color: "var(--accent-warn)" }}>
+            <span><strong>Showcase Read-Only Mode:</strong> Threshold sliders &amp; switches adjust <strong>Local What-If Preview</strong> rules in browser storage only. Launch an Isolated Sandbox Vault to commit Clear-Sign rules on-chain.</span>
+          </div>
+        )}
         {rules.map((r) => {
           const enabled =
             r.id === "budget_overrun" ? cfg.budgetRuleEnabled :
@@ -97,19 +107,19 @@ export function AdaptivePolicyMatrixCard({
                 {r.id === "budget_overrun" && (
                   <label className="inline-flex items-center gap-1.5">
                     <span style={{ color: "var(--ink-muted)" }}>Limit %</span>
-                    <input aria-label="Budget overrun threshold %" type="number" min={50} max={120} value={cfg.budgetOverrunPct} onChange={(e) => setCfg((c) => ({ ...c, budgetOverrunPct: Number(e.target.value) || 90 }))} className="field-input num-tabular min-h-[44px] w-20 px-2" />
+                    <input aria-label="Budget overrun threshold %" type="number" min={50} max={120} disabled={readOnlyInspect} value={cfg.budgetOverrunPct} onChange={(e) => setCfg((c) => ({ ...c, budgetOverrunPct: Number(e.target.value) || 90 }))} className="field-input num-tabular min-h-[44px] w-20 px-2 disabled:opacity-45" />
                   </label>
                 )}
                 {r.id === "oracle_guard" && (
                   <label className="inline-flex items-center gap-1.5">
                     <span style={{ color: "var(--ink-muted)" }}>Spread bps</span>
-                    <input aria-label="Oracle spread bps limit" type="number" min={10} max={500} value={cfg.oracleSpreadBps} onChange={(e) => setCfg((c) => ({ ...c, oracleSpreadBps: Number(e.target.value) || 100 }))} className="field-input num-tabular min-h-[44px] w-20 px-2" />
+                    <input aria-label="Oracle spread bps limit" type="number" min={10} max={500} disabled={readOnlyInspect} value={cfg.oracleSpreadBps} onChange={(e) => setCfg((c) => ({ ...c, oracleSpreadBps: Number(e.target.value) || 100 }))} className="field-input num-tabular min-h-[44px] w-20 px-2 disabled:opacity-45" />
                   </label>
                 )}
                 {r.id === "low_runway" && (
                   <label className="inline-flex items-center gap-1.5">
                     <span style={{ color: "var(--ink-muted)" }}>Floor days</span>
-                    <input aria-label="Low runway threshold days" type="number" min={3} max={90} value={cfg.lowRunwayDays} onChange={(e) => setCfg((c) => ({ ...c, lowRunwayDays: Number(e.target.value) || 14 }))} className="field-input num-tabular min-h-[44px] w-20 px-2" />
+                    <input aria-label="Low runway threshold days" type="number" min={3} max={90} disabled={readOnlyInspect} value={cfg.lowRunwayDays} onChange={(e) => setCfg((c) => ({ ...c, lowRunwayDays: Number(e.target.value) || 14 }))} className="field-input num-tabular min-h-[44px] w-20 px-2 disabled:opacity-45" />
                   </label>
                 )}
                 <button type="button" role="switch" aria-checked={enabled} aria-label={`Toggle ${r.name}`} disabled={readOnlyInspect} onClick={toggleRule} className="btn-secondary min-h-[44px] min-w-[68px] px-3 font-medium disabled:opacity-45">

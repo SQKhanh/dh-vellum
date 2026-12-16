@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, CheckCircle2, Info } from "lucide-react";
 import deployment from "@/config/testnet-deployment.json";
 import type { CommandExecution } from "@/domain/commandEngine";
@@ -21,12 +21,15 @@ import { OverviewPanel } from "@/features/OverviewPanel";
 import { PanelErrorBoundary } from "@/features/shared/PanelErrorBoundary";
 import { NetworkProvider } from "@/features/shared/StatusHelpers";
 import { useTheme } from "@/features/shared/ThemeProvider";
+import { useConsoleShortcuts } from "@/features/shared/useConsoleShortcuts";
 import { useLiveLedgerPulse } from "@/features/shared/useLiveLedgerPulse";
 import { ShortcutsHelpModal } from "@/features/ShortcutsHelpModal";
 import { SubAccountsPanel } from "@/features/SubAccountsPanel";
 import { TransfersPanel } from "@/features/TransfersPanel";
 import { VaultSwitcherBar } from "@/features/VaultSwitcherBar";
-import { connectFreighterWallet, launchIsolatedSandboxVault, loadSandboxSigners } from "@/services/sandboxClient";
+import {
+  connectFreighterWallet, deploySubsidiarySandboxEntity, launchIsolatedSandboxVault, loadSandboxSigners,
+} from "@/services/sandboxClient";
 import type { SandboxSignerSet } from "@/services/txBuilder";
 import { clearVaultCache, loadVaultState } from "@/services/vaultReader";
 import { defaultVaultRegistry } from "@/services/vaultRegistry";
@@ -52,6 +55,7 @@ export default function HomePage() {
   const [activeRole, setActiveRole] = useState<ActiveRole>("cfo");
   const [freighterAddr, setFreighterAddr] = useState<string | null>(null);
   const [deploying, setDeploying] = useState(false);
+  const [deployingSub, setDeployingSub] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [showBanner, setShowBanner] = useState(true);
   const [tourOpen, setTourOpen] = useState(false);
@@ -66,7 +70,6 @@ export default function HomePage() {
   const [prefillBatch, setPrefillBatch] = useState<{ key: number; rows: BatchDraftRow[] } | null>(null);
   const [openBoardKey, setOpenBoardKey] = useState(0);
   const [toast, setToast] = useState<{ msg: string; tone: "ok" | "error" } | null>(null);
-  const gPressedAt = useRef<number>(0);
 
   const notify = useCallback((msg: string, tone: "ok" | "error") => {
     setToast({ msg, tone });
@@ -104,29 +107,12 @@ export default function HomePage() {
 
   useEffect(() => { void refresh(vaultId, network, false); }, [vaultId, network, refresh]);
   useLiveLedgerPulse({ enabled: livePulse && Boolean(vault), vaultId, network, currentLedgerSeq: vault?.ledger.sequence ?? 0, onActivity: () => refresh(vaultId, network, true) });
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setPaletteOpen((v) => !v);
-        return;
-      }
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target as HTMLElement | null)?.isContentEditable) return;
-      if (e.key === "Escape") { setPaletteOpen(false); setWizardOpen(false); setShortcutsOpen(false); return; }
-      if (e.key === "?") { e.preventDefault(); setShortcutsOpen((v) => !v); return; }
-      const k = e.key.toLowerCase();
-      if (k === "g") { gPressedAt.current = Date.now(); return; }
-      if (Date.now() - gPressedAt.current < 900) {
-        gPressedAt.current = 0;
-        const tabMap: Record<string, AppTab> = { o: "overview", t: "transfers", s: "subaccounts", i: "close", g: "governance" };
-        if (tabMap[k]) { e.preventDefault(); setActiveTab(tabMap[k]); }
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  useConsoleShortcuts({
+    onSelectTab: setActiveTab,
+    onTogglePalette: () => setPaletteOpen((v) => !v),
+    onToggleShortcuts: () => setShortcutsOpen((v) => !v),
+    onEscape: () => { setPaletteOpen(false); setWizardOpen(false); setShortcutsOpen(false); },
+  });
 
   const deployAndActivate = async (wizardPayload?: OrgWizardDeployPayload) => {
     setDeploying(true);
@@ -156,6 +142,17 @@ export default function HomePage() {
     } finally {
       setDeploying(false);
     }
+  };
+
+  const deploySubsidiary = async () => {
+    setDeployingSub(true);
+    try {
+      const res = await deploySubsidiarySandboxEntity();
+      setEntities(res.entities);
+      setVaultCacheByKey((m) => ({ ...m, [`testnet:${res.entity.vaultId}`]: res.vault }));
+      notify(`Subsidiary Sandbox live (${res.entity.vaultId.slice(0, 10)}...) — Group Consolidation ready`, "ok");
+    } catch (e) { notify(e instanceof Error ? e.message : "Subsidiary deploy failed", "error"); }
+    finally { setDeployingSub(false); }
   };
 
   const handleCommandExec = (exec: CommandExecution) => {
@@ -220,7 +217,7 @@ export default function HomePage() {
             onRefresh={() => void refresh(vault.vaultId, network, true)} onToggleTour={() => setTourOpen((v) => !v)} onToggleLivePulse={() => setLivePulse((v) => !v)} onOpenCommandPalette={() => setPaletteOpen(true)}
           />
           <VaultSwitcherBar
-            entities={entities} activeVaultId={vaultId} network={network} vaultCacheByKey={vaultCacheByKey}
+            entities={entities} activeVaultId={vaultId} network={network} vaultCacheByKey={vaultCacheByKey} deployingSubsidiary={deployingSub}
             onSelectVault={(ent) => { const reg = defaultVaultRegistry(); reg.setNetwork(ent.network); reg.setActiveVaultId(ent.vaultId); setPrefillPay(null); setPrefillBatch(null); setExternalMacro(null); setStagedRebalance(null); setNetwork(ent.network); setVaultId(ent.vaultId); }}
             onChangeNetwork={(net) => { defaultVaultRegistry().setNetwork(net); setToast(null); setNetwork(net); }}
             onAddCustomVault={(id, name) => {
@@ -236,6 +233,7 @@ export default function HomePage() {
               if (vaultId === id) setVaultId(deployment.showcaseVaultId);
             }}
             onOpenWizard={() => setWizardOpen(true)}
+            onDeploySubsidiary={() => void deploySubsidiary()}
           />
           {tourOpen && <OnboardingWalkthrough vaultId={vault.vaultId} network={network} sampleDisbId={vault.disbursements[0]?.id ?? 0} isSandboxMode={!vault.isShowcase} readOnlyInspect={readOnlyInspect} onDeploySandbox={() => void deployAndActivate()} onOpenTab={setActiveTab} onClose={() => setTourOpen(false)} />}
 
@@ -257,7 +255,8 @@ export default function HomePage() {
           {activeTab === "close" && (
             <PanelErrorBoundary panelName="Close & Billing">
               <BillingClosePanel
-                key={vault.vaultId} vault={vault} openBoardKey={openBoardKey}
+                key={vault.vaultId} vault={vault} openBoardKey={openBoardKey} deployingSubsidiary={deployingSub}
+                onDeploySubsidiary={() => void deploySubsidiary()}
                 allEntities={entities.map((e) => ({ entity: e, vault: vaultCacheByKey[`${e.network}:${e.vaultId}`] ?? (e.network === network && e.vaultId === vaultId ? vault : null) }))}
                 onStageBatch={(rows) => { setPrefillBatch({ key: Date.now(), rows }); setActiveTab("transfers"); }}
                 onStageSingle={(assetCode, amountStr) => { setPrefillPay({ key: Date.now(), assetCode, amountStr }); setActiveTab("transfers"); }}

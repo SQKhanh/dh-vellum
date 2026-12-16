@@ -1,14 +1,15 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ArrowRight, Globe2, Send } from "lucide-react";
+import { ArrowRight, Globe2, RefreshCw, Send, ShieldCheck } from "lucide-react";
 import {
-  computeAnchorOffRampComparison, formatAnchorAssetAmount, parseBoundedAnchorUsdCents, STELLAR_ANCHOR_CORRIDORS,
+  ANCHOR_COMPLIANCE_REFERENCE_NOTE, computeAnchorOffRampComparison, formatAnchorAssetAmount,
+  parseBoundedAnchorUsdCents, STELLAR_ANCHOR_CORRIDORS, type SdexOrderbookDepthSummary,
 } from "@/domain/anchorCorridors";
 import { formatUsdCents } from "@/domain/policyMath";
 import type { AssetCode, FxAssetCode } from "@/domain/types";
-import { loadLiveEurRate } from "@/services/stellarFxService";
-import { Panel, StatusLabel } from "./shared/StatusHelpers";
+import { loadCorridorSdexDepth, loadLiveEurRate } from "@/services/stellarFxService";
+import { Panel, StatusLabel, useVaultNetwork } from "./shared/StatusHelpers";
 
 export function AnchorCorridorDeskCard({
   onPrefillSdex,
@@ -17,10 +18,14 @@ export function AnchorCorridorDeskCard({
   onPrefillSdex: (assetCode: FxAssetCode, amountStr: string) => void;
   onStagePayout: (assetCode: AssetCode, amountStr: string) => void;
 }) {
+  const network = useVaultNetwork();
   const [corridorId, setCorridorId] = useState(STELLAR_ANCHOR_CORRIDORS[0].id);
   const [amountUsd, setAmountUsd] = useState("2500");
   const [payoutsPerYear, setPayoutsPerYear] = useState(12);
   const [eurRate, setEurRate] = useState<{ usdPerEur: number; source: string } | null>(null);
+  const [depthRows, setDepthRows] = useState<SdexOrderbookDepthSummary[]>([]);
+  const [loadingDepth, setLoadingDepth] = useState(false);
+  const [checkedFields, setCheckedFields] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     let cancelled = false;
@@ -37,6 +42,18 @@ export function AnchorCorridorDeskCard({
   );
   const assetAmtStr = formatAnchorAssetAmount(cmp.principalUsdCents, cmp.corridor.settlementAsset, eurRate?.usdPerEur ?? null);
   const clampedUsdStr = (cmp.principalUsdCents / 100).toFixed(2);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoadingDepth(true);
+    void loadCorridorSdexDepth(cmp.corridor.settlementAsset, network)
+      .then((rows) => { if (!cancelled) setDepthRows(rows); })
+      .catch(() => { if (!cancelled) setDepthRows([]); })
+      .finally(() => { if (!cancelled) setLoadingDepth(false); });
+    return () => { cancelled = true; };
+  }, [cmp.corridor.settlementAsset, network]);
+
+  const verifiedFieldCount = cmp.corridor.complianceFields.filter((f) => Boolean(checkedFields[`${cmp.corridor.id}:${f.fieldKey}`])).length;
 
   return (
     <Panel
@@ -118,6 +135,78 @@ export function AnchorCorridorDeskCard({
                 <Send className="h-3.5 w-3.5" /><span>Stage USDC Payout</span>
               </button>
             </div>
+          </div>
+        </div>
+
+        <div className="grid gap-3 md:grid-cols-2">
+          <div className="subtle-panel p-3.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold">Live Horizon SDEX Liquidity Depth &amp; Spread</span>
+              <button
+                type="button"
+                disabled={loadingDepth}
+                onClick={() => {
+                  setLoadingDepth(true);
+                  void loadCorridorSdexDepth(cmp.corridor.settlementAsset, network, true)
+                    .then(setDepthRows)
+                    .finally(() => setLoadingDepth(false));
+                }}
+                className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-2.5 text-xs font-medium"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>{loadingDepth ? "Syncing..." : "Refresh Depth"}</span>
+              </button>
+            </div>
+            {depthRows.length === 0 ? (
+              <div style={{ color: "var(--ink-muted)" }}>{loadingDepth ? "Fetching live Horizon /order_book..." : "Horizon SDEX orderbook temporarily unavailable."}</div>
+            ) : (
+              <div className="space-y-1.5">
+                {depthRows.map((d) => (
+                  <div key={`${d.network}:${d.pairLabel}`} className="border-t pt-1.5 space-y-0.5 num-tabular" style={{ borderColor: "var(--border-hairline)" }}>
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 font-semibold">
+                      <span>{d.pairLabel} · {d.sourceLabel}</span>
+                      <StatusLabel tone={d.spreadBps !== null && d.spreadBps < 200 ? "ok" : "warn"} text={d.spreadBps !== null ? `Spread ${d.spreadBps} bps` : "Thin Book"} />
+                    </div>
+                    <div style={{ color: "var(--ink-secondary)" }}>
+                      Best Bid/Ask: {d.bestBidPrice !== null ? d.bestBidPrice.toFixed(4) : "—"} / {d.bestAskPrice !== null ? d.bestAskPrice.toFixed(4) : "—"} ·
+                      Top {d.bidLevels}/{d.askLevels} Depth: <strong>{d.totalDepthCounter.toFixed(2)} {d.counterAsset}</strong>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="subtle-panel p-3.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold inline-flex items-center gap-1.5">
+                <ShieldCheck className="h-3.5 w-3.5" style={{ color: "var(--accent-ok)" }} />
+                <span>{cmp.corridor.protocol} / SEP-12 Beneficiary Compliance Schema</span>
+              </span>
+              <StatusLabel tone={verifiedFieldCount === cmp.corridor.complianceFields.length ? "ok" : "neutral"} text={`${verifiedFieldCount}/${cmp.corridor.complianceFields.length} Checked`} />
+            </div>
+            <div style={{ color: "var(--ink-secondary)" }}>{cmp.corridor.complianceTier}</div>
+            <div className="space-y-1">
+              {cmp.corridor.complianceFields.map((f) => {
+                const k = `${cmp.corridor.id}:${f.fieldKey}`;
+                const checked = Boolean(checkedFields[k]);
+                return (
+                  <label key={f.fieldKey} className="flex items-start gap-2 cursor-pointer min-h-[44px] py-1">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => setCheckedFields((m) => ({ ...m, [k]: !m[k] }))}
+                      className="mt-0.5 h-4 w-4 shrink-0"
+                    />
+                    <span className="min-w-0 leading-snug">
+                      <strong>[{f.standard}] {f.label}</strong>
+                      <span className="block text-[11px]" style={{ color: "var(--ink-muted)" }}>Format: {f.exampleFormat}</span>
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+            <div className="text-[11px]" style={{ color: "var(--ink-muted)" }}>{ANCHOR_COMPLIANCE_REFERENCE_NOTE}</div>
           </div>
         </div>
       </div>

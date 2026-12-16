@@ -9,9 +9,13 @@ import { addressSha256Bytes } from "@/adapters/xdrCodec";
 import deployment from "@/config/testnet-deployment.json";
 import type { InvoiceMetadata } from "@/domain/exports";
 import { buildRecoveryPayloadObject, type OfflineRecoveryBundleV1 } from "@/domain/recoveryKit";
-import { createBrowserStorageAdapter, safeJsonParse, type StorageAdapter } from "@/domain/storageAdapter";
+import {
+  createBrowserStorageAdapter, safeJsonParse, type SavedVaultEntity, type StorageAdapter,
+} from "@/domain/storageAdapter";
 import type { VaultState } from "@/domain/types";
 import type { SandboxSignerSet } from "./txBuilder";
+import { loadVaultState } from "./vaultReader";
+import { VaultRegistryService } from "./vaultRegistry";
 
 const INV_KEY = "vellum:invoice:v1:";
 const SB_KEY = "vellum:sandbox:v1:";
@@ -98,6 +102,33 @@ export async function generateAndVerifyRecoveryBundle(vault: VaultState, signers
   const bundle = await finalizeRecoveryBundle(payload);
   const bundleJson = JSON.stringify(bundle, null, 2);
   return { bundle, bundleJson, verification: await verifyRecoveryBundleLocal(bundleJson) };
+}
+
+/** Deploys a live 2-block Testnet subsidiary sandbox without switching away from the caller's active workspace view. */
+export async function deploySubsidiarySandboxEntity(
+  subsidiaryLabel?: string,
+): Promise<{ entities: SavedVaultEntity[]; entity: SavedVaultEntity; vault: VaultState; signers: SandboxSignerSet }> {
+  const res = await launchIsolatedSandboxVault({
+    quorumThreshold: 1,
+    timelockSecs: 45,
+    pqOnlyUsdCents: 10_000,
+    laneSpecs: [
+      { label: "Subsidiary Ops", singleTxCapUsdCents: 25_00, dailyCapUsdCents: 100_00, maxTxPerDay: 8 },
+      { label: "Regional Payroll", singleTxCapUsdCents: 50_00, dailyCapUsdCents: 200_00, maxTxPerDay: 10 },
+      { label: "AI & Cloud", singleTxCapUsdCents: 40_00, dailyCapUsdCents: 150_00, maxTxPerDay: 10 },
+    ],
+  });
+  const entity: SavedVaultEntity = {
+    vaultId: res.vaultId,
+    name: subsidiaryLabel?.trim() || `Subsidiary Sandbox ${res.vaultId.slice(0, 6)}`,
+    network: "testnet",
+    preset: "startup",
+    pinned: false,
+    addedAtIso: new Date().toISOString(),
+  };
+  const entities = new VaultRegistryService().saveVault(entity);
+  const vault = await loadVaultState(res.vaultId, { forceRefresh: true, network: "testnet" });
+  return { entities, entity, vault, signers: res.signers };
 }
 
 export { addressSha256Bytes, finalizeRecoveryBundle, hexToBytes, verifyRecoveryBundleLocal };

@@ -1,16 +1,19 @@
 import {
-  fetchHorizonClaimableBalances, fetchHorizonSdexQuote, fetchLiveEurPerUsdRate, inspectHorizonAccount,
-  type ClaimableBalanceItem, type HorizonAccountReadiness,
+  fetchHorizonClaimableBalances, fetchHorizonOrderbookDepth, fetchHorizonSdexQuote, fetchLiveEurPerUsdRate,
+  inspectHorizonAccount, type ClaimableBalanceItem, type HorizonAccountReadiness,
 } from "@/adapters/horizonFx";
+import type { SdexOrderbookDepthSummary } from "@/domain/anchorCorridors";
 import { compareSdexVsSwift, type SdexQuoteResult, type SwiftSavingsComparison } from "@/domain/stellarFx";
 import type { NetworkId } from "@/domain/storageAdapter";
 import type { FxAssetCode } from "@/domain/types";
 
 const READINESS_TTL_MS = 15_000;
+const DEPTH_TTL_MS = 20_000;
 const readinessCache = new Map<string, { fetchedAtMs: number; data: HorizonAccountReadiness }>();
+const depthCache = new Map<string, { fetchedAtMs: number; data: SdexOrderbookDepthSummary[] }>();
 let eurRateCache: { fetchedAtMs: number; data: { eurPerUsd: number; usdPerEur: number; source: string } } | null = null;
 
-export type { ClaimableBalanceItem, HorizonAccountReadiness };
+export type { ClaimableBalanceItem, HorizonAccountReadiness, SdexOrderbookDepthSummary };
 
 export function clearReadinessCache(): void {
   readinessCache.clear();
@@ -70,4 +73,21 @@ export async function quoteSdexWithSwiftComparison(params: {
 
 export async function loadClaimableBalances(claimant: string, network: NetworkId = "testnet"): Promise<ClaimableBalanceItem[]> {
   return fetchHorizonClaimableBalances(claimant, network);
+}
+
+/** Fetches live Horizon SDEX orderbook depth & spread strictly via stellar.org endpoints (0 wildcard CSP). */
+export async function loadCorridorSdexDepth(
+  settlementAsset: Extract<FxAssetCode, "USDC" | "EURC">,
+  network: NetworkId = "testnet",
+  forceRefresh = false,
+): Promise<SdexOrderbookDepthSummary[]> {
+  const key = `${network}:${settlementAsset}`;
+  const cached = depthCache.get(key);
+  if (!forceRefresh && cached && Date.now() - cached.fetchedAtMs < DEPTH_TTL_MS) return cached.data;
+  const tasks = settlementAsset === "EURC"
+    ? [fetchHorizonOrderbookDepth("USDC", "EURC", network), fetchHorizonOrderbookDepth("XLM", "USDC", network)]
+    : [fetchHorizonOrderbookDepth("XLM", "USDC", network)];
+  const rows = (await Promise.all(tasks)).filter((x): x is SdexOrderbookDepthSummary => x !== null);
+  if (rows.length > 0) depthCache.set(key, { fetchedAtMs: Date.now(), data: rows });
+  return rows;
 }

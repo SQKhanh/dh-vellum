@@ -1,4 +1,5 @@
 import { Account, Keypair, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
+import { summarizeHorizonOrderbookDepth, type SdexOrderbookDepthSummary } from "@/domain/anchorCorridors";
 import type { SdexQuoteResult } from "@/domain/stellarFx";
 import type { FxAssetCode } from "@/domain/types";
 import { TESTNET_HORIZON_URL, TESTNET_PASSPHRASE, eurcIssuerFor, rpcConfigFor, usdcIssuerFor } from "./constants";
@@ -157,6 +158,43 @@ export async function fetchHorizonClaimableBalances(claimant: string, network: "
       lastModifiedLedger: r.last_modified_ledger,
     }));
   } catch { return []; }
+}
+
+export async function fetchHorizonOrderbookDepth(
+  baseAsset: FxAssetCode,
+  counterAsset: FxAssetCode,
+  network: "testnet" | "mainnet" = "testnet",
+): Promise<SdexOrderbookDepthSummary | null> {
+  const involvesEurc = baseAsset === "EURC" || counterAsset === "EURC";
+  const queryNet: "testnet" | "mainnet" = network === "testnet" && involvesEurc ? "mainnet" : network;
+  const { horizonUrl } = rpcConfigFor(queryNet);
+  const toBookSide = (prefix: "selling" | "buying", a: FxAssetCode) => {
+    if (a === "XLM") return `${prefix}_asset_type=native`;
+    const issuer = a === "EURC" ? eurcIssuerFor(queryNet) : usdcIssuerFor(queryNet);
+    return `${prefix}_asset_type=credit_alphanum4&${prefix}_asset_code=${a}&${prefix}_asset_issuer=${issuer}`;
+  };
+  try {
+    const url = `${horizonUrl}/order_book?${toBookSide("selling", baseAsset)}&${toBookSide("buying", counterAsset)}&limit=10`;
+    const res = await withRpcRetry(() => fetch(url, { cache: "no-store" }));
+    if (!res.ok) return null;
+    const body = (await res.json()) as {
+      bids?: Array<{ price: string; amount: string }>;
+      asks?: Array<{ price: string; amount: string }>;
+    };
+    const sourceLabel = network === "testnet" && involvesEurc
+      ? "Mainnet Circle EURC SDEX Reference"
+      : (queryNet === "mainnet" ? "Mainnet Horizon SDEX" : "Testnet Horizon SDEX");
+    return summarizeHorizonOrderbookDepth({
+      pairLabel: `${baseAsset}/${counterAsset}`,
+      sourceLabel,
+      network: queryNet,
+      counterAsset,
+      bids: body.bids ?? [],
+      asks: body.asks ?? [],
+    });
+  } catch {
+    return null;
+  }
 }
 
 export async function buildAndSubmitTestnetClassicTx(

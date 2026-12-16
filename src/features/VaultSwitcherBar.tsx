@@ -8,18 +8,20 @@ import type { NetworkId, SavedVaultEntity } from "@/domain/storageAdapter";
 import type { VaultState } from "@/domain/types";
 
 export function VaultSwitcherBar({
-  entities, activeVaultId, network, vaultCacheByKey,
-  onSelectVault, onChangeNetwork, onAddCustomVault, onRemoveVault, onOpenWizard,
+  entities, activeVaultId, network, vaultCacheByKey, deployingSubsidiary = false,
+  onSelectVault, onChangeNetwork, onAddCustomVault, onRemoveVault, onOpenWizard, onDeploySubsidiary,
 }: {
   entities: SavedVaultEntity[];
   activeVaultId: string;
   network: NetworkId;
   vaultCacheByKey: Record<string, VaultState | null>;
+  deployingSubsidiary?: boolean;
   onSelectVault: (entity: SavedVaultEntity) => void;
   onChangeNetwork: (net: NetworkId) => void;
   onAddCustomVault: (vaultId: string, name: string) => void;
   onRemoveVault: (vaultId: string) => void;
   onOpenWizard: () => void;
+  onDeploySubsidiary?: () => void;
 }) {
   const [showConsolidated, setShowConsolidated] = useState(false);
   const [showConnect, setShowConnect] = useState(false);
@@ -94,6 +96,11 @@ export function VaultSwitcherBar({
           <button type="button" onClick={() => setShowConnect((v) => !v)} className="btn-secondary min-h-[44px] px-3 font-medium">
             + Track C... Contract
           </button>
+          {onDeploySubsidiary && (
+            <button type="button" disabled={network === "mainnet" || deployingSubsidiary} onClick={onDeploySubsidiary} className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 font-medium disabled:opacity-45">
+              <Plus className="h-3.5 w-3.5" /><span>{deployingSubsidiary ? "Deploying Sub..." : "+ Subsidiary Sandbox"}</span>
+            </button>
+          )}
           <button type="button" disabled={network === "mainnet"} onClick={onOpenWizard} className="btn-primary inline-flex min-h-[44px] items-center gap-1.5 px-3 font-medium disabled:opacity-45">
             <Plus className="h-3.5 w-3.5" /><span>New Org Vault</span>
           </button>

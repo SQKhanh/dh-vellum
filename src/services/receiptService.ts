@@ -1,5 +1,6 @@
 import { Address, Contract, Keypair, TransactionBuilder, nativeToScVal } from "@stellar/stellar-sdk";
 import { TESTNET_PASSPHRASE, USDC_SAC_TESTNET, XLM_SAC_TESTNET } from "@/adapters/constants";
+import { bytesToHex, sha256Bytes } from "@/adapters/crypto";
 import {
   fetchHistoricalHorizonTxs, verifyReceiptTransaction, type CryptographicReceiptView,
 } from "@/adapters/horizonHistory";
@@ -8,6 +9,9 @@ import { getRpcServer } from "@/adapters/stellarRpc";
 import deployment from "@/config/testnet-deployment.json";
 import type { ArInvoicePayload } from "@/domain/invoicePortal";
 import { formatUsdCents, spotOracleMicro, stroopsToUsdCentsCeil, tokensToStroops } from "@/domain/policyMath";
+import {
+  buildBatchAllocationCertificatePayload, type BatchAllocationCertificateUnsigned,
+} from "@/domain/receiptCertificate";
 import type { HistoricalHorizonTx } from "@/domain/reconcileAndErp";
 import type { NetworkId } from "@/domain/storageAdapter";
 import { submitTestnetSdexAutoTrustSwap } from "./claimableTxBuilder";
@@ -182,4 +186,16 @@ export async function demoPayUsdcWithXlmTestnet(invoice: ArInvoicePayload): Prom
     amountStroops: tokensToStroops(invoice.amountStr), depositorSecret: kp.secret(),
   });
   return { swapHash: swap.hash, hash: dep.hash };
+}
+
+export interface SignedBatchAllocationCertificate extends BatchAllocationCertificateUnsigned {
+  integritySha256Hex: string;
+}
+
+export async function signBatchAllocationCertificate(
+  receipt: CryptographicReceiptView,
+): Promise<SignedBatchAllocationCertificate> {
+  const payload = buildBatchAllocationCertificatePayload(receipt);
+  const digest = await sha256Bytes(new TextEncoder().encode(JSON.stringify(payload)));
+  return { ...payload, integritySha256Hex: bytesToHex(digest) };
 }

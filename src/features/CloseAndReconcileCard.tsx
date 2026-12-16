@@ -25,13 +25,15 @@ function dl(name: string, body: string, mime = "text/csv;charset=utf-8") {
 }
 
 export function CloseAndReconcileCard({
-  vault, arInvoices, apBills, allEntities, openBoardKey = 0, onToast,
+  vault, arInvoices, apBills, allEntities, openBoardKey = 0, deployingSubsidiary = false, onDeploySubsidiary, onToast,
 }: {
   vault: VaultState;
   arInvoices: ArInvoicePayload[];
   apBills: ApBillItem[];
   allEntities?: Array<{ entity: SavedVaultEntity; vault: VaultState | null }>;
   openBoardKey?: number;
+  deployingSubsidiary?: boolean;
+  onDeploySubsidiary?: () => void;
   onToast: (msg: string, tone: "ok" | "error") => void;
 }) {
   const network = useVaultNetwork();
@@ -146,7 +148,7 @@ export function CloseAndReconcileCard({
         ))}
       </div>
 
-      <BoardReportModal open={boardOpen} vault={vault} recon={recon} apBills={apBills} allEntities={allEntities} onClose={() => setBoardOpen(false)} />
+      <BoardReportModal open={boardOpen} vault={vault} recon={recon} apBills={apBills} allEntities={allEntities} deployingSubsidiary={deployingSubsidiary} onDeploySubsidiary={onDeploySubsidiary} onClose={() => setBoardOpen(false)} />
     </Panel>
   );
 }

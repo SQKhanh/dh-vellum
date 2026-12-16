@@ -5,7 +5,7 @@ import { Printer, ShieldCheck, X } from "lucide-react";
 import type { ApBillItem } from "@/domain/apPayroll";
 import { computeDepartmentBudgets, loadDepartmentBudgets } from "@/domain/budgets";
 import { buildConsolidatedGroupReport } from "@/domain/multiEntityReport";
-import { formatTokens, formatUsdCents, shortenAddr, spotOracleMicro, stroopsToUsdCentsCeil } from "@/domain/policyMath";
+import { formatUsdCents, spotOracleMicro, stroopsToUsdCentsCeil } from "@/domain/policyMath";
 import type { ReconciliationSummary } from "@/domain/reconcileAndErp";
 import { deriveRunwaySnapshot } from "@/domain/runwayEngine";
 import { computeRwaYieldPlan, deriveThreeScenarioMatrix, formatEurCents, loadRwaSweepPrefs } from "@/domain/rwaYieldLab";
@@ -13,21 +13,41 @@ import type { SavedVaultEntity } from "@/domain/storageAdapter";
 import type { VaultState } from "@/domain/types";
 import { AP_STORE_UPDATED_EVENT, defaultApStore } from "@/services/apStoreService";
 import { loadLiveEurRate } from "@/services/stellarFxService";
+import { loadVaultState } from "@/services/vaultReader";
+import { GroupConsolidationSection } from "./shared/GroupConsolidationSection";
 import { useVaultNetwork } from "./shared/StatusHelpers";
 import { ThreeScenarioMatrixTable } from "./shared/ThreeScenarioMatrixTable";
 
 export function BoardReportModal({
-  open, vault, recon, apBills = [], allEntities, onClose,
+  open, vault, recon, apBills = [], allEntities, deployingSubsidiary = false, onDeploySubsidiary, onClose,
 }: {
   open: boolean; vault: VaultState; recon: ReconciliationSummary; apBills?: ApBillItem[];
-  allEntities?: Array<{ entity: SavedVaultEntity; vault: VaultState | null }>; onClose: () => void;
+  allEntities?: Array<{ entity: SavedVaultEntity; vault: VaultState | null }>;
+  deployingSubsidiary?: boolean; onDeploySubsidiary?: () => void; onClose: () => void;
 }) {
   const network = useVaultNetwork();
   const [scope, setScope] = useState<"single" | "group">("single");
   const [eurPerUsd, setEurPerUsd] = useState<number | null>(null);
+  const [hydratedVaults, setHydratedVaults] = useState<Record<string, VaultState>>({});
   useEffect(() => {
     if (open) void loadLiveEurRate().then((r) => { if (r) setEurPerUsd(r.eurPerUsd); }).catch(() => {});
   }, [open]);
+
+  useEffect(() => {
+    if (!open || scope !== "group" || !allEntities) return;
+    const missing = allEntities.filter((e) => e.entity.network === network && !e.vault && !hydratedVaults[e.entity.vaultId]);
+    if (missing.length === 0) return;
+    let cancelled = false;
+    void Promise.all(
+      missing.slice(0, 6).map((m) => loadVaultState(m.entity.vaultId, { network }).then((v) => ({ id: m.entity.vaultId, v })).catch(() => null)),
+    ).then((res) => {
+      if (cancelled) return;
+      const updates: Record<string, VaultState> = {};
+      for (const item of res) if (item) updates[item.id] = item.v;
+      if (Object.keys(updates).length > 0) setHydratedVaults((cur) => ({ ...cur, ...updates }));
+    });
+    return () => { cancelled = true; };
+  }, [open, scope, allEntities, network, hydratedVaults]);
 
   const xP = spotOracleMicro(vault.xlmOracle);
   const uP = spotOracleMicro(vault.usdcOracle);
@@ -53,10 +73,15 @@ export function BoardReportModal({
     () => deriveThreeScenarioMatrix(vault, loadRwaSweepPrefs(), templates, eurPerUsd),
     [vault, templates, eurPerUsd],
   );
-  const group = useMemo(
-    () => buildConsolidatedGroupReport(allEntities ?? [{ entity: { vaultId: vault.vaultId, name: "Active Treasury", network, preset: "enterprise", pinned: true, addedAtIso: "" }, vault }], eurPerUsd, network),
-    [allEntities, vault, eurPerUsd, network],
-  );
+  const group = useMemo(() => {
+    const rawList = allEntities ?? [{ entity: { vaultId: vault.vaultId, name: "Active Treasury", network, preset: "enterprise" as const, pinned: true, addedAtIso: "" }, vault }];
+    const merged = rawList.map((e) => ({ entity: e.entity, vault: e.vault ?? hydratedVaults[e.entity.vaultId] ?? null }));
+    const apByVault: Record<string, ApBillItem[]> = { [vault.vaultId]: apBills };
+    for (const m of merged) {
+      if (m.vault && !apByVault[m.vault.vaultId]) apByVault[m.vault.vaultId] = defaultApStore().listApBills(m.vault.vaultId);
+    }
+    return buildConsolidatedGroupReport(merged, eurPerUsd, network, { apBillsByVault: apByVault });
+  }, [allEntities, hydratedVaults, vault, apBills, eurPerUsd, network]);
 
   if (!open) return null;
 
@@ -98,25 +123,13 @@ export function BoardReportModal({
         </div>
 
         {scope === "group" && (
-          <div className="space-y-2">
-            <div className="font-semibold text-sm">
-              Consolidated {group.network.toUpperCase()} Group Balance Summary ({group.loadedCount} Entities · {group.network === "mainnet" ? "MAINNET ONLY" : "TESTNET ONLY (SANDBOX)"}
-              {group.excludedOtherNetworkCount > 0 ? ` · ${group.excludedOtherNetworkCount} cross-network vault(s) excluded` : ""})
-            </div>
-            <table className="w-full text-left border-collapse">
-              <thead><tr style={{ color: "var(--ink-muted)" }}><th className="py-1.5 pr-3">Entity / Vault</th><th className="py-1.5 pr-3">Network</th><th className="py-1.5 pr-3">XLM / USDC</th><th className="py-1.5 text-right">NAV (USD / EUR)</th></tr></thead>
-              <tbody>
-                {group.rows.map((r) => (
-                  <tr key={`${r.network}-${r.vaultId}`} className="border-t" style={{ borderColor: "var(--border-hairline)" }}>
-                    <td className="py-2 pr-3 font-medium">{r.name} <span className="code-addr" style={{ color: "var(--ink-muted)" }}>({shortenAddr(r.vaultId, 4, 4)})</span></td>
-                    <td className="py-2 pr-3 uppercase">{r.network}</td>
-                    <td className="py-2 pr-3 num-tabular">{formatTokens(r.xlmStroops)} / {formatTokens(r.usdcStroops)}</td>
-                    <td className="py-2 text-right font-semibold num-tabular">{formatUsdCents(r.navUsdCents)}{r.navEurCents !== null ? ` (${formatEurCents(r.navEurCents)})` : ""}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <GroupConsolidationSection
+            group={group}
+            eurPerUsd={eurPerUsd}
+            deployingSubsidiary={deployingSubsidiary}
+            canDeploySubsidiary={network === "testnet"}
+            onDeploySubsidiary={onDeploySubsidiary}
+          />
         )}
 
         <div className="space-y-2">

@@ -13,11 +13,13 @@ import { CloseAndReconcileCard } from "./CloseAndReconcileCard";
 import { PanelErrorBoundary } from "./shared/PanelErrorBoundary";
 
 export function BillingClosePanel({
-  vault, allEntities, openBoardKey = 0, onStageBatch, onStageSingle, onToast,
+  vault, allEntities, openBoardKey = 0, deployingSubsidiary = false, onDeploySubsidiary, onStageBatch, onStageSingle, onToast,
 }: {
   vault: VaultState;
   allEntities?: Array<{ entity: SavedVaultEntity; vault: VaultState | null }>;
   openBoardKey?: number;
+  deployingSubsidiary?: boolean;
+  onDeploySubsidiary?: () => void;
   onStageBatch: (rows: BatchDraftRow[]) => void;
   onStageSingle: (assetCode: AssetCode, amountStr: string) => void;
   onToast: (msg: string, tone: "ok" | "error") => void;
@@ -34,7 +36,7 @@ export function BillingClosePanel({
         <ApRecurringCard vault={vault} bills={apBills} onBillsChange={setApBills} onStageBatch={onStageBatch} onStageSingle={onStageSingle} onToast={onToast} />
       </PanelErrorBoundary>
       <PanelErrorBoundary panelName="Month-End Close & Reconciliation">
-        <CloseAndReconcileCard vault={vault} arInvoices={arInvoices} apBills={apBills} allEntities={allEntities} openBoardKey={openBoardKey} onToast={onToast} />
+        <CloseAndReconcileCard vault={vault} arInvoices={arInvoices} apBills={apBills} allEntities={allEntities} openBoardKey={openBoardKey} deployingSubsidiary={deployingSubsidiary} onDeploySubsidiary={onDeploySubsidiary} onToast={onToast} />
       </PanelErrorBoundary>
     </div>
   );
