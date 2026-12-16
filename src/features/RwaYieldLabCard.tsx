@@ -6,7 +6,7 @@ import { formatUsdCents } from "@/domain/policyMath";
 import type { RunwaySnapshot } from "@/domain/runwayEngine";
 import {
   computeRwaYieldPlan, formatEurCents, loadRwaSweepPrefs, saveRwaSweepPrefs,
-  type RwaProductId, type RwaSweepInput,
+  type RwaProductId, type RwaScaleMode, type RwaSweepInput,
 } from "@/domain/rwaYieldLab";
 import type { VaultState } from "@/domain/types";
 import { loadLiveEurRate } from "@/services/stellarFxService";
@@ -48,7 +48,15 @@ export function RwaYieldLabCard({
         <div className="subtle-panel p-3"><div style={{ color: "var(--ink-muted)" }}>Runway Extension</div><div className="mt-0.5 text-base font-bold num-tabular">{plan.extraRunwayDays !== null ? `+${plan.extraRunwayDays} day(s)` : "Nominal"}</div></div>
       </div>
 
-      <div className="grid gap-3 md:grid-cols-[1fr_1fr_1.15fr] text-xs items-end">
+      <div className="grid gap-3 md:grid-cols-[1fr_1fr_1fr_1.15fr] text-xs items-end">
+        <label className="space-y-1 font-medium">
+          <span>Treasury Scale Scenario</span>
+          <select aria-label="RWA Treasury Scale Scenario" value={prefs.scaleMode ?? "live"} onChange={(e) => update({ scaleMode: e.target.value as RwaScaleMode })} className="field-input min-h-[44px] w-full px-2.5">
+            <option value="live">Live Vault USDC Reserves</option>
+            <option value="250k">$250K Corporate Treasury Sim</option>
+            <option value="1m">$1.0M Enterprise Treasury Sim</option>
+          </select>
+        </label>
         <label className="space-y-1 font-medium">
           <span>Stellar T-Bill RWA Vehicle</span>
           <select value={prefs.targetAsset} onChange={(e) => update({ targetAsset: e.target.value as RwaProductId })} className="field-input min-h-[44px] w-full px-2.5">

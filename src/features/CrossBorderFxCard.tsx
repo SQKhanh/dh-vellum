@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeftRight, CheckCircle2, Coins, Copy, ExternalLink, Globe2, LockKeyhole } from "lucide-react";
-import { formatUsdCents } from "@/domain/policyMath";
+import { formatUsdCents, spotOracleMicro } from "@/domain/policyMath";
 import { deriveVaultCumulativeSwiftSavings, type SdexQuoteResult, type SwiftSavingsComparison } from "@/domain/stellarFx";
 import type { FxAssetCode, VaultState } from "@/domain/types";
 import type { SandboxSignerSet } from "@/services/sandboxClient";
@@ -76,8 +76,8 @@ export function CrossBorderFxCard({
     const seq = ++quoteSeqRef.current;
     const res = await quoteSdexWithSwiftComparison({
       fromAsset, toAsset, sendAmount, quoteMode,
-      xlmUsdPrice: Math.max(0.01, vault.xlmOracle.conservativeMicro / 1e8),
-      usdcUsdPrice: Math.max(0.01, vault.usdcOracle.conservativeMicro / 1e8),
+      xlmUsdPrice: Math.max(0.01, Number(spotOracleMicro(vault.xlmOracle)) / 1e8),
+      usdcUsdPrice: Math.max(0.01, Number(spotOracleMicro(vault.usdcOracle)) / 1e8),
       network,
     });
     if (seq !== quoteSeqRef.current) return;

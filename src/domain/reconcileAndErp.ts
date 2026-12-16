@@ -1,7 +1,7 @@
 import { GL_ACCOUNT_LABELS, type ApBillItem, type GlAccountCode } from "./apPayroll";
 import { escapeCsvCell } from "./exports";
 import type { ArInvoicePayload } from "./invoicePortal";
-import { formatTokens, formatUsdCents, stroopsToUsdCentsCeil, tokensToStroops } from "./policyMath";
+import { formatTokens, formatUsdCents, spotOracleMicro, stroopsToUsdCentsCeil, tokensToStroops } from "./policyMath";
 import type { LedgerEventItem, VaultState } from "./types";
 
 export interface HistoricalHorizonTx {
@@ -42,8 +42,8 @@ export function reconcileTreasuryLedger(
   apBills: ApBillItem[],
   historical: HistoricalHorizonTx[] = [],
 ): ReconciliationSummary {
-  const xP = BigInt(Math.max(vault.xlmOracle.conservativeMicro, 0));
-  const uP = BigInt(Math.max(vault.usdcOracle.conservativeMicro, 0));
+  const xP = spotOracleMicro(vault.xlmOracle);
+  const uP = spotOracleMicro(vault.usdcOracle);
   const seenHashes = new Set<string>();
   const records: ReconciledRecord[] = [];
 
@@ -88,11 +88,13 @@ export function reconcileTreasuryLedger(
   for (const h of historical) {
     if (seenHashes.has(h.hash)) continue;
     const isIn = h.to === vault.vaultId;
+    const pMicro = h.assetCode === "USDC" ? uP : xP;
+    const usdCents = pMicro > 0n ? stroopsToUsdCentsCeil(tokensToStroops(h.amount), pMicro) : 0;
     records.push({
       id: `hist-${h.hash.slice(0, 10)}`, ledger: h.ledger, txHash: h.hash,
       direction: isIn ? "INFLOW" : "OUTFLOW",
       kind: "Horizon History", detail: `${isIn ? "Received" : "Sent"} ${h.amount} ${h.assetCode}`,
-      assetCode: h.assetCode, usdCents: 0, glLabel: "Needs Coding (Horizon Stitch)",
+      assetCode: h.assetCode, usdCents, glLabel: "Needs Coding (Horizon Stitch)",
       matchStatus: "NEEDS_CODING", matchedRef: null,
     });
   }
@@ -114,8 +116,8 @@ export function buildQuickBooksJournalCsv(vault: VaultState, apBills: ApBillItem
   const header = "Date,Transaction Type,Num,Name,Class,Account,Memo/Description,Split,Debit,Credit";
   const rows = [header];
   const dateStr = new Date((vault.ledger.closeTimeSec || 1_765_000_000) * 1000).toISOString().slice(0, 10);
-  const xP = BigInt(Math.max(vault.xlmOracle.conservativeMicro, 0));
-  const uP = BigInt(Math.max(vault.usdcOracle.conservativeMicro, 0));
+  const xP = spotOracleMicro(vault.xlmOracle);
+  const uP = spotOracleMicro(vault.usdcOracle);
 
   for (const d of vault.disbursements.filter((x) => x.status === "Executed")) {
     for (const it of d.items) {
@@ -136,8 +138,8 @@ export function buildXeroAccountingCsv(vault: VaultState, apBills: ApBillItem[])
   const header = "ContactName,InvoiceNumber,InvoiceDate,DueDate,Total,AccountCode,Description,TrackingName1,TrackingOption1,Currency";
   const rows = [header];
   const dateStr = new Date((vault.ledger.closeTimeSec || 1_765_000_000) * 1000).toISOString().slice(0, 10);
-  const xP = BigInt(Math.max(vault.xlmOracle.conservativeMicro, 0));
-  const uP = BigInt(Math.max(vault.usdcOracle.conservativeMicro, 0));
+  const xP = spotOracleMicro(vault.xlmOracle);
+  const uP = spotOracleMicro(vault.usdcOracle);
 
   for (const d of vault.disbursements.filter((x) => x.status === "Executed")) {
     for (const it of d.items) {

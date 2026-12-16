@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { CheckCircle2, Download, History, Printer } from "lucide-react";
+import { CheckCircle2, Download, History, Printer, Upload } from "lucide-react";
 import type { ApBillItem } from "@/domain/apPayroll";
 import { buildAuditPackCsv, buildErpAccountingCsv } from "@/domain/exports";
 import type { ArInvoicePayload } from "@/domain/invoicePortal";
@@ -12,11 +12,12 @@ import {
 import type { SavedVaultEntity } from "@/domain/storageAdapter";
 import type { VaultState } from "@/domain/types";
 import { fetchStitchedAuditHistory } from "@/services/receiptService";
+import { exportSignedWorkspaceBundle, importSignedWorkspaceBundle } from "@/services/workspacePortability";
 import { BoardReportModal } from "./BoardReportModal";
 import { Panel, StatusLabel, useVaultNetwork } from "./shared/StatusHelpers";
 
-function dl(name: string, body: string) {
-  const blob = new Blob([body], { type: "text/csv;charset=utf-8" });
+function dl(name: string, body: string, mime = "text/csv;charset=utf-8") {
+  const blob = new Blob([body], { type: mime });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url; a.download = name; a.click();
@@ -60,6 +61,27 @@ export function CloseAndReconcileCard({
     }
   };
 
+  const handleExportBundle = async () => {
+    try {
+      const { fileName, jsonText, bundle } = await exportSignedWorkspaceBundle(network);
+      dl(fileName, jsonText, "application/json;charset=utf-8");
+      onToast(`Exported ${fileName} (SHA-256 ${bundle.integritySha256Hex.slice(0, 10)}...)`, "ok");
+    } catch (e) {
+      onToast(e instanceof Error ? e.message : "Export failed", "error");
+    }
+  };
+
+  const handleImportBundle = async (f: File | undefined) => {
+    if (!f) return;
+    try {
+      const text = await f.text();
+      const res = await importSignedWorkspaceBundle(text, network);
+      onToast(`Imported .vellum.json (${res.vendorCount} vendors, ${res.billCount} bills, ${res.budgetVaultCount} budget map(s), SHA-256 OK)`, "ok");
+    } catch (e) {
+      onToast(e instanceof Error ? e.message : "Import rejected", "error");
+    }
+  };
+
   return (
     <Panel
       title="Automated Month-End Close, ERP Exports & Board Reporting"
@@ -85,6 +107,13 @@ export function CloseAndReconcileCard({
         <button type="button" onClick={() => setBoardOpen(true)} className="btn-primary inline-flex min-h-[44px] items-center gap-1.5 px-3.5 font-medium">
           <Printer className="h-3.5 w-3.5" /><span>Open Executive Board Pack</span>
         </button>
+        <button type="button" onClick={() => void handleExportBundle()} className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 font-medium">
+          <Download className="h-3.5 w-3.5" /><span>Export .vellum.json</span>
+        </button>
+        <label className="btn-secondary inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 px-3 font-medium">
+          <Upload className="h-3.5 w-3.5" /><span>Import .vellum.json</span>
+          <input type="file" accept=".vellum.json,.json" aria-label="Import Signed Workspace Bundle" className="hidden" onChange={(e) => { void handleImportBundle(e.target.files?.[0]); e.target.value = ""; }} />
+        </label>
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-1">

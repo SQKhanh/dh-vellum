@@ -118,3 +118,29 @@ export async function submitTestnetSdexExactReceiveSwap(params: {
     { secret: params.secret, freighterAddr: params.freighterAddr },
   );
 }
+
+/** 1-TX Stellar SDEX swap with idempotent USDC trustline setup for Pay-With-Any-Asset checkout ([15.1]). */
+export async function submitTestnetSdexAutoTrustSwap(params: {
+  sourceAddress: string;
+  destUsdcAmountStr: string;
+  maxSendXlmStr: string;
+  secret?: string;
+  freighterAddr?: string | null;
+}): Promise<{ hash: string }> {
+  const usdc = usdcTestnetAsset();
+  return buildAndSubmitTestnetClassicTx(
+    params.sourceAddress,
+    (b) => {
+      b.addOperation(Operation.changeTrust({ asset: usdc }));
+      b.addOperation(Operation.pathPaymentStrictReceive({
+        sendAsset: Asset.native(),
+        sendMax: Math.max(0.0000001, Number(params.maxSendXlmStr)).toFixed(7),
+        destination: params.sourceAddress,
+        destAsset: usdc,
+        destAmount: Number(params.destUsdcAmountStr).toFixed(7),
+        path: [],
+      }));
+    },
+    { secret: params.secret, freighterAddr: params.freighterAddr },
+  );
+}

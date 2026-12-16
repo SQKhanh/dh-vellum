@@ -64,11 +64,28 @@ export async function fetchLedgerEntriesChunked(keys: xdr.LedgerKey[], network: 
   return res.flatMap((r) => r.entries ?? []);
 }
 
-export async function fetchEventsClamped(contractIds: string[], oldestLedger: number, latestLedger: number, lookback = 4000, network: "testnet" | "mainnet" = "testnet") {
-  const safeStart = Math.max(oldestLedger + 2, latestLedger - lookback);
-  if (safeStart > latestLedger) return [];
-  const res = await withRpcRetry(() => getRpcServer(network).getEvents({ startLedger: safeStart, filters: [{ type: "contract", contractIds }], limit: 50 }));
-  return res.events ?? [];
+/** Sweeps Soroban contract events backwards in 9,000-ledger windows up to ~120k ledgers (~7d RPC retention) without missing older activity ([MAJOR-1]). */
+export async function fetchEventsClamped(
+  contractIds: string[], oldestLedger: number, latestLedger: number, lookback = 120_000,
+  network: "testnet" | "mainnet" = "testnet", serverOverride?: rpc.Server,
+) {
+  const floor = Math.max(oldestLedger + 2, latestLedger - lookback);
+  if (floor > latestLedger) return [];
+  const server = serverOverride ?? getRpcServer(network);
+  const ranges: Array<{ start: number; end: number }> = [];
+  for (let end = latestLedger; end >= floor && ranges.length < 14; end -= 9000) {
+    ranges.push({ start: Math.max(floor, end - 8999), end });
+  }
+  const byId = new Map<string, rpc.Api.EventResponse>();
+  for (let i = 0; i < ranges.length; i += 4) {
+    const batch = ranges.slice(i, i + 4);
+    const pages = await Promise.all(
+      batch.map((r) => withRpcRetry(() => server.getEvents({ startLedger: r.start, endLedger: r.end, filters: [{ type: "contract", contractIds }], limit: 100 })).catch(() => null)),
+    );
+    for (const p of pages) for (const ev of p?.events ?? []) byId.set(ev.id, ev);
+    if (byId.size >= 60) break;
+  }
+  return Array.from(byId.values()).sort((a, b) => a.ledger - b.ledger || String(a.id).localeCompare(String(b.id)));
 }
 
 export async function fetchHorizonFallbackTxs(accountOrContract: string) {

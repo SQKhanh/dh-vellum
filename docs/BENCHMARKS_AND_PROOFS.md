@@ -69,13 +69,13 @@ Measured directly against live Testnet V5 Showcase (`CBOY247RDDV4IFO4JY6SW2KDEN5
 
 ---
 
-## 5. End-to-End & Security Verification Gates (`Vellum OS 2.0.1 — Red-Team #9 Closed`)
+## 5. End-to-End & Security Verification Gates (`Vellum OS 3.0 — Phase 3 Complete`)
 
 | Gate | Command | Result |
 |---|---|---|
-| Anti-Slop Design & UI Audit | `node kill_ai_slop_scan.mjs src` | **`0` slop signals** across `130` files under `src` |
-| TypeScript & Layer Firewall | `npx tsc --noEmit && npm run check:arch` | **0 TS errors**, **0 ESLint errors/warnings**, **0 depcruise violations** (`151` modules, `751` deps), **`115/115` non-test TS/TSX/MJS files `<= 300` LOC (max `263` in `src/app/page.tsx`)**, **`29/29` Rust files `<= 300` LOC**, `0` scattered `localStorage` |
-| TypeScript Unit & Property Suite | `npm test` | **22 files, 240/240 passed** (incl. `fast-check` + Wave 5–6 RWA Yield Lab, Budgets, Multi-Entity Network Isolation, Non-Tautological `INV-1` SAC Solvency Proof, Red-Team #8 & #9 regressions) |
+| Anti-Slop Design & UI Audit | `node kill_ai_slop_scan.mjs src` | **`0` slop signals** across `137` files under `src` |
+| TypeScript & Layer Firewall | `npx tsc --noEmit && npm run check:arch` | **0 TS errors**, **0 ESLint errors/warnings**, **0 depcruise violations** (`160` modules, `806` deps), **`119/119` non-test TS/TSX/MJS files `<= 300` LOC (max `263` in `src/app/page.tsx`)**, **`29/29` Rust files `<= 300` LOC**, `0` scattered `localStorage` |
+| TypeScript Unit & Property Suite | `npm test` | **25 files, 247/247 passed** (incl. `fast-check` + Hearing #10 Spot NAV & `getEvents` 7d sweep, RT9/10 regressions, `/approve` links, `.vellum.json` SHA-256 portability, and PDF/TXT invoice auto-parser) |
 | Dependency Security | `npm audit --omit=dev` | **0 vulnerabilities** |
 | CLI Agent & Offline Recovery | `npm run agent:pay -- --dry-run` & `npm run verify:recovery -- --self-test --build-emergency-xdr --action UnfreezeLane --lane 103` | Live `LaneCfg #103` verified via `getLedgerEntries`; offline FIPS 204 `ML-DSA-65` recovery XDR verified |
-| Dual-Mode Playwright E2E | `npm run test:e2e` (`DEV` + `PROD` on port `3003`) | **DEV (`19.32s` sandbox) + PROD (`17.25s` sandbox) 100% pass**, `0` console/page/hydration errors, WCAG `>= 43.5px` width **and** height tap targets & `0` overflow across **all 5 tabs + `/pay` + `/pay?i=TAMPERED` + `/claim` + `/verify` (live `VaultFactory.is_vault`, WASM SHA-256 & `Δ = 0 stroops` `INV-1` proof) + `/receipt/[txHash]` + `/methodology` + 5 overlays at `390×844`**, Dynamic Nonce CSP verified across 7 HTML routes, live `EURC` & `Exact Receive` SDEX, Department Budgets, Network-Isolated Group Board Report, High-Res QR PNG/SVG, Rich Vendors, Action Inbox alerts, live `x402` voucher `#1..3`, Clear-Sign ML-DSA-65 Governance pause & live ledger-synced 45s timelock -> **`Execute Settlement`** settled on-chain! |
+| Dual-Mode Playwright E2E | `npm run test:e2e` (`DEV` + `PROD` on port `3003`) | **DEV (`17.62s` sandbox) + PROD (`23.56s` sandbox) 100% pass**, `0` console/page/hydration errors, WCAG `>= 43.5px` width **and** height tap targets & `0` overflow across **all 5 tabs + `/pay` + `/pay?i=TAMPERED` + `/claim` + `/verify` + `/approve` (Cross-Device Multi-Sig) + `/receipt/[txHash]?item=0` (Private Batch Paystub w/ 0 sibling leaks) + `/methodology` + 5 overlays at `390×844`**, Dynamic Nonce CSP verified across **8 routes**, non-empty Showcase `getEvents` (`Trace (8 Txs)`, `Ledger Cashflow 6 ledgers`, `Audit 29/29`), `EURC` & `Exact Receive` SDEX, `.vellum.json` export, Clear-Sign ML-DSA-65 Governance pause & live ledger-synced 45s timelock -> **`Execute Settlement`** settled on-chain! |

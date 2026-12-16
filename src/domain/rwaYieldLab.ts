@@ -1,18 +1,21 @@
-import { stroopsToUsdCentsCeil } from "./policyMath";
+import { spotOracleMicro, stroopsToUsdCentsCeil } from "./policyMath";
 import type { RunwaySnapshot } from "./runwayEngine";
 import { createBrowserStorageAdapter, safeJsonParse, type StorageAdapter } from "./storageAdapter";
 import type { VaultState } from "./types";
 
 export type RwaProductId = "BENJI" | "USDY";
+export type RwaScaleMode = "live" | "250k" | "1m";
 
 export interface RwaSweepInput {
   operatingBufferDays: number;
   targetAsset: RwaProductId;
   referenceApyPct: number;
+  scaleMode?: RwaScaleMode;
 }
 
 export interface RwaSweepPlan {
   targetAsset: RwaProductId;
+  scaleMode: RwaScaleMode;
   issuerLabel: string;
   operatingBufferDays: number;
   referenceApyPct: number;
@@ -36,14 +39,17 @@ export function loadRwaSweepPrefs(storage: StorageAdapter = createBrowserStorage
   const apy = typeof raw?.referenceApyPct === "number" && Number.isFinite(raw.referenceApyPct)
     ? Math.max(0, Math.min(8, Math.round(raw.referenceApyPct * 100) / 100)) : 4.25;
   const targetAsset: RwaProductId = raw?.targetAsset === "USDY" ? "USDY" : "BENJI";
-  return { operatingBufferDays: days, targetAsset, referenceApyPct: apy };
+  const scaleMode: RwaScaleMode = raw?.scaleMode === "250k" || raw?.scaleMode === "1m" ? raw.scaleMode : "live";
+  return { operatingBufferDays: days, targetAsset, referenceApyPct: apy, scaleMode };
 }
 
 export function saveRwaSweepPrefs(next: RwaSweepInput, storage: StorageAdapter = createBrowserStorageAdapter()): void {
+  const scaleMode: RwaScaleMode = next.scaleMode === "250k" || next.scaleMode === "1m" ? next.scaleMode : "live";
   storage.setItem(RWA_PREFS_KEY, JSON.stringify({
     operatingBufferDays: Math.max(7, Math.min(180, Math.round(next.operatingBufferDays))),
     targetAsset: next.targetAsset === "USDY" ? "USDY" : "BENJI",
     referenceApyPct: Math.max(0, Math.min(8, Number.isFinite(next.referenceApyPct) ? next.referenceApyPct : 0)),
+    scaleMode,
   }));
 }
 
@@ -55,19 +61,23 @@ export function computeRwaYieldPlan(
 ): RwaSweepPlan {
   const days = Math.max(7, Math.min(180, Math.round(Number.isFinite(input.operatingBufferDays) ? input.operatingBufferDays : 30)));
   const apy = Math.max(0, Math.min(8, Number.isFinite(input.referenceApyPct) ? input.referenceApyPct : 0));
-  const uP = BigInt(Math.max(vault.usdcOracle.conservativeMicro, 0));
-  const usdcReserveUsdCents = uP > 0n ? stroopsToUsdCentsCeil(BigInt(vault.totalAllocUsdcStroops || "0"), uP) : 0;
-  const rawBuffer = Math.round(runway.dailyBurnUsdCents * days);
+  const scaleMode: RwaScaleMode = input.scaleMode === "250k" || input.scaleMode === "1m" ? input.scaleMode : "live";
+  const uP = spotOracleMicro(vault.usdcOracle);
+  const liveUsdCents = uP > 0n ? stroopsToUsdCentsCeil(BigInt(vault.totalAllocUsdcStroops || "0"), uP) : 0;
+  const usdcReserveUsdCents = scaleMode === "1m" ? 100_000_000 : scaleMode === "250k" ? 25_000_000 : liveUsdCents;
+  const simDailyBurn = scaleMode === "1m" ? Math.max(runway.dailyBurnUsdCents, 250_000) : scaleMode === "250k" ? Math.max(runway.dailyBurnUsdCents, 80_000) : runway.dailyBurnUsdCents;
+  const rawBuffer = Math.round(simDailyBurn * days);
   const operatingBufferUsdCents = Math.min(usdcReserveUsdCents, Math.max(0, rawBuffer));
   const sweepableIdleUsdCents = Math.max(0, usdcReserveUsdCents - operatingBufferUsdCents);
   const projectedAnnualYieldUsdCents = Math.round((sweepableIdleUsdCents * apy) / 100);
   const projectedMonthlyYieldUsdCents = Math.round(projectedAnnualYieldUsdCents / 12);
   const projectedDailyYieldUsdCents = Math.round(projectedAnnualYieldUsdCents / 365);
-  const extraRunwayDays = runway.dailyBurnUsdCents > 0 ? Math.floor(projectedAnnualYieldUsdCents / runway.dailyBurnUsdCents) : null;
+  const extraRunwayDays = simDailyBurn > 0 ? Math.floor(projectedAnnualYieldUsdCents / simDailyBurn) : null;
   const sweepableEurCents = eurPerUsd && eurPerUsd > 0 ? Math.round(sweepableIdleUsdCents * eurPerUsd) : null;
 
   return {
     targetAsset: input.targetAsset,
+    scaleMode,
     issuerLabel: input.targetAsset === "BENJI" ? "Franklin Templeton BENJI (FOBXX)" : "Ondo USDY (Tokenized US Treasuries)",
     operatingBufferDays: days,
     referenceApyPct: apy,
@@ -79,7 +89,9 @@ export function computeRwaYieldPlan(
     projectedMonthlyYieldUsdCents,
     projectedAnnualYieldUsdCents,
     extraRunwayDays,
-    disclaimer: "Reference benchmark model — configurable APY (0%–8%) over live Soroban USDC reserves, not guaranteed yield.",
+    disclaimer: scaleMode === "live"
+      ? "Reference benchmark model — configurable APY (0%–8%) over live Soroban USDC reserves, not guaranteed yield."
+      : `Scenario simulation (${scaleMode === "1m" ? "$1.0M" : "$250K"} Corporate Treasury USDC) at ${apy}% benchmark APY, not guaranteed yield.`,
   };
 }
 

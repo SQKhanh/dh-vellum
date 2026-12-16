@@ -61,7 +61,7 @@ function VerifyPortalInner() {
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-8 sm:px-6 space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
+      <div className="flex items-start sm:items-center justify-between gap-3 print:hidden">
         <div className="flex items-center gap-3 min-w-0">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg" style={{ background: "var(--accent-soft)", color: "var(--accent-primary)" }}>
             <Shield className="h-5 w-5" />
@@ -71,7 +71,7 @@ function VerifyPortalInner() {
             <p className="text-xs" style={{ color: "var(--ink-secondary)" }}>Live 0-trust Proof-of-Reserves, Factory provenance, WASM hash &amp; IMP-1..14 verification from Soroban RPC.</p>
           </div>
         </div>
-        <Link href="/" className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3.5 text-xs font-medium">
+        <Link href="/" className="btn-secondary shrink-0 inline-flex min-h-[44px] items-center gap-1.5 px-3.5 text-xs font-medium">
           <ArrowLeft className="h-4 w-4" /><span>Console</span>
         </Link>
       </div>
@@ -127,7 +127,7 @@ function VerifyPortalInner() {
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="subtle-panel p-3 space-y-1">
-                <div style={{ color: "var(--ink-muted)" }}>Factory Provenance (`VaultFactory.is_vault`)</div>
+                <div style={{ color: "var(--ink-muted)" }}>Factory Provenance (<code className="code-addr">VaultFactory.is_vault</code>)</div>
                 <div className="font-semibold">{report.factoryVerified === true ? "Authentic VellumFactory Vault" : report.factoryVerified === false ? "Unregistered Contract" : "N/A (Mainnet Custom Inspection)"}</div>
               </div>
               <div className="subtle-panel p-3 space-y-1 min-w-0">
@@ -154,7 +154,7 @@ function VerifyPortalInner() {
             </div>
 
             <div className="space-y-1.5">
-              <div className="font-semibold text-sm">Security Invariant Live Audit (`IMP-1..14`)</div>
+              <div className="font-semibold text-sm">Security Invariant Live Audit (IMP-1..14)</div>
               {report.invariants.map((inv) => (
                 <div key={inv.id} className="subtle-panel px-3 py-2 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">

@@ -39,7 +39,7 @@ export async function waitHealth(timeoutMs = 90_000) {
 }
 
 export async function verifySecurityHeaders(isProd) {
-  for (const p of ["", "/pay", "/claim", "/verify", `/receipt/${"a".repeat(64)}`]) {
+  for (const p of ["", "/pay", "/claim", "/verify", "/approve", "/methodology", `/receipt/${"a".repeat(64)}`]) {
     const res = await fetch(`${BASE_URL}${p}`);
     assert.equal(res.status, 200);
     assert.equal(res.headers.get("x-content-type-options"), "nosniff");

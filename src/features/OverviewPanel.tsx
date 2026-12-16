@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { InboxRole } from "@/domain/actionInbox";
-import { formatTokens, formatUsdCents, stroopsToUsdCentsCeil } from "@/domain/policyMath";
+import { formatTokens, formatUsdCents, spotOracleMicro, stroopsToUsdCentsCeil } from "@/domain/policyMath";
 import { deriveRunwaySnapshot, type DeficitRebalanceSuggestion, type MacroStressInput } from "@/domain/runwayEngine";
 import { formatEurCents } from "@/domain/rwaYieldLab";
 import type { VaultState } from "@/domain/types";
@@ -31,8 +31,8 @@ export function OverviewPanel({
     () => deriveRunwaySnapshot(vault, externalMacro ?? undefined, defaultApStore().listRecurringTemplates(vault)),
     [vault, externalMacro],
   );
-  const xP = BigInt(Math.max(vault.xlmOracle.conservativeMicro, 0));
-  const uP = BigInt(Math.max(vault.usdcOracle.conservativeMicro, 0));
+  const xP = spotOracleMicro(vault.xlmOracle);
+  const uP = spotOracleMicro(vault.usdcOracle);
   const totalUsd = xP > 0n ? stroopsToUsdCentsCeil(BigInt(vault.totalAllocXlmStroops), xP) + stroopsToUsdCentsCeil(BigInt(vault.totalAllocUsdcStroops), uP) : 0;
   const openQueue = vault.disbursements.filter((d) => d.status === "Pending" || d.status === "Approved");
   const sampleBatch = vault.disbursements.find((d) => d.items.length > 1) ?? null;
@@ -62,9 +62,11 @@ export function OverviewPanel({
           <div className="text-xs num-tabular" style={{ color: "var(--ink-muted)" }}>{formatTokens(vault.unallocatedUsdcStroops)} USDC available to allocate</div>
         </div>
         <div className="surface-panel p-4 space-y-1">
-          <div className="text-xs" style={{ color: "var(--ink-secondary)" }}>Dual-Oracle XLM / USDC</div>
+          <div className="text-xs" style={{ color: "var(--ink-secondary)" }}>
+            {oracleBadge.text === "RESILIENT_HAIRCUT" ? "Spot XLM / USDC (Ceiling Active)" : "Dual-Oracle XLM / USDC"}
+          </div>
           <div className="text-xl font-bold num-tabular">
-            {xlmHalted ? "Paused" : `$${(vault.xlmOracle.conservativeMicro / 1e8).toFixed(4)}`} / {usdcHalted ? "Paused" : `$${(vault.usdcOracle.conservativeMicro / 1e8).toFixed(4)}`}
+            {xlmHalted ? "Paused" : `$${(Number(xP) / 1e8).toFixed(4)}`} / {usdcHalted ? "Paused" : `$${(Number(uP) / 1e8).toFixed(4)}`}
           </div>
           <StatusLabel tone={oracleBadge.tone} text={oracleBadge.text} />
         </div>
@@ -122,7 +124,7 @@ export function OverviewPanel({
               {vault.incidents.slice(-2).reverse().map((inc) => (
                 <div key={inc.id} className="subtle-panel p-3 flex items-center justify-between gap-2 text-xs">
                   <span><strong>Incident #{inc.id}</strong> (Lane #{inc.laneId}): {inc.reasonLabel}</span>
-                  <StatusLabel tone="warn" text={`Code #${inc.reasonCode}`} />
+                  <StatusLabel tone="warn" text="Policy Guard" />
                 </div>
               ))}
             </div>

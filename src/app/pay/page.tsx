@@ -9,7 +9,11 @@ import { explorerContractUrl, explorerTxUrl } from "@/domain/links";
 import { shortenAddr } from "@/domain/policyMath";
 import { QrCodeBox } from "@/features/shared/QrCodeBox";
 import { CopyPill } from "@/features/shared/StatusHelpers";
-import { checkArInvoiceSettlement, demoPayXlmInvoiceTestnet, fetchLiveInvoiceUsdValuation, payArInvoiceWithFreighter } from "@/services/receiptService";
+import {
+  checkArInvoiceSettlement, demoPayUsdcWithXlmTestnet, demoPayXlmInvoiceTestnet,
+  fetchAnyAssetXlmQuote, fetchLiveInvoiceUsdValuation, payArInvoiceWithFreighter,
+  payUsdcInvoiceWithXlmFreighter, type AnyAssetPayQuote,
+} from "@/services/receiptService";
 import { connectFreighterWallet } from "@/services/sandboxClient";
 
 function PayPortalInner() {
@@ -20,6 +24,8 @@ function PayPortalInner() {
   const [checking, setChecking] = useState(false);
   const [paying, setPaying] = useState(false);
   const [usdVal, setUsdVal] = useState<{ usdFormatted: string; unitUsd: string; source: string } | null>(null);
+  const [xlmSwapQuote, setXlmSwapQuote] = useState<AnyAssetPayQuote | null>(null);
+  const [swapHash, setSwapHash] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
 
   const checkLive = useCallback(async () => {
@@ -36,6 +42,9 @@ function PayPortalInner() {
   useEffect(() => {
     if (!decoded.ok) return;
     void fetchLiveInvoiceUsdValuation(decoded.invoice).then(setUsdVal).catch(() => {});
+    if (decoded.invoice.assetCode === "USDC") {
+      void fetchAnyAssetXlmQuote(decoded.invoice).then(setXlmSwapQuote).catch(() => {});
+    } else setXlmSwapQuote(null);
   }, [decoded]);
 
   useEffect(() => {
@@ -63,11 +72,12 @@ function PayPortalInner() {
   }
 
   const inv = decoded.invoice;
-  const runSettlement = async (fn: () => Promise<{ hash: string }>, initMsg: string | null, okPrefix: string) => {
+  const runSettlement = async (fn: () => Promise<{ hash: string; swapHash?: string }>, initMsg: string | null, okPrefix: string) => {
     setPaying(true);
     setMsg(initMsg);
     try {
       const r = await fn();
+      if (r.swapHash) setSwapHash(r.swapHash);
       setPaidInfo({ txHash: r.hash, ledger: null });
       setMsg(`${okPrefix} (${r.hash.slice(0, 10)}...)`);
     } catch (e) {
@@ -81,6 +91,16 @@ function PayPortalInner() {
     setFreighterAddr(addr);
     return payArInvoiceWithFreighter(inv, addr);
   }, null, "Settlement confirmed on Stellar");
+  const handleXlmToUsdcFreighter = () => runSettlement(async () => {
+    const addr = freighterAddr || (await connectFreighterWallet());
+    setFreighterAddr(addr);
+    return payUsdcInvoiceWithXlmFreighter(inv, addr);
+  }, "Converting XLM -> exact USDC via 1-TX SDEX & depositing to W...", "Auto-Swap USDC settlement confirmed on Stellar");
+  const handleDemoXlmForUsdc = () => runSettlement(
+    () => demoPayUsdcWithXlmTestnet(inv),
+    "Running Friendbot XLM -> exact USDC 1-TX SDEX swap & CAP-84 W... deposit...",
+    "Demo SDEX XLM->USDC invoice payment confirmed",
+  );
   const handleDemoPay = () => runSettlement(
     () => demoPayXlmInvoiceTestnet(inv),
     "Funding ephemeral Testnet Friendbot payer & submitting to W...",
@@ -150,21 +170,48 @@ function PayPortalInner() {
               <a href={explorerTxUrl(paidInfo.txHash, inv.network)} target="_blank" rel="noreferrer" className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 font-medium">
                 <span>Stellar Expert TX</span><ExternalLink className="h-3.5 w-3.5" />
               </a>
+              {swapHash && (
+                <a href={explorerTxUrl(swapHash, inv.network)} target="_blank" rel="noreferrer" className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 font-medium">
+                  <span>SDEX Swap TX</span><ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              )}
             </div>
           </div>
         ) : (
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <button type="button" disabled={inv.network !== "testnet" || paying} onClick={() => void handleFreighterPay()} className="btn-primary inline-flex min-h-[44px] items-center gap-1.5 px-4 font-medium disabled:opacity-45">
-              <Wallet className="h-4 w-4" /><span>{paying ? "Confirming Settlement..." : inv.network === "testnet" ? "Pay Now with Freighter (Testnet)" : "Send Funds to W... (Mainnet)"}</span>
-            </button>
-            {inv.network === "testnet" && inv.assetCode === "XLM" && (
-              <button type="button" disabled={paying} onClick={() => void handleDemoPay()} className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3.5 font-medium disabled:opacity-45">
-                <span>Demo Pay (Friendbot Wallet)</span>
+          <div className="space-y-3 pt-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" disabled={inv.network !== "testnet" || paying} onClick={() => void handleFreighterPay()} className="btn-primary inline-flex min-h-[44px] items-center gap-1.5 px-4 font-medium disabled:opacity-45">
+                <Wallet className="h-4 w-4" /><span>{paying ? "Confirming Settlement..." : inv.network === "testnet" ? "Pay Now with Freighter (Testnet)" : "Send Funds to W... (Mainnet)"}</span>
               </button>
+              {inv.network === "testnet" && inv.assetCode === "XLM" && (
+                <button type="button" disabled={paying} onClick={() => void handleDemoPay()} className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3.5 font-medium disabled:opacity-45">
+                  <span>Demo Pay (Friendbot Wallet)</span>
+                </button>
+              )}
+              <button type="button" disabled={checking} onClick={() => void checkLive()} className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3.5 font-medium">
+                <RefreshCw className={`h-3.5 w-3.5 ${checking ? "animate-spin" : ""}`} /><span>Check Settlement</span>
+              </button>
+            </div>
+            {inv.assetCode === "USDC" && (
+              <div className="subtle-panel p-3 space-y-2">
+                <div className="font-semibold">Pay-With-Any-Asset (Pay Exact {inv.amountStr} USDC Using XLM · Stellar SDEX)</div>
+                <div style={{ color: "var(--ink-secondary)" }} className="num-tabular">
+                  {xlmSwapQuote
+                    ? `Live Horizon /paths/strict-receive: ~${xlmSwapQuote.xlmEstimated} XLM (${xlmSwapQuote.hopCount} hop · 3% max send guard: ${xlmSwapQuote.maxXlmWithSlippage} XLM) -> Exact ${inv.amountStr} USDC into W...`
+                    : "Querying Horizon SDEX strict-receive orderbook liquidity..."}
+                </div>
+                {inv.network === "testnet" && (
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" disabled={paying || !xlmSwapQuote} onClick={() => void handleXlmToUsdcFreighter()} className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 font-medium disabled:opacity-45">
+                      <span>Pay Exact USDC Using XLM (Freighter SDEX)</span>
+                    </button>
+                    <button type="button" disabled={paying || !xlmSwapQuote} onClick={() => void handleDemoXlmForUsdc()} className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 font-medium disabled:opacity-45">
+                      <span>Demo Pay USDC via XLM (Friendbot SDEX)</span>
+                    </button>
+                  </div>
+                )}
+              </div>
             )}
-            <button type="button" disabled={checking} onClick={() => void checkLive()} className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3.5 font-medium">
-              <RefreshCw className={`h-3.5 w-3.5 ${checking ? "animate-spin" : ""}`} /><span>Check Settlement</span>
-            </button>
           </div>
         )}
         {msg && <div role="status" className="subtle-panel p-3" style={{ color: "var(--ink-secondary)" }}>{msg}</div>}

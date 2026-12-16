@@ -12,6 +12,14 @@ export interface ReceiptOperationView {
   contractFunction: string | null;
 }
 
+export interface ReceiptTransferItem {
+  index: number;
+  assetCode: string;
+  from: string | null;
+  to: string | null;
+  amount: string;
+}
+
 export interface CryptographicReceiptView {
   txHash: string;
   network: "testnet" | "mainnet";
@@ -22,6 +30,7 @@ export interface CryptographicReceiptView {
   feeChargedStroops: string;
   memo: string | null;
   operations: ReceiptOperationView[];
+  transferItems: ReceiptTransferItem[];
 }
 
 const TX_HEX_RX = /^[0-9a-fA-F]{64}$/;
@@ -64,6 +73,33 @@ export async function verifyReceiptTransaction(txHash: string, network: "testnet
     };
   });
 
+  const transferItems: ReceiptTransferItem[] = [];
+  for (const op of records) {
+    const changes = (op.asset_balance_changes as Array<Record<string, unknown>> | undefined) ?? [];
+    const transfers = changes.filter((c) => c.type === "transfer" || c.type === "mint");
+    if (transfers.length > 0) {
+      for (const c of transfers) {
+        const aType = String(c.asset_type ?? "");
+        transferItems.push({
+          index: transferItems.length,
+          assetCode: aType === "native" ? "XLM" : String(c.asset_code ?? "USDC"),
+          from: typeof c.from === "string" ? c.from : null,
+          to: typeof c.to === "string" ? c.to : null,
+          amount: String(c.amount ?? "0"),
+        });
+      }
+    } else if (op.amount) {
+      const aType = String(op.asset_type ?? "");
+      transferItems.push({
+        index: transferItems.length,
+        assetCode: aType === "native" ? "XLM" : String(op.asset_code ?? "USDC"),
+        from: typeof op.from === "string" ? op.from : typeof op.source_account === "string" ? op.source_account : null,
+        to: typeof op.to === "string" ? op.to : typeof op.to_muxed === "string" ? op.to_muxed : null,
+        amount: String(op.amount),
+      });
+    }
+  }
+
   return {
     txHash: txData.hash,
     network,
@@ -74,6 +110,7 @@ export async function verifyReceiptTransaction(txHash: string, network: "testnet
     feeChargedStroops: String(txData.fee_charged ?? "0"),
     memo: txData.memo ? String(txData.memo) : null,
     operations,
+    transferItems,
   };
 }
 
@@ -82,12 +119,13 @@ export async function fetchHistoricalHorizonTxs(
   network: "testnet" | "mainnet" = "testnet",
   limit = 25,
 ): Promise<HistoricalHorizonTx[]> {
-  if (!STELLAR_ID_RX.test(accountOrVaultId.trim())) return [];
+  const trimmed = accountOrVaultId.trim();
+  if (!STELLAR_ID_RX.test(trimmed)) return [];
   const { horizonUrl } = rpcConfigFor(network);
   const safeLimit = Math.min(50, Math.max(1, Math.round(limit)));
   try {
     const res = await withRpcRetry(() => fetch(
-      `${horizonUrl}/accounts/${accountOrVaultId.trim()}/operations?limit=${safeLimit}&order=desc`,
+      `${horizonUrl}/accounts/${trimmed}/operations?limit=${safeLimit}&order=desc`,
       { cache: "no-store" },
     ));
     if (!res.ok) return [];

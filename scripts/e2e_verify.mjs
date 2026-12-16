@@ -36,9 +36,16 @@ async function runMode(isProd) {
     await page.locator("button:has-text('XLM Asset Mix')").click();
     await page.locator("text=XLM Asset Mix Source Trace").waitFor();
     await page.locator("button:has-text('Close Trace')").click();
-    await page.locator("button:has-text('Trace (')").click();
+    await page.locator("svg[aria-label='Runway Fan Chart SVG']").click();
     await page.locator("text=Glass-Box Cashflow Source Provenance").waitFor();
     await page.locator("button[aria-label='Close traceability drawer']").click();
+    await page.locator("button:has-text('Trace (')").click();
+    const traceHeader = await page.locator("text=Glass-Box Cashflow Source Provenance").textContent();
+    assert.ok(!traceHeader?.includes("(0 Tx)"), `Showcase events window empty: ${traceHeader}`);
+    await page.locator("button[aria-label='Close traceability drawer']").click();
+    await page.locator("select[aria-label='RWA Treasury Scale Scenario']").selectOption("250k");
+    await page.locator("text=Sweepable $").waitFor();
+    await page.locator("select[aria-label='RWA Treasury Scale Scenario']").selectOption("live");
     await page.locator("button:has-text('? Tour')").click();
     await page.locator("text=Guided Evaluator Tour").waitFor();
     await page.locator("button:has-text('? Tour')").click();
@@ -128,6 +135,7 @@ async function runMode(isProd) {
     await page.locator("input[aria-label='AP Due Date']").fill("2026-12-17");
     await page.locator("button:has-text('Save AP Bill')").click();
     await Promise.all([page.waitForEvent("download"), page.locator("button:has-text('QuickBooks Online CSV')").click()]);
+    await Promise.all([page.waitForEvent("download"), page.locator("button:has-text('Export .vellum.json')").click()]);
     await page.locator("button:has-text('Open Executive Board Pack')").click();
     await page.locator("button:has-text('Group (')").click();
     await page.locator("text=Group Balance Summary").waitFor();
@@ -169,7 +177,19 @@ async function runMode(isProd) {
     await page.goto(`${BASE_URL}/verify?vault=${dep.showcaseVaultId}&net=testnet`, { waitUntil: "networkidle" });
     await page.locator("text=CRYPTOGRAPHICALLY VERIFIED").waitFor({ timeout: 20_000 });
     await page.locator("text=Δ = 0 stroops").first().waitFor();
+    assert.equal((await page.locator("main").textContent())?.includes("`"), false);
     await auditLayout(page, "Mobile-390x844-VerifyPortal");
+    await page.goto(`${BASE_URL}/approve?vault=${dep.showcaseVaultId}&id=2&net=testnet`, { waitUntil: "networkidle" });
+    await page.locator("text=Cross-Device Multi-Sig Co-Sign Portal").waitFor({ timeout: 20_000 });
+    await page.locator("text=Clear-Sign Before").waitFor();
+    await auditLayout(page, "Mobile-390x844-ApprovePortal");
+    const payrollHash = dep.seedTxHashes?.executePayroll1;
+    if (payrollHash) {
+      await page.goto(`${BASE_URL}/receipt/${payrollHash}?item=0&net=testnet`, { waitUntil: "networkidle" });
+      await page.locator("text=Individual Batch Paystub (Item #0)").waitFor({ timeout: 20_000 });
+      assert.equal((await page.locator("main").textContent())?.includes("900.0000000"), false);
+      await auditLayout(page, "Mobile-390x844-Paystub");
+    }
     const sampleHash = Object.values(dep.seedTxHashes || {})[0];
     if (sampleHash) {
       await page.goto(`${BASE_URL}/receipt/${sampleHash}?net=testnet`, { waitUntil: "networkidle" });

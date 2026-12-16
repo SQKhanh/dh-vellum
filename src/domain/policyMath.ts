@@ -28,6 +28,13 @@ export function stroopsToUsdCentsCeil(amountStroops: bigint, priceMicro: bigint)
   return Number((amountStroops * priceMicro + STROOPS_MICRO_DIV - 1n) / STROOPS_MICRO_DIV);
 }
 
+/** Spot mark-to-market price for UI NAV & reports (avoids inflated RESILIENT_HAIRCUT policy ceilings per [MINOR-2]). */
+export function spotOracleMicro(snap: { reflectorMicro: number; redstoneMicro: number; conservativeMicro: number; mode: string }): bigint {
+  if (snap.conservativeMicro <= 0 || snap.mode === "UNAVAILABLE") return 0n;
+  if (snap.mode === "RESILIENT_HAIRCUT" && snap.reflectorMicro > 0) return BigInt(snap.reflectorMicro);
+  return BigInt(snap.conservativeMicro);
+}
+
 export function parsePositiveUsd(raw: string): number | null {
   const c = raw.trim();
   if (!USD_RX.test(c)) return null;

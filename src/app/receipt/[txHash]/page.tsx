@@ -15,6 +15,8 @@ function ReceiptInner() {
   const searchParams = useSearchParams();
   const txHash = String(params?.txHash ?? "").trim();
   const network: NetworkId = searchParams.get("net") === "mainnet" ? "mainnet" : "testnet";
+  const rawItem = searchParams.get("item");
+  const itemIdx = rawItem !== null && /^\d+$/.test(rawItem.trim()) ? Number(rawItem.trim()) : null;
   const [receipt, setReceipt] = useState<CryptographicReceiptView | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -33,7 +35,7 @@ function ReceiptInner() {
             <Shield className="h-5 w-5" />
           </div>
           <div className="min-w-0">
-            <h1 className="text-2xl font-bold tracking-tight">Cryptographic Payment Receipt</h1>
+            <h1 className="text-2xl font-bold tracking-tight">{itemIdx !== null ? `Private Paystub Receipt (#${itemIdx})` : "Cryptographic Payment Receipt"}</h1>
             <p className="text-xs" style={{ color: "var(--ink-secondary)" }}>Live Stellar {network.toUpperCase()} Horizon Proof-of-Settlement</p>
           </div>
         </div>
@@ -84,15 +86,38 @@ function ReceiptInner() {
             </div>
           </div>
 
-          <div className="space-y-1.5">
-            <div className="font-semibold">Verified Ledger Operations ({receipt.operations.length})</div>
-            {receipt.operations.map((op) => (
-              <div key={op.id} className="subtle-panel p-3 flex flex-wrap items-center justify-between gap-2">
-                <span><strong>{op.type}</strong>{op.contractFunction ? ` (${op.contractFunction})` : ""}</span>
-                <span className="num-tabular">{op.amount ? `${op.amount} ${op.assetCode}` : op.assetCode}{op.to ? ` -> ${shortenAddr(op.to, 6, 6)}` : ""}</span>
+          {itemIdx !== null ? (() => {
+            const stub = receipt.transferItems[itemIdx];
+            return !stub ? (
+              <div className="subtle-panel p-4" style={{ color: "var(--accent-danger)" }}>
+                Paystub line item #{itemIdx} does not exist in this transaction.
               </div>
-            ))}
-          </div>
+            ) : (
+              <div className="subtle-panel p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-sm">Individual Batch Paystub (Item #{itemIdx})</span>
+                  <span className="pill" style={{ color: "var(--accent-ok)" }}>Private · Zero Co-Worker Exposure</span>
+                </div>
+                <div className="grid gap-2.5 sm:grid-cols-2 num-tabular">
+                  <div><div style={{ color: "var(--ink-muted)" }}>Disbursed Amount</div><div className="text-lg font-bold">{stub.amount} {stub.assetCode}</div></div>
+                  <div><div style={{ color: "var(--ink-muted)" }}>Recipient Account</div><div className="code-addr font-semibold break-all">{stub.to ? shortenAddr(stub.to, 8, 8) : "Verified Recipient"}</div></div>
+                </div>
+                <div className="text-[11px]" style={{ color: "var(--ink-muted)" }}>
+                  Settled via Soroban Vault {stub.from ? shortenAddr(stub.from, 6, 6) : "Contract"} inside atomic batch TX (sibling line items are strictly hidden on this paystub URL).
+                </div>
+              </div>
+            );
+          })() : (
+            <div className="space-y-1.5">
+              <div className="font-semibold">Verified Ledger Operations ({receipt.operations.length})</div>
+              {receipt.operations.map((op) => (
+                <div key={op.id} className="subtle-panel p-3 flex flex-wrap items-center justify-between gap-2">
+                  <span><strong>{op.type}</strong>{op.contractFunction ? ` (${op.contractFunction})` : ""}</span>
+                  <span className="num-tabular">{op.amount ? `${op.amount} ${op.assetCode}` : op.assetCode}{op.to ? ` -> ${shortenAddr(op.to, 6, 6)}` : ""}</span>
+                </div>
+              ))}
+            </div>
+          )}
 
           <div className="border-t pt-3 text-[11px]" style={{ borderColor: "var(--border-hairline)", color: "var(--ink-muted)" }}>
             Vellum Treasury OS Proof Standard · Soroban Protocol 30 · CAP-84 Segregated Sub-Accounts · FIPS-204 ML-DSA-65 Audit Compatible

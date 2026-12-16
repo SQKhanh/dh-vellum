@@ -1,4 +1,4 @@
-import { stroopsToUsdCentsCeil } from "./policyMath";
+import { spotOracleMicro, stroopsToUsdCentsCeil } from "./policyMath";
 import { createBrowserStorageAdapter, type StorageAdapter } from "./storageAdapter";
 import type { AssetCode, LedgerEventItem, VaultState, VendorCategory } from "./types";
 
@@ -41,8 +41,8 @@ export function saveVendorTagsToStorage(next: Record<string, VendorTag>, storage
 }
 
 export function computeTreasuryAnalytics(vault: VaultState, customTags: Record<string, VendorTag> = {}): TreasuryAnalyticsSummary {
-  const xP = BigInt(Math.max(vault.xlmOracle.conservativeMicro, 0));
-  const uP = BigInt(Math.max(vault.usdcOracle.conservativeMicro, 0));
+  const xP = spotOracleMicro(vault.xlmOracle);
+  const uP = spotOracleMicro(vault.usdcOracle);
   const xlmUsdCents = xP > 0n ? stroopsToUsdCentsCeil(BigInt(vault.totalAllocXlmStroops || "0"), xP) : 0;
   const usdcUsdCents = stroopsToUsdCentsCeil(BigInt(vault.totalAllocUsdcStroops || "0"), uP);
   const totalTreasuryCents = xlmUsdCents + usdcUsdCents;

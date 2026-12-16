@@ -133,7 +133,7 @@ export function SubAccountCards({
             {vault.incidents.slice().reverse().map((inc) => (
               <div key={inc.id} className="subtle-panel p-3 flex flex-wrap items-center justify-between gap-2">
                 <span><strong>Incident #{inc.id}</strong> (Lane #{inc.laneId}) · {inc.reasonLabel} -&gt; {shortenAddr(inc.to, 5, 5)}</span>
-                <StatusLabel tone="danger" text={`Reason #${inc.reasonCode}`} />
+                <StatusLabel tone="danger" text="Lane Auto-Frozen" />
               </div>
             ))}
           </div>

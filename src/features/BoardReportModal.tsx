@@ -5,7 +5,7 @@ import { Printer, ShieldCheck, X } from "lucide-react";
 import type { ApBillItem } from "@/domain/apPayroll";
 import { computeDepartmentBudgets, loadDepartmentBudgets } from "@/domain/budgets";
 import { buildConsolidatedGroupReport } from "@/domain/multiEntityReport";
-import { formatTokens, formatUsdCents, shortenAddr, stroopsToUsdCentsCeil } from "@/domain/policyMath";
+import { formatTokens, formatUsdCents, shortenAddr, spotOracleMicro, stroopsToUsdCentsCeil } from "@/domain/policyMath";
 import type { ReconciliationSummary } from "@/domain/reconcileAndErp";
 import { deriveRunwaySnapshot } from "@/domain/runwayEngine";
 import { computeRwaYieldPlan, formatEurCents, loadRwaSweepPrefs } from "@/domain/rwaYieldLab";
@@ -27,8 +27,8 @@ export function BoardReportModal({
     if (open) void loadLiveEurRate().then((r) => { if (r) setEurPerUsd(r.eurPerUsd); }).catch(() => {});
   }, [open]);
 
-  const xP = BigInt(Math.max(vault.xlmOracle.conservativeMicro, 0));
-  const uP = BigInt(Math.max(vault.usdcOracle.conservativeMicro, 0));
+  const xP = spotOracleMicro(vault.xlmOracle);
+  const uP = spotOracleMicro(vault.usdcOracle);
   const totalUsd = stroopsToUsdCentsCeil(BigInt(vault.totalAllocXlmStroops || "0"), xP) +
     stroopsToUsdCentsCeil(BigInt(vault.totalAllocUsdcStroops || "0"), uP);
 

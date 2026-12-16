@@ -36,6 +36,7 @@ export function ApRecurringCard({
   const [amountStr, setAmountStr] = useState("15");
   const [attachmentSha, setAttachmentSha] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
+  const [parsedSignals, setParsedSignals] = useState(0);
 
   useEffect(() => {
     const sync = () => setStoredProfiles(loadVendorProfiles());
@@ -59,7 +60,20 @@ export function ApRecurringCard({
       const res = await hashBrowserFileSha256(f);
       setAttachmentSha(res.sha256Hex);
       setFileName(res.fileName);
-      onToast(`Computed zero-upload SHA-256 for ${res.fileName}`, "ok");
+      const p = res.parsedFields;
+      if (p.invoiceNumber) setInvNo(p.invoiceNumber);
+      if (p.vendorName) setVendorName(p.vendorName);
+      if (p.vendorAddress) setVendorAddr(p.vendorAddress);
+      if (p.amountStr) setAmountStr(p.amountStr);
+      if (p.assetCode) setAssetCode(p.assetCode);
+      if (p.dueDateIso) setDueDateIso(p.dueDateIso);
+      setParsedSignals(p.extractedSignals);
+      onToast(
+        p.extractedSignals > 0
+          ? `Zero-upload SHA-256 + auto-filled ${p.extractedSignals} field(s) from ${res.fileName}`
+          : `Computed zero-upload SHA-256 for ${res.fileName}`,
+        "ok",
+      );
     } catch (e) {
       onToast(e instanceof Error ? e.message : "SHA-256 failed", "error");
     }
@@ -114,8 +128,8 @@ export function ApRecurringCard({
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="btn-secondary inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 px-3 font-medium">
-              <FileUp className="h-3.5 w-3.5" /><span>{fileName ? `Hashed: ${fileName.slice(0, 14)}` : "Attach PDF (Local SHA-256)"}</span>
-              <input type="file" accept=".pdf,.png,.jpg,.txt" className="hidden" onChange={(e) => void handleFileHash(e.target.files?.[0])} />
+              <FileUp className="h-3.5 w-3.5" /><span>{fileName ? `Hashed${parsedSignals > 0 ? `+Parsed (${parsedSignals})` : ""}: ${fileName.slice(0, 14)}` : "Attach PDF / TXT (SHA-256 + Auto-Parse)"}</span>
+              <input type="file" accept=".pdf,.png,.jpg,.txt" aria-label="Attach PDF or Invoice File" className="hidden" onChange={(e) => void handleFileHash(e.target.files?.[0])} />
             </label>
             <button type="button" onClick={handleAddBill} className="btn-primary inline-flex min-h-[44px] items-center gap-1.5 px-3.5 font-medium">
               <Plus className="h-3.5 w-3.5" /><span>Save AP Bill</span>

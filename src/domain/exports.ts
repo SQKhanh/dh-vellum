@@ -1,4 +1,4 @@
-import { formatTokens, formatUsdCents, stroopsToUsdCentsCeil } from "./policyMath";
+import { formatTokens, formatUsdCents, spotOracleMicro, stroopsToUsdCentsCeil } from "./policyMath";
 import type { VaultState } from "./types";
 
 export interface InvoiceMetadata { invoiceRef: string; department: string; vendor: string; asset: string; amount: string; memo: string }
@@ -26,8 +26,8 @@ const csvRow = (...cols: Array<string | number | boolean | null>) => {
 
 export function buildAuditPackCsv(vault: VaultState): string {
   const rows = ["RecordType,Id,LaneId,Asset,CounterpartyOrLabel,AmountTokens,ValuedUsd,DailySpentUsd,StatusOrReason,MuxedOrDigest,TimestampUnix"];
-  const xP = BigInt(Math.max(vault.xlmOracle.conservativeMicro, 0));
-  const uP = BigInt(Math.max(vault.usdcOracle.conservativeMicro, 0));
+  const xP = spotOracleMicro(vault.xlmOracle);
+  const uP = spotOracleMicro(vault.usdcOracle);
   for (const l of vault.lanes) {
     const usd = stroopsToUsdCentsCeil(BigInt(l.xlmBalanceStroops || "0"), xP) + stroopsToUsdCentsCeil(BigInt(l.usdcBalanceStroops || "0"), uP);
     rows.push(csvRow("SUB_ACCOUNT_LANE", l.laneId, l.laneId, "XLM+USDC", l.label, `${formatTokens(l.xlmBalanceStroops)} XLM | ${formatTokens(l.usdcBalanceStroops)} USDC`, xP > 0n || uP > 0n ? formatUsdCents(usd) : "Oracle Unavailable", formatUsdCents(l.dailySpentUsdCents), `${l.frozen ? "FROZEN" : "ACTIVE"} | Delegate ${l.delegate}`, l.muxedAddress, vault.ledger.closeTimeSec));
@@ -62,8 +62,8 @@ export const buildAuditPackJson = (vault: VaultState) => JSON.stringify({
 
 export function buildErpAccountingCsv(vault: VaultState): string {
   const rows = ["JournalDateIso,ReferenceId,AccountCode,AccountName,DepartmentLane,Asset,Tokens,DebitUsd,CreditUsd,Counterparty,Memo,LedgerOrTx"];
-  const xP = BigInt(Math.max(vault.xlmOracle.conservativeMicro, 0));
-  const uP = BigInt(Math.max(vault.usdcOracle.conservativeMicro, 0));
+  const xP = spotOracleMicro(vault.xlmOracle);
+  const uP = spotOracleMicro(vault.usdcOracle);
   const snapIso = new Date(vault.ledger.closeTimeSec * 1000).toISOString();
   const pushPair = (dt: string, ref: string, dc: string, dn: string, cc: string, cn: string, lane: string, asset: string, tok: string, cents: number, cp: string, memo: string, tx: string) => {
     const usd = (cents / 100).toFixed(2);

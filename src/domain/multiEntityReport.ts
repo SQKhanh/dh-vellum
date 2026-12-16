@@ -1,4 +1,4 @@
-import { stroopsToUsdCentsCeil } from "./policyMath";
+import { spotOracleMicro, stroopsToUsdCentsCeil } from "./policyMath";
 import type { SavedVaultEntity } from "./storageAdapter";
 import type { VaultState } from "./types";
 
@@ -42,8 +42,8 @@ export function buildConsolidatedGroupReport(
   for (const { entity, vault } of scoped) {
     if (!vault) continue;
     loadedCount += 1;
-    const xP = BigInt(Math.max(vault.xlmOracle.conservativeMicro, 0));
-    const uP = BigInt(Math.max(vault.usdcOracle.conservativeMicro, 0));
+    const xP = spotOracleMicro(vault.xlmOracle);
+    const uP = spotOracleMicro(vault.usdcOracle);
     const navUsdCents =
       (xP > 0n ? stroopsToUsdCentsCeil(BigInt(vault.totalAllocXlmStroops || "0"), xP) : 0) +
       (uP > 0n ? stroopsToUsdCentsCeil(BigInt(vault.totalAllocUsdcStroops || "0"), uP) : 0);

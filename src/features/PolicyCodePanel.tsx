@@ -41,7 +41,7 @@ export function PolicyCodePanel({
   return (
     <Panel
       title="Policy-as-Code Manifest & Declarative Diff"
-      subtitle="GitOps-style JSON policy schema (`vellum.policy.v1`) compiled directly into ML-DSA-65 governance calls."
+      subtitle="GitOps-style JSON policy schema (vellum.policy.v1) compiled directly into ML-DSA-65 governance calls."
       right={
         <div className="flex flex-wrap items-center gap-2">
           <StatusLabel tone={parsed.ok ? (parsed.diffs.length > 0 ? "warn" : "ok") : "danger"} text={parsed.ok ? `${parsed.diffs.length} Pending Diff(s)` : "Schema Error"} />

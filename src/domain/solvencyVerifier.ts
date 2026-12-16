@@ -1,3 +1,4 @@
+import { spotOracleMicro } from "./policyMath";
 import type { VaultState } from "./types";
 
 export interface SolvencyEquationCheck {
@@ -86,8 +87,9 @@ export function buildSolvencyProofReport(params: {
 
   const activeWeight = vault.cfoSigners.filter((s) => s.active).reduce((s, x) => s + x.weight, 0);
   const activePqCount = vault.cfoSigners.filter((s) => s.active && s.kindCode === 1).length;
-  const usdcMicro = vault.usdcOracle.conservativeMicro;
-  const usdcInBand = usdcMicro > 0 && usdcMicro >= vault.oracleCfg.minUsdcMicro && usdcMicro <= vault.oracleCfg.maxUsdcMicro;
+  const usdcSpot = Number(spotOracleMicro(vault.usdcOracle));
+  const usdcCeiling = vault.usdcOracle.conservativeMicro;
+  const usdcInBand = usdcCeiling > 0 && usdcCeiling >= vault.oracleCfg.minUsdcMicro && usdcCeiling <= vault.oracleCfg.maxUsdcMicro;
   const ttlChecked = vault.ttlEntries.length > 0;
   const minTtlRem = ttlChecked ? Math.min(...vault.ttlEntries.map((t) => t.remainingLedgers)) : 0;
   const { proposer, auditor } = vault.config;
@@ -98,7 +100,7 @@ export function buildSolvencyProofReport(params: {
     { id: "INV-1", label: "Exact XLM + USDC Conservation (0 stroop error)", passed: eqXlm.conserved && eqUsdc.conserved, detail: `XLM Δ=${eqXlm.conservationDeltaStroops} · USDC Δ=${eqUsdc.conservationDeltaStroops}` },
     { id: "IMP-2", label: "Weighted Quorum & ML-DSA-65 Root Invariant", passed: activeWeight >= vault.config.quorumThreshold && activePqCount >= 1 && vault.config.cfoPqPkHashHex.length === 64, detail: `Active weight ${activeWeight} >= ${vault.config.quorumThreshold}, PQ root(s): ${activePqCount}` },
     { id: "IMP-4", label: "Proposer / Auditor / Delegate Role Separation", passed: rolesDistinct, detail: rolesDistinct ? "Proposer != Auditor != Delegates != Vault" : "Role address collision detected" },
-    { id: "ORACLE", label: "Dual-Oracle Circuit Breaker & USDC Corridor", passed: vault.xlmOracle.conservativeMicro > 0 && usdcInBand, detail: `USDC $${(usdcMicro / 1e8).toFixed(4)} in [$${(vault.oracleCfg.minUsdcMicro / 1e8).toFixed(3)}..$${(vault.oracleCfg.maxUsdcMicro / 1e8).toFixed(3)}]` },
+    { id: "ORACLE", label: "Dual-Oracle Circuit Breaker & USDC Corridor", passed: vault.xlmOracle.conservativeMicro > 0 && usdcInBand, detail: `Spot $${(usdcSpot / 1e8).toFixed(4)} · On-chain Policy Ceiling $${(usdcCeiling / 1e8).toFixed(4)} in [$${(vault.oracleCfg.minUsdcMicro / 1e8).toFixed(3)}..$${(vault.oracleCfg.maxUsdcMicro / 1e8).toFixed(3)}]` },
     { id: "RENT", label: "Soroban Persistent State Alive", passed: ttlChecked && minTtlRem > 0, detail: ttlChecked ? `Shortest remaining TTL: ${minTtlRem.toLocaleString()} ledgers` : "Unverified (0 Soroban TTL entries loaded)" },
   ];
 

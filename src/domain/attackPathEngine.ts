@@ -95,9 +95,9 @@ export function runAttackPathSimulation(vault: VaultState): AttackPathReport {
       id: "usdc_depeg_96c",
       title: "5. Circle USDC Depeg Event ($0.960)",
       status: depegGuarded ? "PROTECTED" : "EXPOSED",
-      blastRadiusLabel: "Error #18 Peg Lock",
+      blastRadiusLabel: "Auto-Halted at Peg Floor",
       finding: depegGuarded
-        ? `Configured peg corridor $${(vault.oracleCfg.minUsdcMicro / 1e8).toFixed(3)}..$${(vault.oracleCfg.maxUsdcMicro / 1e8).toFixed(3)} automatically halts $0.96 transfers (#18).`
+        ? `Configured peg corridor $${(vault.oracleCfg.minUsdcMicro / 1e8).toFixed(3)}..$${(vault.oracleCfg.maxUsdcMicro / 1e8).toFixed(3)} automatically halts $0.96 off-peg transfers.`
         : "USDC peg corridor too permissive to catch a 4% stablecoin depeg.",
       recommendation: "Clamp USDC corridor strictly within $0.985 .. $1.015.",
     },

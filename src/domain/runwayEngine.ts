@@ -1,5 +1,5 @@
 import type { RecurringTemplate } from "./apPayroll";
-import { stroopsToUsdCentsCeil, tokensToStroops } from "./policyMath";
+import { spotOracleMicro, stroopsToUsdCentsCeil, tokensToStroops } from "./policyMath";
 import type { AssetCode, LedgerEventItem, SubAccountLane, VaultState } from "./types";
 
 export interface MacroStressInput { xlmShockPct: number; usdcPriceUsd: number; burnMultiplierPct: number }
@@ -43,8 +43,8 @@ export function deriveRunwaySnapshot(
   const clampUsdc = Math.max(0.95, Math.min(1.03, rawUsdc));
   const clampBurnPct = Math.max(50, Math.min(300, rawBurn));
 
-  const baseXp = BigInt(Math.max(vault.xlmOracle.conservativeMicro, 0));
-  const baseUp = BigInt(Math.max(vault.usdcOracle.conservativeMicro, 0));
+  const baseXp = spotOracleMicro(vault.xlmOracle);
+  const baseUp = spotOracleMicro(vault.usdcOracle);
   const shockXp = baseXp > 0n ? BigInt(Math.max(1, Math.round(Number(baseXp) * (1 + clampXlmPct / 100)))) : 0n;
   const shockUp = BigInt(Math.max(1, Math.round(clampUsdc * 1e8)));
   const depegTriggered = Number(shockUp) < vault.oracleCfg.minUsdcMicro || Number(shockUp) > vault.oracleCfg.maxUsdcMicro;

@@ -139,30 +139,40 @@ export function RunwayLabCard({
         </div>
       )}
 
-      {drawerOpen && (
-        <div className="subtle-panel p-3.5 space-y-2 text-xs">
-          <div className="flex items-center justify-between font-semibold">
-            <span>Glass-Box Cashflow Source Provenance{tracedDay !== null ? ` (Horizon ${tracedDay}d)` : ""} ({snap.sourceEvents.length} Tx)</span>
-            <button type="button" onClick={() => setDrawerOpen(false)} aria-label="Close traceability drawer" className="btn-secondary shrink-0 inline-flex min-h-[44px] min-w-[44px] items-center gap-1 px-2.5">
-              <X className="h-3.5 w-3.5" /><span>Close</span>
-            </button>
-          </div>
-          {snap.sourceEvents.length === 0 ? (
-            <p style={{ color: "var(--ink-muted)" }}>Zero settled outflow events found in the current ledger window.</p>
-          ) : (
-            <div className="max-h-40 overflow-y-auto space-y-1.5">
-              {snap.sourceEvents.slice(0, 8).map((ev) => (
-                <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 border-t pt-1.5" style={{ borderColor: "var(--border-hairline)" }}>
-                  <span>Ledger #{ev.ledger.toLocaleString()} · {ev.detail}</span>
-                  <a href={explorerTxUrl(ev.txHash, network)} target="_blank" rel="noreferrer" className="code-addr inline-flex min-h-[44px] items-center gap-1 underline" style={{ color: "var(--accent-primary)" }}>
-                    <span>{ev.txHash.slice(0, 12)}...</span><ExternalLink className="h-3 w-3" />
-                  </a>
-                </div>
-              ))}
+      {drawerOpen && (() => {
+        const pt = tracedDay !== null ? snap.fanSeries.find((p) => p.day === tracedDay) : null;
+        return (
+          <div className="subtle-panel p-3.5 space-y-2.5 text-xs">
+            <div className="flex items-center justify-between font-semibold">
+              <span>Glass-Box Cashflow Source Provenance{tracedDay !== null ? ` (Horizon +${tracedDay}d)` : ""} ({snap.sourceEvents.length} Tx)</span>
+              <button type="button" onClick={() => setDrawerOpen(false)} aria-label="Close traceability drawer" className="btn-secondary shrink-0 inline-flex min-h-[44px] min-w-[44px] items-center gap-1 px-2.5">
+                <X className="h-3.5 w-3.5" /><span>Close</span>
+              </button>
             </div>
-          )}
-        </div>
-      )}
+            {pt && (
+              <div className="flex flex-wrap items-center justify-between gap-3 surface-panel px-3 py-2 num-tabular">
+                <span>Base (+{pt.day}d): <strong style={{ color: "var(--accent-ok)" }}>{formatUsdCents(pt.baseUsdCents)}</strong></span>
+                <span>Stress (+{pt.day}d): <strong style={{ color: "var(--accent-primary)" }}>{formatUsdCents(pt.stressUsdCents)}</strong></span>
+                <span>Bear 1.25x (+{pt.day}d): <strong style={{ color: "var(--accent-danger)" }}>{formatUsdCents(pt.bearUsdCents)}</strong></span>
+              </div>
+            )}
+            {snap.sourceEvents.length === 0 ? (
+              <p style={{ color: "var(--ink-muted)" }}>Zero settled outflow events found in the current ledger window.</p>
+            ) : (
+              <div className="max-h-40 overflow-y-auto space-y-1.5">
+                {snap.sourceEvents.slice(0, 8).map((ev) => (
+                  <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 border-t pt-1.5" style={{ borderColor: "var(--border-hairline)" }}>
+                    <span>Ledger #{ev.ledger.toLocaleString()} · {ev.detail}</span>
+                    <a href={explorerTxUrl(ev.txHash, network)} target="_blank" rel="noreferrer" className="code-addr inline-flex min-h-[44px] items-center gap-1 underline" style={{ color: "var(--accent-primary)" }}>
+                      <span>{ev.txHash.slice(0, 12)}...</span><ExternalLink className="h-3 w-3" />
+                    </a>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
     </Panel>
   );
 }

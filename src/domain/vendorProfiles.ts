@@ -1,5 +1,5 @@
 import { toGlCode, type GlAccountCode } from "./apPayroll";
-import { stroopsToUsdCentsCeil } from "./policyMath";
+import { spotOracleMicro, stroopsToUsdCentsCeil } from "./policyMath";
 import { createBrowserStorageAdapter, safeJsonParse, type StorageAdapter } from "./storageAdapter";
 import { loadVendorTagsFromStorage } from "./treasuryAnalytics";
 import type { VaultState, VendorCategory } from "./types";
@@ -77,8 +77,8 @@ export function deriveRichVendorIntelligence(
   stored: Record<string, StoredVendorProfile> = {},
   readinessMap: Record<string, VendorTrustlineStatus> = {},
 ): FullVendorProfile[] {
-  const xP = BigInt(Math.max(vault.xlmOracle.conservativeMicro, 0));
-  const uP = BigInt(Math.max(vault.usdcOracle.conservativeMicro, 0));
+  const xP = spotOracleMicro(vault.xlmOracle);
+  const uP = spotOracleMicro(vault.usdcOracle);
   const agg = new Map<string, { xlm: bigint; usdc: bigint; usdList: number[]; lanes: Set<number> }>();
   const ensure = (addr: string) => {
     let e = agg.get(addr);

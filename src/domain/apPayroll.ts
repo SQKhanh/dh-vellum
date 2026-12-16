@@ -1,5 +1,5 @@
 import type { BatchDraftRow } from "./policyMath";
-import { stroopsToUsdCentsCeil, tokensToStroops } from "./policyMath";
+import { spotOracleMicro, stroopsToUsdCentsCeil, tokensToStroops } from "./policyMath";
 import type { AssetCode, VaultState } from "./types";
 
 export type GlAccountCode = "6100" | "6200" | "6300" | "6400" | "6500";
@@ -175,8 +175,8 @@ export function stageRecurringBatchRun(tpl: RecurringTemplate, periodKey: string
 
 export function buildRichVendorProfiles(vault: VaultState): RichVendorProfile[] {
   const byAddr = new Map<string, number[]>();
-  const xP = BigInt(Math.max(vault.xlmOracle.conservativeMicro, 0));
-  const uP = BigInt(Math.max(vault.usdcOracle.conservativeMicro, 0));
+  const xP = spotOracleMicro(vault.xlmOracle);
+  const uP = spotOracleMicro(vault.usdcOracle);
 
   for (const d of vault.disbursements) {
     if (d.status !== "Executed") continue;

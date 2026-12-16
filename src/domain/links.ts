@@ -55,3 +55,9 @@ export function explorerContractUrl(address: string, network: "testnet" | "mainn
 
 export const explorerTxUrl = (txHash: string, network: "testnet" | "mainnet" = "testnet") =>
   `https://stellar.expert/explorer/${network === "mainnet" ? "public" : "testnet"}/tx/${txHash}`;
+
+export const approvePortalPath = (vaultId: string, disbId: number, network: "testnet" | "mainnet" = "testnet") =>
+  `/approve?vault=${encodeURIComponent(vaultId)}&id=${encodeURIComponent(String(disbId))}&net=${network}`;
+
+export const paystubReceiptPath = (txHash: string, itemIdx: number, network: "testnet" | "mainnet" = "testnet") =>
+  `/receipt/${encodeURIComponent(txHash)}?item=${itemIdx}&net=${network}`;

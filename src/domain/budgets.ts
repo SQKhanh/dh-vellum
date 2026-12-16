@@ -1,5 +1,5 @@
 import type { ApBillItem } from "./apPayroll";
-import { stroopsToUsdCentsCeil, tokensToStroops } from "./policyMath";
+import { spotOracleMicro, stroopsToUsdCentsCeil, tokensToStroops } from "./policyMath";
 import { createBrowserStorageAdapter, safeJsonParse, type StorageAdapter } from "./storageAdapter";
 import type { VaultState } from "./types";
 
@@ -71,8 +71,8 @@ export function computeDepartmentBudgets(
   budgetsMap: Record<number, number>,
   apBills: ApBillItem[] = [],
 ): DepartmentBudgetRow[] {
-  const xP = BigInt(Math.max(vault.xlmOracle.conservativeMicro, 0));
-  const uP = BigInt(Math.max(vault.usdcOracle.conservativeMicro, 0));
+  const xP = spotOracleMicro(vault.xlmOracle);
+  const uP = spotOracleMicro(vault.usdcOracle);
   const rawSec = vault.ledger.closeTimeSec;
   const sec = Number.isFinite(rawSec) && rawSec >= 1_577_836_800 && rawSec <= 4_102_444_800 ? rawSec : FALLBACK_TS_SEC;
   const d = new Date(sec * 1000);

@@ -98,7 +98,7 @@ export function ArInvoicingCard({
               </div>
             </>
           ) : (
-            <div style={{ color: "var(--ink-muted)" }}>Create an invoice to preview its Stripe-style `/pay` link, QR code, and embed HTML snippet. Active stored invoices: <strong>{invoices.length}</strong>.</div>
+            <div style={{ color: "var(--ink-muted)" }}>Create an invoice to preview its Stripe-style <code className="code-addr">/pay</code> link, QR code, and embed HTML snippet. Active stored invoices: <strong>{invoices.length}</strong>.</div>
           )}
         </div>
       </div>

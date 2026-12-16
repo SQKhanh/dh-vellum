@@ -2,6 +2,7 @@ import {
   defaultRecurringTemplates, sanitizeApBills, sanitizeRecurringTemplates,
   type ApBillItem, type RecurringTemplate,
 } from "@/domain/apPayroll";
+import { decodePdfBytesToText, extractInvoiceFieldsFromText, type ParsedInvoiceFields } from "@/domain/invoiceParser";
 import { decodeInvoiceToken, encodeInvoiceToken, type ArInvoiceDraft, type ArInvoicePayload } from "@/domain/invoicePortal";
 import { safeJsonParse, type StorageAdapter } from "@/domain/storageAdapter";
 import type { VaultState } from "@/domain/types";
@@ -14,14 +15,21 @@ export const AP_STORE_UPDATED_EVENT = "vellum:ap-store-updated";
 const MAX_PDF_BYTES = 25 * 1024 * 1024;
 const emitUpdate = () => { if (typeof window !== "undefined") window.dispatchEvent(new Event(AP_STORE_UPDATED_EVENT)); };
 
-export async function hashBrowserFileSha256(file: File): Promise<{ sha256Hex: string; fileName: string; sizeBytes: number }> {
+export async function hashBrowserFileSha256(
+  file: File,
+): Promise<{ sha256Hex: string; fileName: string; sizeBytes: number; parsedFields: ParsedInvoiceFields }> {
   if (file.size <= 0 || file.size > MAX_PDF_BYTES) {
     throw new Error("Invoice attachment must be between 1 byte and 25 MB.");
   }
   const buf = await file.arrayBuffer();
   const hashBuf = await crypto.subtle.digest("SHA-256", buf);
   const sha256Hex = Array.from(new Uint8Array(hashBuf)).map((b) => b.toString(16).padStart(2, "0")).join("");
-  return { sha256Hex, fileName: file.name.slice(0, 80), sizeBytes: file.size };
+  let parsedFields: ParsedInvoiceFields = { extractedSignals: 0 };
+  try {
+    const text = await decodePdfBytesToText(new Uint8Array(buf));
+    parsedFields = extractInvoiceFieldsFromText(text);
+  } catch { /* fallback to empty parsed fields on binary/encrypted file */ }
+  return { sha256Hex, fileName: file.name.slice(0, 80), sizeBytes: file.size, parsedFields };
 }
 
 export class ApStoreService {

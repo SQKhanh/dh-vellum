@@ -1,7 +1,7 @@
 import type { ApBillItem } from "./apPayroll";
 import { isApBillDueUrgent } from "./apPayroll";
 import type { DepartmentBudgetRow } from "./budgets";
-import { formatUsdCents, stroopsToUsdCentsCeil } from "./policyMath";
+import { formatUsdCents, spotOracleMicro, stroopsToUsdCentsCeil } from "./policyMath";
 import type { SavedVaultEntity } from "./storageAdapter";
 import type { VaultState } from "./types";
 
@@ -131,8 +131,8 @@ export function deriveConsolidatedLiquidity(
   for (const { vault } of scoped) {
     if (!vault) continue;
     loadedCount += 1;
-    const xP = BigInt(Math.max(vault.xlmOracle.conservativeMicro, 0));
-    const uP = BigInt(Math.max(vault.usdcOracle.conservativeMicro, 0));
+    const xP = spotOracleMicro(vault.xlmOracle);
+    const uP = spotOracleMicro(vault.usdcOracle);
     xlmUsdCents += xP > 0n ? stroopsToUsdCentsCeil(BigInt(vault.totalAllocXlmStroops || "0"), xP) : 0;
     usdcUsdCents += uP > 0n ? stroopsToUsdCentsCeil(BigInt(vault.totalAllocUsdcStroops || "0"), uP) : 0;
     urgentActionCount += deriveActionInboxItems(vault, "cfo").length;

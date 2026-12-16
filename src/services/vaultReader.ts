@@ -91,7 +91,7 @@ async function fetchFreshVaultState(vaultId: string, network: "testnet" | "mainn
     readOracleSnapshot(vaultId, xlmSac, "XLM", network),
     readOracleSnapshot(vaultId, usdcSac, "USDC", network),
     readChainlinkRefs(network),
-    fetchEventsClamped([vaultId], ledger.oldestLedger, ledger.sequence, 4000, network).catch(() => []),
+    fetchEventsClamped([vaultId], ledger.oldestLedger, ledger.sequence, 120_000, network).catch(() => []),
   ]);
 
   const byTag = new Map<string, { val: unknown; liveUntil: number }>();
