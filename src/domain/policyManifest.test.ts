@@ -39,8 +39,37 @@ describe("policyManifest strict validation matrix", () => {
       JSON.stringify({ ...valid, lanes: [{ ...valid.lanes[0], allowedRecipients: ["BAD"] }] }),
       "Invalid recipient",
     ],
+    [
+      "negative maxTxPerDay ([RT4-MED-4])",
+      JSON.stringify({ ...valid, lanes: [{ ...valid.lanes[0], maxTxPerDay: -1 }] }),
+      "maxTxPerDay",
+    ],
+    [
+      "excessive maxTxPerDay ([RT4-MED-4])",
+      JSON.stringify({ ...valid, lanes: [{ ...valid.lanes[0], maxTxPerDay: 10_001 }] }),
+      "maxTxPerDay",
+    ],
+    [
+      "empty lane label ([RT4-MED-4])",
+      JSON.stringify({ ...valid, lanes: [{ ...valid.lanes[0], label: "   " }] }),
+      "Invalid label",
+    ],
+    [
+      "invalid vaultId ([RT4-MED-4])",
+      JSON.stringify({ ...valid, vaultId: "GNOTACONTRACT" }),
+      "Manifest vaultId",
+    ],
   ])("rejects invalid manifest (%s)", (_label, raw, msgFragment) => {
     expect(() => parsePolicyManifestJson(raw)).toThrow(msgFragment);
+  });
+
+  it("blocks cross-vault policy import when active vaultId differs ([RT4-MED-4])", () => {
+    expect(() =>
+      parsePolicyManifestJson(
+        JSON.stringify(valid),
+        "CBHOWBGKWLYZO2NDOJTUAHGXNSLDCDB6YZ3KTTXSK53FSPNVTS4QI57E",
+      ),
+    ).toThrow("does not match active vault");
   });
 });
 

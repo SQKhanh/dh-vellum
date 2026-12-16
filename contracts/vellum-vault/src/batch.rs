@@ -235,6 +235,9 @@ pub fn execute_batch_proposal(env: &Env, batch_id: u64) -> Result<(), VellumErro
     if prop.status != STATUS_APPROVED {
         return Err(VellumError::InvalidProposalState);
     }
+    if prop.approval_weight < sys_cfg.quorum_threshold {
+        return Err(VellumError::UnauthorizedQuorumSigner);
+    }
     let now_s = env.ledger().timestamp();
     if now_s < prop.executable_after_ts {
         return Err(VellumError::TimelockActive);

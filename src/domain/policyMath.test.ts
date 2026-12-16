@@ -6,6 +6,7 @@ import {
   formatContractErrorMessage,
   formatTokens,
   formatUsdCents,
+  isNonPqApprovalDisabled,
   isValidPositiveDecimal,
   parsePositiveUsd,
   shortenAddr,
@@ -150,5 +151,26 @@ describe("evaluatePreFlight firewall routing matrix", () => {
     ["insufficient balance", { ...base, amountStroops: tokensToStroops("600") }],
   ] as const)("blocks transfer when condition=%s", (_label, overrides) => {
     expect(evaluatePreFlight(overrides).route).toBe("BLOCKED");
+  });
+
+  it("unlocks P-256 / WebAuthn / Hardware Cosigners once PQ approval is recorded ([RT4-MED-1])", () => {
+    expect(
+      isNonPqApprovalDisabled({
+        canWrite: true,
+        isCfo: true,
+        needsPq: true,
+        pqApproved: false,
+        busy: false,
+      }),
+    ).toBe(true);
+    expect(
+      isNonPqApprovalDisabled({
+        canWrite: true,
+        isCfo: true,
+        needsPq: true,
+        pqApproved: true,
+        busy: false,
+      }),
+    ).toBe(false);
   });
 });

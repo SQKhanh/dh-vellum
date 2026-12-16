@@ -75,11 +75,7 @@ function assertValidInput(body: DeploySandboxInput): void {
   }
 }
 
-async function acquireCircleUsdcForSandbox(
-  sponsor: Keypair,
-  vendor1: string,
-  vendor2: string,
-): Promise<boolean> {
+async function acquireCircleUsdcForSandbox(sponsor: Keypair): Promise<boolean> {
   // Swaps a small amount of Testnet XLM for Circle Testnet USDC on SDEX so sponsor can fund USDC lanes cleanly.
   const usdc = new Asset("USDC", USDC_ISSUER_TESTNET);
   try {
@@ -90,7 +86,7 @@ async function acquireCircleUsdcForSandbox(
       .addOperation(
         Operation.pathPaymentStrictReceive({
           sendAsset: Asset.native(),
-          sendMax: "650",
+          sendMax: "500",
           destination: sponsor.publicKey(),
           destAsset: usdc,
           destAmount: "15.0000000",
@@ -102,8 +98,6 @@ async function acquireCircleUsdcForSandbox(
       .build();
     tx.sign(sponsor);
     await submitAndConfirmTx(tx, false);
-    void vendor1;
-    void vendor2;
     return true;
   } catch {
     return false;
@@ -129,11 +123,7 @@ export async function deployIsolatedSandboxServer(
   if (body.cosignerPublicKey) accountsToCreate.push({ destination: body.cosignerPublicKey, startingBalance: "5" });
 
   await activateTestnetAccounts(accountsToCreate, sponsor);
-  const usdcReady = await acquireCircleUsdcForSandbox(
-    sponsor,
-    body.vendor1PublicKey,
-    body.vendor2PublicKey,
-  );
+  const usdcReady = await acquireCircleUsdcForSandbox(sponsor);
 
   const latestLedgerRes = await prepareTxWithSponsor(new Contract(deployment.factoryId).call("get_vault_count"));
   const expiry = latestLedgerRes.latestLedger + 50_000;

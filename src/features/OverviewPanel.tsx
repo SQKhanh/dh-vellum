@@ -19,7 +19,7 @@ export function OverviewPanel({
   onNavigate: (tab: NavSection) => void;
 }) {
   const xlmPriceMicro = BigInt(Math.max(vault.xlmOracle.conservativeMicro, 0));
-  const usdcPriceMicro = BigInt(Math.max(vault.usdcOracle.conservativeMicro, 100_000_000));
+  const usdcPriceMicro = BigInt(Math.max(vault.usdcOracle.conservativeMicro, 0));
   const totalTreasuryUsd =
     stroopsToUsdCentsCeil(BigInt(vault.totalAllocXlmStroops), xlmPriceMicro) +
     stroopsToUsdCentsCeil(BigInt(vault.totalAllocUsdcStroops), usdcPriceMicro);
@@ -63,6 +63,10 @@ export function OverviewPanel({
                       : "Single-Oracle +10% Haircut"
                 }
               />
+              {(vault.usdcOracle.conservativeMicro <= 0 ||
+                vault.usdcOracle.mode === "UNAVAILABLE") && (
+                <StatusLabel tone="danger" text="USDC Oracle Paused / Depegged" />
+              )}
               <span className="text-xs" style={{ color: "var(--ink-muted)" }}>
                 Stellar Testnet Protocol {vault.ledger.protocolVersion}
               </span>

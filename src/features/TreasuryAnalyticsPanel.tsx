@@ -13,7 +13,7 @@ export function TreasuryAnalyticsPanel({ vault }: { vault: VaultState }) {
   const analytics = useMemo(() => computeTreasuryAnalytics(vault), [vault]);
 
   const xlmPriceMicro = BigInt(Math.max(vault.xlmOracle.conservativeMicro, 0));
-  const usdcPriceMicro = BigInt(Math.max(vault.usdcOracle.conservativeMicro, 100_000_000));
+  const usdcPriceMicro = BigInt(Math.max(vault.usdcOracle.conservativeMicro, 0));
 
   const laneRows = useMemo(
     () =>
@@ -46,8 +46,11 @@ export function TreasuryAnalyticsPanel({ vault }: { vault: VaultState }) {
 
   const minPeg = vault.oracleCfg.minUsdcMicro;
   const maxPeg = Math.max(vault.oracleCfg.maxUsdcMicro, minPeg + 1);
-  const usdcActual = vault.usdcOracle.conservativeMicro || 100_000_000;
-  const pegRatio = Math.min(1, Math.max(0, (usdcActual - minPeg) / (maxPeg - minPeg)));
+  const usdcActual = vault.usdcOracle.conservativeMicro;
+  const usdcPaused = usdcActual <= 0 || vault.usdcOracle.mode === "UNAVAILABLE";
+  const pegRatio = !usdcPaused
+    ? Math.min(1, Math.max(0, (usdcActual - minPeg) / (maxPeg - minPeg)))
+    : 0;
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -245,19 +248,26 @@ export function TreasuryAnalyticsPanel({ vault }: { vault: VaultState }) {
         <div className="subtle-panel space-y-2 p-3 text-xs">
           <div className="flex justify-between gap-2">
             <span style={{ color: "var(--ink-muted)" }}>Circle USDC Depeg Corridor</span>
-            <span className="num-tabular font-semibold">${(usdcActual / 1e8).toFixed(4)}</span>
+            <span
+              className="num-tabular font-semibold"
+              style={{ color: usdcPaused ? "var(--state-danger)" : "var(--ink-primary)" }}
+            >
+              {usdcPaused ? "USDC Oracle Paused / Depegged" : `$${(usdcActual / 1e8).toFixed(4)}`}
+            </span>
           </div>
           <svg viewBox="0 0 320 28" className="h-7 w-full" aria-label="USDC peg corridor gauge">
             <rect x="0" y="9" width="320" height="10" rx="2" fill="var(--bg-hover)" />
-            <rect x="64" y="9" width="192" height="10" rx="2" fill="var(--accent-tint)" />
-            <rect
-              x={Math.max(4, Math.min(312, Math.round(pegRatio * 320) - 2))}
-              y="4"
-              width="4"
-              height="20"
-              rx="1"
-              fill="var(--accent)"
-            />
+            <rect x="64" y="9" width="192" height="10" rx="2" fill={usdcPaused ? "var(--state-danger-bg)" : "var(--accent-tint)"} />
+            {!usdcPaused && (
+              <rect
+                x={Math.max(4, Math.min(312, Math.round(pegRatio * 320) - 2))}
+                y="4"
+                width="4"
+                height="20"
+                rx="1"
+                fill="var(--accent)"
+              />
+            )}
           </svg>
           <div className="flex justify-between gap-2 num-tabular" style={{ color: "var(--ink-secondary)" }}>
             <span>Min Peg: ${(minPeg / 1e8).toFixed(4)}</span>

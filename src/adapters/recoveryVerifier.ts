@@ -6,6 +6,22 @@ import { bytesToHex, hexToBytes, sha256Bytes, signMlDsa65Digest } from "./crypto
 import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
 import { VELLUM_AUTH_CONTEXT } from "./constants";
 
+export interface RecoveryVerificationResult {
+  ok: boolean;
+  reason: string;
+  checksumOk: boolean;
+  pqHashMatched: boolean;
+  selfSignVerified: boolean;
+}
+
+function failRecovery(
+  reason: string,
+  checksumOk = false,
+  pqHashMatched = false,
+): RecoveryVerificationResult {
+  return { ok: false, reason, checksumOk, pqHashMatched, selfSignVerified: false };
+}
+
 export async function finalizeRecoveryBundle(
   payload: Omit<OfflineRecoveryBundleV1, "sha256PayloadChecksum">,
 ): Promise<OfflineRecoveryBundleV1> {
@@ -16,76 +32,84 @@ export async function finalizeRecoveryBundle(
 
 export async function verifyRecoveryBundleLocal(
   bundleJson: string,
-): Promise<{
-  ok: boolean;
-  reason: string;
-  checksumOk: boolean;
-  pqHashMatched: boolean;
-  selfSignVerified: boolean;
-}> {
+): Promise<RecoveryVerificationResult> {
   let parsed: OfflineRecoveryBundleV1;
   try {
     parsed = JSON.parse(bundleJson) as OfflineRecoveryBundleV1;
   } catch {
-    return {
-      ok: false,
-      reason: "Invalid JSON syntax",
-      checksumOk: false,
-      pqHashMatched: false,
-      selfSignVerified: false,
-    };
+    return failRecovery("Invalid JSON syntax");
   }
-  if (parsed.schema !== "vellum.recovery.v1") {
-    return {
-      ok: false,
-      reason: "Unsupported recovery schema",
-      checksumOk: false,
-      pqHashMatched: false,
-      selfSignVerified: false,
-    };
+  if (!parsed || parsed.schema !== "vellum.recovery.v1") {
+    return failRecovery("Unsupported recovery schema");
   }
+
   const { sha256PayloadChecksum, ...rest } = parsed;
   const canonical = canonicalRecoveryPayload(rest);
   const actual = bytesToHex(await sha256Bytes(new TextEncoder().encode(canonical)));
   const checksumOk = actual === sha256PayloadChecksum;
   if (!checksumOk) {
-    return {
-      ok: false,
-      reason: "SHA-256 bundle checksum mismatch (tampered or truncated)",
-      checksumOk: false,
-      pqHashMatched: false,
-      selfSignVerified: false,
-    };
+    return failRecovery("SHA-256 bundle checksum mismatch (tampered or truncated)");
   }
 
   let pqHashMatched = !parsed.cfoPqPublicKeyHex;
   let selfSignVerified = false;
+  const hasSecret =
+    typeof parsed.sandboxTestnetPqSecretHex === "string" &&
+    parsed.sandboxTestnetPqSecretHex.length > 0;
+
   if (parsed.cfoPqPublicKeyHex) {
-    const pkBytes = hexToBytes(parsed.cfoPqPublicKeyHex);
+    let pkBytes: Uint8Array;
+    try {
+      pkBytes = hexToBytes(parsed.cfoPqPublicKeyHex);
+    } catch {
+      return failRecovery("Invalid hex encoding for ML-DSA-65 public key", true, false);
+    }
+    if (pkBytes.length !== 1952) {
+      return failRecovery(
+        `Invalid ML-DSA-65 public key length (${pkBytes.length}B; expected 1952B)`,
+        true,
+        false,
+      );
+    }
     const derivedHash = bytesToHex(await sha256Bytes(pkBytes));
     pqHashMatched = derivedHash === parsed.cfoPqPkHashHex;
     if (!pqHashMatched) {
-      return {
-        ok: false,
-        reason: "ML-DSA-65 public key does not hash to on-chain cfoPqPkHashHex",
-        checksumOk: true,
-        pqHashMatched: false,
-        selfSignVerified: false,
-      };
-    }
-    if (parsed.sandboxTestnetPqSecretHex) {
-      const challenge = await sha256Bytes(
-        new TextEncoder().encode(`vellum:recovery-drill:${parsed.vaultId}:${parsed.govNonce}`),
+      return failRecovery(
+        "ML-DSA-65 public key does not hash to on-chain cfoPqPkHashHex",
+        true,
+        false,
       );
-      const sig = signMlDsa65Digest(challenge, parsed.sandboxTestnetPqSecretHex);
-      selfSignVerified = ml_dsa65.verify(sig, challenge, pkBytes, {
-        context: new TextEncoder().encode(VELLUM_AUTH_CONTEXT),
-      });
     }
+    if (hasSecret) {
+      try {
+        const skBytes = hexToBytes(parsed.sandboxTestnetPqSecretHex!);
+        if (skBytes.length !== 4032) {
+          return failRecovery("Invalid ML-DSA-65 secret key length (expected 4032B)", true, true);
+        }
+        const challenge = await sha256Bytes(
+          new TextEncoder().encode(`vellum:recovery-drill:${parsed.vaultId}:${parsed.govNonce}`),
+        );
+        const sig = signMlDsa65Digest(challenge, parsed.sandboxTestnetPqSecretHex!);
+        selfSignVerified = ml_dsa65.verify(sig, challenge, pkBytes, {
+          context: new TextEncoder().encode(VELLUM_AUTH_CONTEXT),
+        });
+      } catch {
+        selfSignVerified = false;
+      }
+      if (!selfSignVerified) {
+        return failRecovery(
+          "Offline ML-DSA-65 self-signature drill failed (wrong or corrupted secret key)",
+          true,
+          true,
+        );
+      }
+    }
+  } else if (hasSecret) {
+    return failRecovery("Bundle contains secret key without matching ML-DSA-65 public key", true, false);
   }
 
   return {
-    ok: checksumOk && pqHashMatched,
+    ok: checksumOk && pqHashMatched && (!hasSecret || selfSignVerified),
     reason: parsed.cfoPqPublicKeyHex
       ? selfSignVerified
         ? "Checksum, 32B ML-DSA-65 digest, and offline FIPS 204 drill verified."

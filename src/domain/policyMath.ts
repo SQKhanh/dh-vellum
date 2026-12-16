@@ -228,3 +228,13 @@ export function evaluatePreFlight(params: {
     firewallGuarantees,
   };
 }
+
+export function isNonPqApprovalDisabled(opts: {
+  canWrite: boolean;
+  isCfo: boolean;
+  needsPq: boolean;
+  pqApproved: boolean;
+  busy: boolean;
+}): boolean {
+  return !opts.canWrite || !opts.isCfo || (opts.needsPq && !opts.pqApproved) || opts.busy;
+}

@@ -52,7 +52,7 @@ function estimateUsdCents(
   const raw = BigInt(amountStroops || "0");
   if (raw <= 0n) return 0;
   const price = BigInt(
-    assetCode === "USDC" ? Math.max(usdcMicro, 100_000_000) : Math.max(xlmMicro, 0),
+    assetCode === "USDC" ? Math.max(usdcMicro, 0) : Math.max(xlmMicro, 0),
   );
   return price > 0n ? stroopsToUsdCentsCeil(raw, price) : 0;
 }
@@ -62,7 +62,7 @@ export function computeTreasuryAnalytics(
   customTags: Record<string, VendorTag> = {},
 ): TreasuryAnalyticsSummary {
   const xlmMicro = vault.xlmOracle.conservativeMicro;
-  const usdcMicro = vault.usdcOracle.conservativeMicro || 100_000_000;
+  const usdcMicro = vault.usdcOracle.conservativeMicro;
 
   const xlmUsdCents =
     xlmMicro > 0

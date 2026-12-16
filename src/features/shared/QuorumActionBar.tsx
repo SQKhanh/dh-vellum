@@ -1,5 +1,6 @@
 "use client";
 
+import { isNonPqApprovalDisabled } from "@/domain/policyMath";
 import type { ApprovalKindLabel, ProposalStatus, VaultConfigView } from "@/domain/types";
 import type { ApprovalAuthMode, SandboxSignerSet } from "@/services/txBuilder";
 import { StatusLabel } from "./StatusHelpers";
@@ -95,13 +96,21 @@ export function QuorumActionBar({
     (!needsPq || pqApproved) &&
     remainingSec === 0;
 
+  const nonPqDisabled = isNonPqApprovalDisabled({
+    canWrite: canWriteSandbox,
+    isCfo,
+    needsPq,
+    pqApproved,
+    busy: busy !== null,
+  });
+
   return (
     <div className="flex flex-wrap items-center gap-2">
       {canStillApprove && (
         <>
           <button
             type="button"
-            disabled={!canWriteSandbox || !isCfo || needsPq || busy !== null}
+            disabled={nonPqDisabled}
             onClick={() => onApprove("secp256r1")}
             className="btn-secondary min-h-[44px] px-3 text-xs font-medium disabled:opacity-45"
           >
@@ -110,7 +119,7 @@ export function QuorumActionBar({
           {signers?.cfoWebAuthn && (
             <button
               type="button"
-              disabled={!canWriteSandbox || !isCfo || needsPq || busy !== null}
+              disabled={nonPqDisabled}
               onClick={() => onApprove("webauthn")}
               className="btn-secondary min-h-[44px] px-3 text-xs font-medium disabled:opacity-45"
             >
@@ -120,7 +129,7 @@ export function QuorumActionBar({
           {hasHardwareCosigner && (
             <button
               type="button"
-              disabled={!canWriteSandbox || !isCfo || needsPq || busy !== null}
+              disabled={nonPqDisabled}
               onClick={() => onApprove("address")}
               className="btn-secondary min-h-[44px] px-3 text-xs font-medium disabled:opacity-45"
             >

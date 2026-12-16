@@ -51,7 +51,7 @@ npm install; npm run dev
 ```
 
 - Opens on **`http://localhost:3003`**.
-- Immediately displays the live **Reference Showcase Vault (`CBRG22...WC73`)** from Stellar Testnet (`soroban-testnet.stellar.org`) with interactive Cashflow / Asset Mix / Oracle Corridor charts and non-blocking 4-step Guided Tour.
+- Immediately displays the live **Reference Showcase Vault (`CCM5Q2...UWR3`)** from Stellar Testnet (`soroban-testnet.stellar.org`) with interactive Cashflow / Asset Mix / Oracle Corridor charts and non-blocking 4-step Guided Tour.
 - Clicking **`Launch Isolated Sandbox Vault`** calls `VaultFactory` to deploy a personal V4 Testnet vault (`?vault=C...`), swaps SDEX XLM for **Circle Testnet USDC** on sponsor, sets vendor USDC trustlines, funds lanes in **XLM + USDC**, and creates browser-local **ML-DSA-65**, **Passkey P-256**, **Hardware Cosigner**, **Proposer**, and **Operational Delegate** keys.
 
 ---
@@ -77,8 +77,9 @@ npm run verify:recovery -- --bundle path/to/vellum-recovery-bundle.json
 ```powershell
 npx tsc --noEmit     # Strict TypeScript check
 npm run check:arch   # ESLint <= 300 LOC, dependency-cruiser DAG + 0 cycles, Rust <= 300 LOC
-npm test             # 165 TypeScript Vitest tests across domain, codecs, analytics & services
+npm test             # 176 TypeScript Vitest tests across domain, codecs, analytics, health & services
 npm run build        # Next.js production build (0 errors, 0 ESLint warnings)
+# Read-only health check: GET http://localhost:3003/api/health -> 200 OK (Cache-Control: no-store)
 ```
 
 Before closing any session, verify port `3003` has `0` active listeners:

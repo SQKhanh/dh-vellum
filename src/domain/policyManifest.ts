@@ -60,7 +60,10 @@ function isStellarAddr(s: unknown): s is string {
   return typeof s === "string" && /^[GC][A-Z2-7]{55}$/.test(s);
 }
 
-export function parsePolicyManifestJson(raw: string): PolicyManifestV1 {
+export function parsePolicyManifestJson(
+  raw: string,
+  expectedVaultId?: string,
+): PolicyManifestV1 {
   let obj: unknown;
   try {
     obj = JSON.parse(raw);
@@ -70,6 +73,12 @@ export function parsePolicyManifestJson(raw: string): PolicyManifestV1 {
   if (!obj || typeof obj !== "object") throw new Error("Manifest must be a JSON object");
   const m = obj as Partial<PolicyManifestV1>;
   if (m.schema !== "vellum.policy.v1") throw new Error("Unsupported policy schema (expected vellum.policy.v1)");
+  if (typeof m.vaultId !== "string" || !/^C[A-Z2-7]{55}$/.test(m.vaultId)) {
+    throw new Error("Manifest vaultId must be a valid Stellar contract C... address");
+  }
+  if (expectedVaultId && m.vaultId !== expectedVaultId) {
+    throw new Error(`Manifest vaultId (${m.vaultId.slice(0, 8)}...) does not match active vault (${expectedVaultId.slice(0, 8)}...)`);
+  }
   if (!Number.isInteger(m.timelockSecs) || m.timelockSecs! < 30) {
     throw new Error("timelockSecs must be an integer >= 30");
   }
@@ -85,11 +94,17 @@ export function parsePolicyManifestJson(raw: string): PolicyManifestV1 {
   if (!Array.isArray(m.lanes)) throw new Error("lanes array missing");
   for (const lane of m.lanes) {
     if (!Number.isInteger(lane.laneId) || lane.laneId <= 0) throw new Error("Invalid laneId");
+    if (typeof lane.label !== "string" || lane.label.trim().length === 0 || lane.label.length > 64) {
+      throw new Error(`Invalid label on lane #${lane.laneId}`);
+    }
     if (!Number.isInteger(lane.singleTxCapUsdCents) || lane.singleTxCapUsdCents <= 0) {
       throw new Error(`Invalid singleTxCapUsdCents on lane #${lane.laneId}`);
     }
     if (!Number.isInteger(lane.dailyCapUsdCents) || lane.dailyCapUsdCents < lane.singleTxCapUsdCents) {
       throw new Error(`dailyCapUsdCents must be >= singleTxCapUsdCents on lane #${lane.laneId}`);
+    }
+    if (!Number.isInteger(lane.maxTxPerDay) || lane.maxTxPerDay < 1 || lane.maxTxPerDay > 10_000) {
+      throw new Error(`maxTxPerDay must be integer 1..10000 on lane #${lane.laneId}`);
     }
     if (!Array.isArray(lane.allowedRecipients) || !lane.allowedRecipients.every(isStellarAddr)) {
       throw new Error(`Invalid recipient address on lane #${lane.laneId}`);

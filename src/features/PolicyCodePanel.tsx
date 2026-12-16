@@ -46,7 +46,7 @@ export function PolicyCodePanel({
 
   const preview = useMemo(() => {
     try {
-      const parsed = parsePolicyManifestJson(draftJson);
+      const parsed = parsePolicyManifestJson(draftJson, vault.vaultId);
       const diffs = diffPolicyManifest(vault, parsed);
       return { error: null as string | null, diffs };
     } catch (e) {

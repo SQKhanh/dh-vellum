@@ -18,22 +18,22 @@ Judges and operators can inspect the live pre-seeded **Reference Showcase Vault*
 
 | Component | Identifier | Stellar Expert Link |
 |---|---|---|
-| **`VellumVault` V4 WASM Hash** | `5bd98b54160edf92c6b383580c5f35fea4f52f2fda06f1b172c564b86fa89291` | [Upload TX](https://stellar.expert/explorer/testnet/tx/2cb86cb8c853632ef15555dcc4c621dcd6c201b6575d256acdbf5f606ecb814f) |
-| **`VaultFactory` V4 Contract** | `CBHOWBGKWLYZO2NDOJTUAHGXNSLDCDB6YZ3KTTXSK53FSPNVTS4QI57E` | [Contract](https://stellar.expert/explorer/testnet/contract/CBHOWBGKWLYZO2NDOJTUAHGXNSLDCDB6YZ3KTTXSK53FSPNVTS4QI57E) |
-| **Showcase `VellumVault` V4** | `CBRG226YSXKWM4GQTW3AOMHFVQSC6WUDQS5UDZ5K42MDUIO5PXRGWC73` | [Contract](https://stellar.expert/explorer/testnet/contract/CBRG226YSXKWM4GQTW3AOMHFVQSC6WUDQS5UDZ5K42MDUIO5PXRGWC73) |
+| **`VellumVault` V4 WASM Hash** | `b7eefd6a9557f0b915f95b82c1f120b0dd00e3d7f38446fca6fa35a3f8b8e64d` | [Upload TX](https://stellar.expert/explorer/testnet/tx/0a0cb2f7dead26a4bc72e6f86293e50ffc196b7743de764a671935b943c6970e) |
+| **`VaultFactory` V4 Contract** | `CBRKA7QC3RJYJK6ODYRHQVCLIGVCKJJEJHVMDUEWYFEDTS6UZSUDZTRD` | [Contract](https://stellar.expert/explorer/testnet/contract/CBRKA7QC3RJYJK6ODYRHQVCLIGVCKJJEJHVMDUEWYFEDTS6UZSUDZTRD) |
+| **Showcase `VellumVault` V4** | `CCM5Q2QCODWALBR3D5ZWQIITNSTMAH5W2BEVJELG6DAWEABC4P3RUWR3` | [Contract](https://stellar.expert/explorer/testnet/contract/CCM5Q2QCODWALBR3D5ZWQIITNSTMAH5W2BEVJELG6DAWEABC4P3RUWR3) |
 | **Circle Testnet USDC SAC** | `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA` | [Contract](https://stellar.expert/explorer/testnet/contract/CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA) |
 | **Reflector CEX Oracle** | `CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63` | [Contract](https://stellar.expert/explorer/testnet/contract/CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63) |
 | **RedStone Adapter** | `CBIHT4HVRIT5OMVLSXZ44J2ZAXYBDDGOSCN3LTN2DOC6SWHDS5IP6BK3` | [Contract](https://stellar.expert/explorer/testnet/contract/CBIHT4HVRIT5OMVLSXZ44J2ZAXYBDDGOSCN3LTN2DOC6SWHDS5IP6BK3) |
 | **Chainlink Testnet Proxy** | `CBUF6IADAWPWIDWRTHJNINKXHG2UTIQ6TU2F2HRAXWAI7OT3KJPKK6O4` | [Contract](https://stellar.expert/explorer/testnet/contract/CBUF6IADAWPWIDWRTHJNINKXHG2UTIQ6TU2F2HRAXWAI7OT3KJPKK6O4) |
 
-### Verified Showcase On-Chain V4 Transactions
+### Verified Showcase On-Chain V4.1 Transactions
 
-- **SDEX Circle Testnet USDC Acquisition & Factory Deploy:** [`d4db0541...`](https://stellar.expert/explorer/testnet/tx/d4db0541ddd59baceac53c58b92ac6b60adbe40209545fbda3b8e3ad5e61555f) | [`2e482108...`](https://stellar.expert/explorer/testnet/tx/2e482108f84920dc0c154dcdf27b51ece9f9aac5d7f306e950c716aded274294) | [`695445e5...`](https://stellar.expert/explorer/testnet/tx/695445e5867afd96ecaa9d5343832bcd250efd454d5be10a085babe3b5cf6acf)
-- **CAP-84 `W...` Deposits (`XLM` & `Circle USDC`) + Inter-Lane Rebalance:** [`6e7bc8d1...`](https://stellar.expert/explorer/testnet/tx/6e7bc8d150e2a2516de1f10d370ecedc805c149418979dcd1efd8b2ccd0d4ede) | [`cf1cf564...`](https://stellar.expert/explorer/testnet/tx/cf1cf564ad95a522f0c80ea47577151c25d07e769df47d485a104819596a0112) | [`43f1f981...`](https://stellar.expert/explorer/testnet/tx/43f1f981c08531c8221bac5b9afb153a53b4c89f68b50389a0cbad28811f6ea3)
-- **Fast-Path Dual-Asset Settlement (`XLM` & `Circle USDC`):** [`ff368a07...`](https://stellar.expert/explorer/testnet/tx/ff368a071438e7a129d62ef779d671667bc8d3583fd006cb4915386bb58b0e5f) | [`498d3b89...`](https://stellar.expert/explorer/testnet/tx/498d3b89b2c25e609c014930404220c3db5f0cc28b75c4b7ac52cb2b6b6c9dc4)
-- **Locked Auto-Trip Circuit Breaker (`#103`) + CFO ML-DSA-65 Unfreeze:** [`b4ffffe0...`](https://stellar.expert/explorer/testnet/tx/b4ffffe05f6e735130124307b4602b28e2046188681df20fb906695442fb4558) | [`5b5ff062...`](https://stellar.expert/explorer/testnet/tx/5b5ff062e9e0a26fb26343ba21d8efb1e446672e5759ef032b1b77b1ca1f6bc7)
-- **Weighted `2-of-N` Proposal (`WebAuthn + Hardware Cosigner -> Execute`):** [`9e49a920...`](https://stellar.expert/explorer/testnet/tx/9e49a920374e41856c35a31c7043fcadf3be6c46be1fcd39e1bcadcaa772ac87) | [`a3a72f2a...`](https://stellar.expert/explorer/testnet/tx/a3a72f2ab79c6957ee3884481b70754d85ece5ce6f36200ef3a784d30580fc43) | [`3b679d4e...`](https://stellar.expert/explorer/testnet/tx/3b679d4e7e8f1254bfde9e050e0711dd330406dedeb290b7a02802ee9a3f2cec)
-- **Atomic Mixed Batch Payroll `#0` (`3 Payouts -> ML-DSA-65 -> Execute`):** [`f1f25fe7...`](https://stellar.expert/explorer/testnet/tx/f1f25fe72a12836bd3fe7f055f6948a4813ef94de630a5ef7add81f78fc2ef66) | [`9f7e84a8...`](https://stellar.expert/explorer/testnet/tx/9f7e84a84ee61f04a9b15f8e22b6e42d9041f387b7c0e14310664e65433f360e) | [`7d2e733f...`](https://stellar.expert/explorer/testnet/tx/7d2e733f6cde9e4d54e7bc132556b2fc5643762ced867fe2cbba2255700e95db)
+- **SDEX Circle Testnet USDC Acquisition & Factory Deploy:** [`f387e764...`](https://stellar.expert/explorer/testnet/tx/f387e764c9b1bc1e266a62dd41ef81d8e51fc2a9eec446ee92910ac5343bb28e) | [`54e29ab6...`](https://stellar.expert/explorer/testnet/tx/54e29ab60cdd1e08b0771ee9eb6ce81005f795743f9a0f26892c416ff61f6b81) | [`51406dae...`](https://stellar.expert/explorer/testnet/tx/51406daead0ac212092779c028f0eea79e5cebf9b21f16def304b5031441a0f8)
+- **CAP-84 `W...` Deposits (`XLM` & `Circle USDC`) + Inter-Lane Rebalance:** [`01bf6648...`](https://stellar.expert/explorer/testnet/tx/01bf66480b75d8eeb5b8d2e29fafb75ecd42695041445396f264fda585ebb747) | [`d6d5f9b6...`](https://stellar.expert/explorer/testnet/tx/d6d5f9b6bfb0f915da3f6011112699f2c32be5b8ed58492aa6a09bb780f0869e) | [`e4d3030d...`](https://stellar.expert/explorer/testnet/tx/e4d3030d69ee1df2e8d5b83c324f833e63b71808e5224614741ef2204675a733)
+- **Fast-Path Dual-Asset Settlement (`XLM` & `Circle USDC`):** [`5985219b...`](https://stellar.expert/explorer/testnet/tx/5985219b3b1e56d4b392375d13a00dd19ece64ec01fc6f373ac09e7b7f50485d) | [`d677f5f3...`](https://stellar.expert/explorer/testnet/tx/d677f5f32e9516dd907e67512a600169991b718bef10baa7b457491acafe9f15)
+- **Locked Auto-Trip Circuit Breaker (`#103`) + CFO ML-DSA-65 Unfreeze:** [`02777202...`](https://stellar.expert/explorer/testnet/tx/02777202e7d02758ce3f92a4f63a866ee7bc01cb45eeb9f9da3f24673b88958c) | [`be40a9b0...`](https://stellar.expert/explorer/testnet/tx/be40a9b08a036949ebb5f8de435c71d899d5af1fb4fe530c199f9eaf1d79778c)
+- **Weighted `2-of-N` Proposal (`WebAuthn + Hardware Cosigner -> Execute`):** [`c7e557bf...`](https://stellar.expert/explorer/testnet/tx/c7e557bf7a76e0699facf2e1cd6bf0a346ed05daa9ec3f8a29654874ec360c04) | [`e0d05212...`](https://stellar.expert/explorer/testnet/tx/e0d05212709f1586ba6c25ecef7a6dde190bff975976658556e974507a921095) | [`8431def7...`](https://stellar.expert/explorer/testnet/tx/8431def779d1d1527be650c6da8f24e3fd366eafbec3d08ec2deb69c50bc5610)
+- **Atomic Mixed Batch Payroll `#0` (`3 Payouts -> ML-DSA-65 -> Execute`):** [`69fcebb3...`](https://stellar.expert/explorer/testnet/tx/69fcebb367ecc3e92a80976696dbe568dcd54fd1b5c7b8b9b01b73dcd4079719) | [`29dc1eaa...`](https://stellar.expert/explorer/testnet/tx/29dc1eaa5ac03787b99f5f66628f86732a74dba2e0b491bb95c5848e93a6e14a) | [`82b11977...`](https://stellar.expert/explorer/testnet/tx/82b11977f67909fc94b2a000d14ee7711229c9ca1118388d612b9750d7083b93)
 
 ---
 
@@ -105,12 +105,12 @@ flowchart LR
 ## Verification Suite
 
 ```powershell
-# Smart Contracts (Rust strict clippy, 19 vellum-vault tests incl. 512-case proptest, 1 vault-factory test, WASM build)
+# Smart Contracts (Rust strict clippy, 21 vellum-vault tests incl. 512-case proptest, 1 vault-factory test, WASM build)
 node scripts/build_contracts.mjs
 cargo test --manifest-path contracts/vellum-vault/Cargo.toml
 cargo test --manifest-path contracts/vault-factory/Cargo.toml
 
-# Frontend Architecture, 165 TypeScript Unit/Integration Tests & Production Build
+# Frontend Architecture, 176 TypeScript Unit/Integration Tests & Production Build
 npx tsc --noEmit
 npm run check:arch
 npm test

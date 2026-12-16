@@ -124,8 +124,10 @@ fn is_valid_origin(o: &[u8]) -> bool {
         return false;
     }
     o.starts_with(b"https://")
-        || o.starts_with(b"http://localhost")
-        || o.starts_with(b"http://127.0.0.1")
+        || o == b"http://localhost"
+        || o.starts_with(b"http://localhost:")
+        || o == b"http://127.0.0.1"
+        || o.starts_with(b"http://127.0.0.1:")
 }
 
 /// Strictly parses top-level RFC 8259 JSON fields in clientDataJSON without substring spoofing ([RT-LOW-3]).

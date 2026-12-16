@@ -62,7 +62,7 @@ export function BatchPayrollCard({
         xlmSac: vault.config.xlmSac,
         usdcSac: vault.config.usdcSac,
         xlmPriceMicro: vault.xlmOracle.conservativeMicro,
-        usdcPriceMicro: vault.usdcOracle.conservativeMicro || 100_000_000,
+        usdcPriceMicro: vault.usdcOracle.conservativeMicro,
         pqOnlyUsdCents: vault.config.pqOnlyUsdCents,
         globalFrozen: vault.config.globalFrozen,
       }),
@@ -74,13 +74,17 @@ export function BatchPayrollCard({
   };
 
   const handleImportCsv = () => {
-    const parsed = parseBatchCsvRows(csvInput);
-    if (parsed.length < 2 || parsed.length > 10) {
-      onError("CSV must parse into 2 to 10 valid rows (laneId,asset,recipient,amount).");
-      return;
+    try {
+      const parsed = parseBatchCsvRows(csvInput);
+      if (parsed.length < 2 || parsed.length > 10) {
+        onError("CSV must parse into 2 to 10 valid rows (laneId,asset,recipient,amount).");
+        return;
+      }
+      setRows(parsed);
+      setCsvOpen(false);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : "Invalid CSV batch input");
     }
-    setRows(parsed);
-    setCsvOpen(false);
   };
 
   const handleSubmit = async () => {

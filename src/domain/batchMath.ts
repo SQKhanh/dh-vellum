@@ -29,14 +29,22 @@ export function parseBatchCsvRows(csvText: string): BatchDraftRow[] {
     .map((l) => l.trim())
     .filter((l) => l.length > 0 && !l.startsWith("#"));
   const out: BatchDraftRow[] = [];
-  for (const line of lines) {
-    const parts = line.split(",").map((s) => s.trim());
-    if (parts.length < 4) continue;
+  for (let i = 0; i < lines.length; i++) {
+    const parts = lines[i].split(",").map((s) => s.trim());
+    if (parts.length === 4 && /^lane/i.test(parts[0])) continue;
+    if (parts.length < 4) {
+      throw new Error(`CSV row ${i + 1}: Expected 4 comma-separated fields (laneId,asset,recipient,amount).`);
+    }
     const [laneRaw, assetRaw, toRaw, amtRaw] = parts;
-    if (/^lane/i.test(laneRaw)) continue;
     const laneId = Number(laneRaw);
-    const assetCode: AssetCode = assetRaw.toUpperCase() === "USDC" ? "USDC" : "XLM";
-    out.push({ laneId, assetCode, to: toRaw, amountStr: amtRaw });
+    if (!Number.isInteger(laneId) || laneId <= 0) {
+      throw new Error(`CSV row ${i + 1}: Invalid laneId '${laneRaw}'.`);
+    }
+    const ticker = assetRaw.toUpperCase();
+    if (ticker !== "XLM" && ticker !== "USDC") {
+      throw new Error(`CSV row ${i + 1}: Unsupported asset '${assetRaw}' (only XLM and USDC allowed).`);
+    }
+    out.push({ laneId, assetCode: ticker, to: toRaw, amountStr: amtRaw });
   }
   return out;
 }

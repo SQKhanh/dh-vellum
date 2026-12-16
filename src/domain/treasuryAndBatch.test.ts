@@ -22,14 +22,21 @@ describe("parseBatchCsvRows", () => {
     expect(rows[0].assetCode).toBe("XLM");
   });
 
-  it("treats unknown asset ticker fallback safely as XLM", () => {
-    const rows = parseBatchCsvRows(`101,NATIVE,${V1},10`);
+  it("parses case-insensitive XLM and USDC tickers cleanly", () => {
+    const rows = parseBatchCsvRows(`101,xlm,${V1},10\n102,UsDc,${V2},2.50`);
     expect(rows[0].assetCode).toBe("XLM");
+    expect(rows[1].assetCode).toBe("USDC");
   });
 
-  it("ignores blank lines and malformed <4-column rows", () => {
-    const rows = parseBatchCsvRows(`\n101,XLM\n\n102,USDC,${V2},1.0`);
-    expect(rows).toHaveLength(1);
+  it.each(["USDT", "NATIVE", "USD", "EURC"])(
+    "rejects unsupported asset ticker %s cleanly ([RT4-MED-5])",
+    (ticker) => {
+      expect(() => parseBatchCsvRows(`101,${ticker},${V1},10`)).toThrow(/Unsupported asset/i);
+    },
+  );
+
+  it("rejects malformed <4-column rows instead of silently dropping them", () => {
+    expect(() => parseBatchCsvRows(`101,XLM\n102,USDC,${V2},1.0`)).toThrow(/4 comma-separated/);
   });
 
   it("handles CRLF Windows line endings cleanly", () => {
@@ -197,9 +204,42 @@ describe("treasuryAnalytics and filterLedgerEvents", () => {
     expect(v1Summary.assets).toContain("XLM");
   });
 
-  it("handles zero daily burn cleanly (null runwayDays)", () => {
+  it("handles zero daily burn cleanly and respects halted USDC oracle 0 instead of fake $1.00 ([RT4-MED-2])", () => {
     const zeroBurn = makeMockVaultState({ lanes: [makeMockLane({ dailySpentUsdCents: 0 })] });
     expect(computeTreasuryAnalytics(zeroBurn).runwayDays).toBeNull();
+
+    const haltedUsdcVault = makeMockVaultState({
+      usdcOracle: {
+        asset: "USDC",
+        reflectorMicro: 0,
+        reflectorTs: 0,
+        redstoneMicro: 0,
+        redstoneTs: 0,
+        spreadBps: 0,
+        conservativeMicro: 0,
+        mode: "UNAVAILABLE",
+        errorCode: 18,
+      },
+    });
+    expect(computeTreasuryAnalytics(haltedUsdcVault).usdcUsdCents).toBe(0);
+    expect(
+      evaluateBatchPreFlight({
+        lanes: [
+          makeMockLane({ laneId: 101, allowedRecipients: [V1] }),
+          makeMockLane({ laneId: 102, allowedRecipients: [V2] }),
+        ],
+        xlmSac: XLM_SAC,
+        usdcSac: USDC_SAC,
+        xlmPriceMicro: 12_000_000,
+        usdcPriceMicro: haltedUsdcVault.usdcOracle.conservativeMicro,
+        pqOnlyUsdCents: 10_000,
+        globalFrozen: false,
+        rows: [
+          { laneId: 101, assetCode: "XLM", to: V1, amountStr: "10" },
+          { laneId: 102, assetCode: "USDC", to: V2, amountStr: "2.00" },
+        ],
+      }).valid,
+    ).toBe(false);
   });
 
   it("filters ledger events by search text, laneId, asset, and kind", () => {

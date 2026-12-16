@@ -118,6 +118,47 @@ describe("ML-DSA-65 crypto and offline recoveryVerifier", () => {
     );
     expect((await verifyRecoveryBundleLocal(JSON.stringify(bundle))).pqHashMatched).toBe(false);
     expect((await verifyRecoveryBundleLocal(JSON.stringify({ ...bundle, govNonce: 999 }))).checksumOk).toBe(false);
+
+    // [RT4-MED-3] Reject wrong secret key even when checksum is valid!
+    const pqWrong = await generateMlDsa65Bundle();
+    const validVault = makeMockVaultState({
+      isShowcase: false,
+      config: { ...makeMockVaultState().config, cfoPqPkHashHex: pq.pkHashHex },
+    });
+    const badSecretBundle = await finalizeRecoveryBundle(
+      buildRecoveryPayloadObject({
+        vault: validVault,
+        factoryId: "CFAC",
+        networkPassphrase: TESTNET_PASSPHRASE,
+        cfoPqPublicKeyHex: pq.publicKeyHex,
+        sandboxTestnetPqSecretHex: pqWrong.secretKeyHex,
+      }),
+    );
+    const badDrill = await verifyRecoveryBundleLocal(JSON.stringify(badSecretBundle));
+    expect(badDrill.ok).toBe(false);
+    expect(badDrill.selfSignVerified).toBe(false);
+
+    // [RT4-MED-3] Reject invalid PK byte length & malformed hex cleanly
+    const shortPk = await finalizeRecoveryBundle(
+      buildRecoveryPayloadObject({
+        vault: makeMockVaultState({ isShowcase: false }),
+        factoryId: "CFAC",
+        networkPassphrase: TESTNET_PASSPHRASE,
+        cfoPqPublicKeyHex: "deadbeef",
+        sandboxTestnetPqSecretHex: null,
+      }),
+    );
+    expect((await verifyRecoveryBundleLocal(JSON.stringify(shortPk))).ok).toBe(false);
+    const nonHexPk = await finalizeRecoveryBundle(
+      buildRecoveryPayloadObject({
+        vault: makeMockVaultState({ isShowcase: false }),
+        factoryId: "CFAC",
+        networkPassphrase: TESTNET_PASSPHRASE,
+        cfoPqPublicKeyHex: "zzzz",
+        sandboxTestnetPqSecretHex: null,
+      }),
+    );
+    expect((await verifyRecoveryBundleLocal(JSON.stringify(nonHexPk))).ok).toBe(false);
   });
 });
 
