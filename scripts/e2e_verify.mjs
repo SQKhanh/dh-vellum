@@ -71,6 +71,7 @@ async function runMode(isProd) {
       await page.keyboard.press("Enter");
     };
     await runPalette("xlm -30%", "Macro Stress XLM -30%");
+    await runPalette("policy rules", "Adaptive Policy Rules:");
     await runPalette("unreconciled", "Reconciliation Rate:");
     await runPalette("rebalance 20 xlm", "Stage Rebalance: 20 XLM");
     await page.locator("text=Clear-Sign Internal Rebalance (20 XLM)").waitFor();
@@ -92,6 +93,9 @@ async function runMode(isProd) {
     await page.locator("text=Anthropic PBC").waitFor();
 
     await page.locator("nav[aria-label='Workspace Tabs'] button:has-text('Governance')").click();
+    await page.locator("text=Adaptive Treasury Policy Rules Matrix (Fireblocks TAP)").waitFor();
+    await page.locator("button:has-text('Save Rule Matrix')").click();
+    await page.locator("text=Saved Adaptive Treasury Policy Matrix rules").waitFor();
     await page.locator("text=Dual-Oracle Circuit Breaker").waitFor();
     await page.locator("button:has-text('Verify Solvency')").click();
     await page.locator("text=INV-1 Verified").waitFor({ timeout: 20_000 });
@@ -117,6 +121,11 @@ async function runMode(isProd) {
     await page.locator("select[aria-label='FX Asset Pair']").selectOption("XLM-USDC");
     await page.locator("button:has-text('Live SDEX Quote')").click();
     await page.locator("text=Est. Receive:").waitFor({ timeout: 15_000 });
+    await page.locator("text=Global Anchor & Fiat Off-Ramp Desk (SEP-24 / SEP-31)").waitFor();
+    await page.locator("select[aria-label='Off-Ramp Anchor Corridor']").selectOption("eur-circle-sepa");
+    await page.locator("text=Circle EURC SEPA (SEP-31)").waitFor();
+    await page.locator("button:has-text('Quote on Live SDEX')").click();
+    await page.locator("text=Loaded EURC SDEX quote target").waitFor();
     await page.locator("button:has-text('Scan Claimables')").click();
     await page.locator("text=Pending Claimable Balances:").waitFor({ timeout: 15_000 });
     const claimHref = await page.locator("a:has-text('Open /claim Portal')").getAttribute("href");
@@ -194,6 +203,7 @@ async function runMode(isProd) {
     if (sampleHash) {
       await page.goto(`${BASE_URL}/receipt/${sampleHash}?net=testnet`, { waitUntil: "networkidle" });
       await page.locator("text=VERIFIED SETTLEMENT RECEIPT").waitFor({ timeout: 20_000 });
+      assert.equal((await page.locator("main").textContent())?.includes("HostFunctionTypeHostFunctionTypeInvokeContract"), false);
       await auditLayout(page, "Mobile-390x844-Receipt");
     }
     await page.goto(BASE_URL, { waitUntil: "networkidle" });

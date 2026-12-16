@@ -61,3 +61,39 @@ export const approvePortalPath = (vaultId: string, disbId: number, network: "tes
 
 export const paystubReceiptPath = (txHash: string, itemIdx: number, network: "testnet" | "mainnet" = "testnet") =>
   `/receipt/${encodeURIComponent(txHash)}?item=${itemIdx}&net=${network}`;
+
+const HORIZON_OP_LABELS: Record<string, string> = {
+  invoke_host_function: "Soroban Execution",
+  payment: "Direct Payment",
+  path_payment_strict_receive: "SDEX Path Payment (Exact Receive)",
+  path_payment_strict_send: "SDEX Path Payment (Exact Send)",
+  create_claimable_balance: "Claimable Escrow Created",
+  claim_claimable_balance: "Claimable Balance Claimed",
+  change_trust: "Asset Trustline Activation",
+  create_account: "Account Provisioned",
+};
+
+const HOST_FN_LABELS: Record<string, string> = {
+  HostFunctionTypeHostFunctionTypeInvokeContract: "Soroban Contract Invocation",
+  HostFunctionTypeHostFunctionTypeCreateContract: "Soroban Contract Deployment",
+  HostFunctionTypeHostFunctionTypeCreateContractV2: "Soroban Contract Deployment",
+  HostFunctionTypeHostFunctionTypeUploadContractWasm: "Soroban WASM Upload",
+};
+
+/** Maps raw Horizon operation & Soroban host function enum strings to audit-grade labels. */
+export function formatReceiptOperationLabel(
+  opType: string,
+  contractFunction: string | null,
+): { typeLabel: string; detailLabel: string | null } {
+  const cleanType = opType.trim();
+  const typeLabel = HORIZON_OP_LABELS[cleanType]
+    ?? (cleanType ? cleanType.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "Ledger Operation");
+  const fn = contractFunction?.trim() ?? "";
+  if (!fn) return { typeLabel, detailLabel: null };
+  if (HOST_FN_LABELS[fn]) return { typeLabel, detailLabel: HOST_FN_LABELS[fn] };
+  if (fn.startsWith("HostFunctionType")) {
+    const stripped = fn.replace(/^HostFunctionType(?:HostFunctionType)?/, "").replace(/([a-z])([A-Z])/g, "$1 $2").trim();
+    return { typeLabel, detailLabel: stripped ? `Soroban ${stripped}` : "Soroban Contract Invocation" };
+  }
+  return { typeLabel, detailLabel: fn };
+}

@@ -1,3 +1,4 @@
+import { sanitizeAdaptivePolicyConfig, type AdaptivePolicyConfig } from "./adaptivePolicy";
 import { sanitizeApBills, sanitizeRecurringTemplates, type ApBillItem, type RecurringTemplate } from "./apPayroll";
 import { decodeInvoiceToken } from "./invoicePortal";
 import type { RwaSweepInput } from "./rwaYieldLab";
@@ -15,6 +16,7 @@ export interface VellumWorkspacePayload {
   arInvoiceTokensByVault: Record<string, string[]>;
   recurringByVault: Record<string, RecurringTemplate[]>;
   rwaPrefs: RwaSweepInput;
+  adaptivePoliciesByVault?: Record<string, AdaptivePolicyConfig>;
 }
 
 export interface VellumWorkspaceBundle extends VellumWorkspacePayload {
@@ -140,6 +142,14 @@ export function parseWorkspaceBundleStrict(rawText: string): {
     scaleMode: rawRwa.scaleMode === "250k" || rawRwa.scaleMode === "1m" ? rawRwa.scaleMode : "live",
   };
 
+  const hasAdaptive = Object.prototype.hasOwnProperty.call(b, "adaptivePoliciesByVault");
+  const adaptivePoliciesByVault: Record<string, AdaptivePolicyConfig> = {};
+  if (hasAdaptive && b.adaptivePoliciesByVault && typeof b.adaptivePoliciesByVault === "object" && !Array.isArray(b.adaptivePoliciesByVault)) {
+    for (const [vid, cfg] of Object.entries(b.adaptivePoliciesByVault)) {
+      if (CONTRACT_RX.test(vid)) adaptivePoliciesByVault[vid] = sanitizeAdaptivePolicyConfig(cfg);
+    }
+  }
+
   return {
     payload: {
       schema: "vellum.workspace.v1",
@@ -153,6 +163,7 @@ export function parseWorkspaceBundleStrict(rawText: string): {
       arInvoiceTokensByVault,
       recurringByVault,
       rwaPrefs,
+      ...(hasAdaptive ? { adaptivePoliciesByVault } : {}),
     },
     declaredSha256Hex: b.integritySha256Hex.toLowerCase(),
   };

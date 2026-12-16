@@ -51,6 +51,7 @@ By late 2026, Stellar hosts `$5B+` in tokenized RWAs and institutional stablecoi
    - **Audit Pack Export & Public Solvency Verifier (`/verify`):** One-click CSV and canonical JSON export containing `metadata_hash` verification, TX hashes, incident logs, plus a live unauthenticated `/verify` Proof-of-Reserves portal (`VaultFactory.is_vault`, live WASM SHA-256, exact `0-stroop` `INV-1` XLM & USDC equations, `IMP-1..14` checks & printable JSON certificate).
    - **Vellum OS 2.0 Global Treasury Modules:** Live **Multi-Currency FX (`USDC · XLM · Circle EURC` + live EUR valuation)**, **Glass-Box RWA Idle-Cash Yield Lab (`BENJI` / `USDY`, `Live` vs `$250K/$1M` Corporate Presets)**, **Department Budgets vs Actuals** (`>= 85% / >= 100%` Action Inbox alerts), and **Network-Isolated Multi-Entity Group Board Pack**.
    - **Vellum OS 3.0 Collaboration, Stellar Checkout & Client Automation (Pillars 14–16):** **Cross-Device Multi-Sig Co-Sign Deep-Links (`/approve`)** w/ Clear-Sign diff & Proactive Fraud Shield, **Stellar `Pay-With-Any-Asset` (`XLM -> USDC` SDEX Strict-Receive -> `W...`)** on `/pay`, **Signed `.vellum.json` Workspace Bundle Export/Import** (SHA-256 integrity verified), **Zero-Upload Browser PDF/Text Invoice Auto-Parser**, and **Per-Employee Private Batch Paystubs (`/receipt/[txHash]?item=i`)**.
+   - **Vellum OS 4.0 Adaptive Treasury Policy Matrix & Global Anchor Desk (Pillars 17–18):** **Fireblocks TAP Adaptive Policy Rules** compiling Budget Overrun, Oracle Divergence/Offline, Low Runway & PQ Redundancy into Soroban Clear-Sign + Action Inbox + `⌘K` + `.vellum.json`, paired with the **Stellar `SEP-24`/`SEP-31` Anchor Off-Ramp Savings Desk** (`Circle`, `MoneyGram Access`, `AlfredPay`, `Ripio`, `Yellow Card`) and audit-grade `/receipt` Soroban operation labels.
 
 ---
 
@@ -58,5 +59,5 @@ By late 2026, Stellar hosts `$5B+` in tokenized RWAs and institutional stablecoi
 
 - ❌ No Confidential ZK UltraHonk provers (avoids heavy prover/build friction).
 - ❌ No Postgres, Redis, Docker, or external worker daemons (`npm install; npm run dev` runs identically locally and on Vercel).
-- ❌ No SEP-24/31 Fiat Ramps, Speculative AMM LP / Leverage Farming Pools (`Cross-Border SDEX FX` performs treasury FX swaps/quotes and `RWA Yield Lab` models idle-cash sweep benchmarks strictly transparently), Cross-Chain Bridges, or AI Chatbot UIs.
+- ❌ No Direct Custodial Banking Licenses, Speculative AMM LP / Leverage Farming Pools (`Global Anchor Desk` compares regulated third-party `SEP-24`/`SEP-31` anchor fee tiers alongside live Horizon SDEX quotes with 0 external CSP wildcards and `RWA Yield Lab` models idle-cash sweep benchmarks transparently), Cross-Chain Bridges, or AI Chatbot UIs.
 - ❌ No Mainnet write custody or committed secret keys (`Mainnet` mode enforces strict read-only inspection; writes run exclusively on `$0` Friendbot Testnet).

@@ -1,3 +1,4 @@
+import type { AdaptiveRuleEvaluation } from "./adaptivePolicy";
 import type { ApBillItem } from "./apPayroll";
 import { isApBillDueUrgent } from "./apPayroll";
 import type { DepartmentBudgetRow } from "./budgets";
@@ -10,7 +11,7 @@ export type InboxRole = "cfo" | "proposer" | "delegate" | "auditor";
 export interface ActionInboxItem {
   id: string;
   severity: "critical" | "warn" | "info";
-  category: "execute" | "approval" | "frozen" | "incident" | "ttl" | "velocity" | "ap_due" | "budget";
+  category: "execute" | "approval" | "frozen" | "incident" | "ttl" | "velocity" | "ap_due" | "budget" | "policy_rule";
   title: string;
   detail: string;
   targetTab: "transfers" | "subaccounts" | "close" | "governance";
@@ -36,6 +37,7 @@ export function deriveActionInboxItems(
   nowSec = vault.ledger.closeTimeSec,
   apBills: ApBillItem[] = [],
   budgetRows: DepartmentBudgetRow[] = [],
+  adaptiveRules: AdaptiveRuleEvaluation[] = [],
 ): ActionInboxItem[] {
   const items: ActionInboxItem[] = [];
   if (vault.config.globalFrozen) {
@@ -102,6 +104,18 @@ export function deriveActionInboxItems(
   }
 
   if (role === "cfo" || role === "auditor") {
+    for (const r of adaptiveRules) {
+      if (r.status !== "TRIGGERED") continue;
+      items.push({
+        id: `rule-${r.id}`,
+        severity: r.severity,
+        category: "policy_rule",
+        title: `Policy Rule Triggered: ${r.name}`,
+        detail: `${r.summary} · ${r.detail}`,
+        targetTab: "governance",
+        ctaLabel: r.recommendedAction ? "Apply via Clear-Sign" : "Review Rule",
+      });
+    }
     for (const b of budgetRows) {
       if (b.status === "ON_TRACK") continue;
       items.push({

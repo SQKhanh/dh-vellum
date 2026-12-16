@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { CheckCircle2, ShieldAlert, ShieldCheck, Sparkles } from "lucide-react";
+import type { AdaptiveRecommendedAction } from "@/domain/adaptivePolicy";
 import { deriveGovernanceClearSign } from "@/domain/clearSign";
 import { formatContractErrorMessage } from "@/domain/policyMath";
 import type { SolvencyProofReport } from "@/domain/solvencyVerifier";
@@ -10,6 +11,7 @@ import type { VaultState } from "@/domain/types";
 import { runLiveSolvencyVerification } from "@/services/solvencyService";
 import type { SandboxSignerSet } from "@/services/txBuilder";
 import { submitBumpTtl, submitGovernAction, type GovActionInput } from "@/services/txBuilder";
+import { AdaptivePolicyMatrixCard } from "./AdaptivePolicyMatrixCard";
 import { AttackPathPanel } from "./AttackPathPanel";
 import { AuditTrailCard } from "./AuditTrailCard";
 import type { ActiveRole } from "./CommandHeader";
@@ -136,6 +138,13 @@ export function GovernancePanel({
 
       <GovernanceRoleControls vault={vault} signers={signers} canCfoWrite={canCfoWrite} busy={busy} onGovern={queueGovern} onSignersUpdated={onSignersUpdated} onToast={onToast} />
       <QuorumSignerPanel vault={vault} signers={signers} canCfoWrite={canCfoWrite} busy={busy} onGovern={queueGovern} onError={(m) => onToast(m, "error")} />
+      <PanelErrorBoundary panelName="Adaptive Policy Matrix">
+        <AdaptivePolicyMatrixCard
+          vault={vault} canCfoWrite={canCfoWrite} readOnlyInspect={readOnlyInspect} busy={busy}
+          onApplyAction={(act: AdaptiveRecommendedAction, label: string, key: string) => queueGovern(act as GovActionInput, label, key)}
+          onToast={onToast}
+        />
+      </PanelErrorBoundary>
       <PanelErrorBoundary panelName="Attack-Path Simulator">
         <AttackPathPanel
           vault={vault} canCfoWrite={canCfoWrite} busy={busy}

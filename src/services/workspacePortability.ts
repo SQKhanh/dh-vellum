@@ -1,4 +1,8 @@
 import { bytesToHex, sha256Bytes } from "@/adapters/crypto";
+import {
+  ADAPTIVE_POLICY_STORAGE_KEY, ADAPTIVE_POLICY_UPDATED_EVENT, loadAdaptivePolicyConfig,
+  saveAdaptivePolicyConfig, type AdaptivePolicyConfig,
+} from "@/domain/adaptivePolicy";
 import { BUDGETS_STORAGE_KEY, BUDGETS_UPDATED_EVENT, loadDepartmentBudgets, saveDepartmentBudgets } from "@/domain/budgets";
 import { decodeInvoiceToken } from "@/domain/invoicePortal";
 import { loadRwaSweepPrefs, saveRwaSweepPrefs } from "@/domain/rwaYieldLab";
@@ -23,10 +27,15 @@ export async function exportSignedWorkspaceBundle(
   const apBillsByVault: Record<string, ReturnType<ApStoreService["listApBills"]>> = {};
   const arInvoiceTokensByVault: Record<string, string[]> = {};
   const recurringByVault: Record<string, ReturnType<ApStoreService["listRecurringTemplates"]>> = {};
+  const rawAdaptiveMap = safeJsonParse<Record<string, unknown>>(storage.getItem(ADAPTIVE_POLICY_STORAGE_KEY));
+  const adaptivePoliciesByVault: Record<string, AdaptivePolicyConfig> = {};
 
   for (const v of vaults) {
     const b = loadDepartmentBudgets(v.vaultId, storage);
     if (Object.keys(b).length > 0) budgetsByVault[v.vaultId] = b;
+    if (rawAdaptiveMap && Object.prototype.hasOwnProperty.call(rawAdaptiveMap, v.vaultId)) {
+      adaptivePoliciesByVault[v.vaultId] = loadAdaptivePolicyConfig(v.vaultId, storage);
+    }
     const bills = ap.listApBills(v.vaultId);
     if (bills.length > 0) apBillsByVault[v.vaultId] = bills;
     const rawTokens = safeJsonParse<unknown>(storage.getItem(`${AR_PREFIX}${v.vaultId}`));
@@ -50,6 +59,7 @@ export async function exportSignedWorkspaceBundle(
     arInvoiceTokensByVault,
     recurringByVault,
     rwaPrefs: loadRwaSweepPrefs(storage),
+    ...(Object.keys(adaptivePoliciesByVault).length > 0 ? { adaptivePoliciesByVault } : {}),
   };
 
   const digest = await sha256Bytes(new TextEncoder().encode(canonicalWorkspacePayloadJson(payload)));
@@ -101,12 +111,16 @@ export async function importSignedWorkspaceBundle(
   for (const [vid, list] of Object.entries(payload.recurringByVault)) {
     ap.saveRecurringTemplates(vid, list);
   }
+  for (const [vid, cfg] of Object.entries(payload.adaptivePoliciesByVault ?? {})) {
+    saveAdaptivePolicyConfig(vid, cfg, storage);
+  }
   saveRwaSweepPrefs(payload.rwaPrefs, storage);
   if (!safeJsonParse(storage.getItem(BUDGETS_STORAGE_KEY))) storage.setItem(BUDGETS_STORAGE_KEY, "{}");
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event(AP_STORE_UPDATED_EVENT));
     window.dispatchEvent(new Event(BUDGETS_UPDATED_EVENT));
     window.dispatchEvent(new Event(VENDOR_PROFILES_EVENT));
+    window.dispatchEvent(new Event(ADAPTIVE_POLICY_UPDATED_EVENT));
   }
   return {
     network: payload.network,

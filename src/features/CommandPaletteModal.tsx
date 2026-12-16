@@ -2,7 +2,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Command, CornerDownLeft, Search, X } from "lucide-react";
+import { loadAdaptivePolicyConfig } from "@/domain/adaptivePolicy";
 import type { ApBillItem } from "@/domain/apPayroll";
+import { loadDepartmentBudgets } from "@/domain/budgets";
 import { runTreasuryCommand, type CommandExecution } from "@/domain/commandEngine";
 import { deriveRunwaySnapshot } from "@/domain/runwayEngine";
 import type { SavedVaultEntity } from "@/domain/storageAdapter";
@@ -28,7 +30,13 @@ export function CommandPaletteModal({
   }, [open, vault]);
   const results = useMemo(() => {
     if (!open || !runway) return [];
-    try { return runTreasuryCommand(query, vault, runway, readOnlyInspect, { savedVaults, apBills, activeVaultId: vault.vaultId }); } catch { return []; }
+    try {
+      return runTreasuryCommand(query, vault, runway, readOnlyInspect, {
+        savedVaults, apBills, activeVaultId: vault.vaultId,
+        budgetsMap: loadDepartmentBudgets(vault.vaultId),
+        adaptiveConfig: loadAdaptivePolicyConfig(vault.vaultId),
+      });
+    } catch { return []; }
   }, [open, query, vault, runway, readOnlyInspect, savedVaults, apBills]);
 
   useEffect(() => {

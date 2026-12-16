@@ -7,7 +7,7 @@ import {
   buildDefaultBatchRows, evaluateBatchPreFlight, evaluatePreFlight, formatContractErrorMessage, tokensToStroops,
   type BatchDraftRow,
 } from "@/domain/policyMath";
-import type { AssetCode, VaultState } from "@/domain/types";
+import type { AssetCode, FxAssetCode, VaultState } from "@/domain/types";
 import { rememberInvoiceMetadata, type SandboxSignerSet } from "@/services/sandboxClient";
 import { scanBatchReadiness, type HorizonAccountReadiness } from "@/services/stellarFxService";
 import {
@@ -15,6 +15,7 @@ import {
   submitExecuteDisbursement, submitGovernAction, type ApprovalAuthMode,
 } from "@/services/txBuilder";
 import { AgentCliCard } from "./AgentCliCard";
+import { AnchorCorridorDeskCard } from "./AnchorCorridorDeskCard";
 import { BatchPayrollCard } from "./BatchPayrollCard";
 import type { ActiveRole } from "./CommandHeader";
 import { CrossBorderFxCard } from "./CrossBorderFxCard";
@@ -44,6 +45,7 @@ export function TransfersPanel({
   const network = useVaultNetwork();
   const [batchRows, setBatchRows] = useState<BatchDraftRow[]>(() => prefillBatch?.rows ?? buildDefaultBatchRows(vault));
   const [readinessMap, setReadinessMap] = useState<Record<string, HorizonAccountReadiness>>({});
+  const [deskFxPrefill, setDeskFxPrefill] = useState<{ key: number; assetCode: FxAssetCode; amountStr: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
   useEffect(() => {
@@ -175,7 +177,21 @@ export function TransfersPanel({
       />
 
       <PanelErrorBoundary panelName="Cross-Border FX & Claimable Escrow">
-        <CrossBorderFxCard vault={vault} signers={signers} freighterAddr={freighterAddr} readOnlyInspect={readOnlyInspect} prefillFx={prefillFx} onRefresh={onRefresh} onToast={onToast} />
+        <CrossBorderFxCard vault={vault} signers={signers} freighterAddr={freighterAddr} readOnlyInspect={readOnlyInspect} prefillFx={deskFxPrefill ?? prefillFx} onRefresh={onRefresh} onToast={onToast} />
+      </PanelErrorBoundary>
+
+      <PanelErrorBoundary panelName="Global Anchor Off-Ramp Desk">
+        <AnchorCorridorDeskCard
+          onPrefillSdex={(asset, amt) => {
+            setDeskFxPrefill({ key: Date.now(), assetCode: asset, amountStr: amt });
+            onToast(`Loaded ${asset} SDEX quote target (${amt}) in Cross-Border FX panel above`, "ok");
+          }}
+          onStagePayout={(asset, amt) => {
+            setAssetCode(asset);
+            setAmountStr(amt);
+            onToast(`Staged ${amt} ${asset} vendor payout in Single Transfer card above`, "ok");
+          }}
+        />
       </PanelErrorBoundary>
 
       <AgentCliCard

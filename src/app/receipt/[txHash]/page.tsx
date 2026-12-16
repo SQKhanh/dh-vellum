@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { AlertCircle, ArrowLeft, CheckCircle2, ExternalLink, Printer, Shield } from "lucide-react";
-import { explorerTxUrl, paystubReceiptPath } from "@/domain/links";
+import { explorerTxUrl, formatReceiptOperationLabel, paystubReceiptPath } from "@/domain/links";
 import { shortenAddr } from "@/domain/policyMath";
 import type { NetworkId } from "@/domain/storageAdapter";
 import { CopyPill } from "@/features/shared/StatusHelpers";
@@ -139,12 +139,15 @@ function ReceiptInner() {
               )}
               <div className="space-y-1.5">
                 <div className="font-semibold">Verified Ledger Operations ({receipt.operations.length})</div>
-                {receipt.operations.map((op) => (
-                  <div key={op.id} className="subtle-panel p-3 flex flex-wrap items-center justify-between gap-2">
-                    <span><strong>{op.type}</strong>{op.contractFunction ? ` (${op.contractFunction})` : ""}</span>
-                    <span className="num-tabular">{op.amount ? `${op.amount} ${op.assetCode}` : op.assetCode}{op.to ? ` -> ${shortenAddr(op.to, 6, 6)}` : ""}</span>
-                  </div>
-                ))}
+                {receipt.operations.map((op) => {
+                  const lbl = formatReceiptOperationLabel(op.type, op.contractFunction);
+                  return (
+                    <div key={op.id} className="subtle-panel p-3 flex flex-wrap items-center justify-between gap-2">
+                      <span><strong>{lbl.typeLabel}</strong>{lbl.detailLabel ? ` (${lbl.detailLabel})` : ""}</span>
+                      <span className="num-tabular">{op.amount ? `${op.amount} ${op.assetCode}` : op.assetCode}{op.to ? ` -> ${shortenAddr(op.to, 6, 6)}` : ""}</span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}

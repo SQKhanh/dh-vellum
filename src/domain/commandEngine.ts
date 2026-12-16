@@ -1,6 +1,10 @@
 import { deriveActionInboxItems } from "./actionInbox";
+import {
+  defaultAdaptivePolicyConfig, evaluateAdaptivePolicies, type AdaptivePolicyConfig,
+} from "./adaptivePolicy";
 import type { ApBillItem } from "./apPayroll";
 import { runAttackPathSimulation } from "./attackPathEngine";
+import { computeDepartmentBudgets } from "./budgets";
 import { formatUsdCents, tokensToStroops } from "./policyMath";
 import { reconcileTreasuryLedger } from "./reconcileAndErp";
 import { deriveRunwaySnapshot, type DeficitRebalanceSuggestion, type RunwaySnapshot } from "./runwayEngine";
@@ -17,7 +21,10 @@ export interface CommandExecution {
   suggestion?: DeficitRebalanceSuggestion; targetVaultId?: string; targetNetwork?: "testnet" | "mainnet";
 }
 
-export interface CommandOptions { savedVaults?: SavedVaultEntity[]; apBills?: ApBillItem[]; activeVaultId?: string }
+export interface CommandOptions {
+  savedVaults?: SavedVaultEntity[]; apBills?: ApBillItem[]; activeVaultId?: string;
+  budgetsMap?: Record<number, number>; adaptiveConfig?: AdaptivePolicyConfig;
+}
 
 export interface CommandPaletteResult {
   id: string; kind: "answer" | "action"; title: string; subtitle: string; badge: string; action: CommandExecution;
@@ -113,15 +120,28 @@ export function runTreasuryCommand(
     });
   }
 
+  if (q.includes("policy") || q.includes("rule") || q.includes("adaptive") || q.includes("tap")) {
+    const bRows = computeDepartmentBudgets(vault, opts.budgetsMap ?? {}, opts.apBills ?? []);
+    const rules = evaluateAdaptivePolicies(vault, opts.adaptiveConfig ?? defaultAdaptivePolicyConfig(), bRows, runway);
+    const triggered = rules.filter((r) => r.status === "TRIGGERED");
+    out.push({
+      id: "q-adaptive-policy", kind: "answer",
+      title: `Adaptive Policy Rules: ${triggered.length}/4 Triggered (${rules.filter((r) => r.status === "COMPLIANT").length}/4 Compliant)`,
+      subtitle: triggered[0] ? `${triggered[0].name}: ${triggered[0].summary}` : "All active Fireblocks-style automated guardrails compliant",
+      badge: "Policy Matrix",
+      action: { type: "navigate", tab: "governance" },
+    });
+  }
+
   const fxMatch = q.match(/^fx(?:\s+(\d+(?:\.\d{1,4})?))?\s*(xlm|usdc)?$/);
-  if (fxMatch || q.includes("fx") || q.includes("sdex") || q.includes("swift") || q.includes("claim")) {
+  if (fxMatch || q.includes("fx") || q.includes("sdex") || q.includes("swift") || q.includes("claim") || q.includes("anchor") || q.includes("off-ramp") || q.includes("offramp")) {
     const asset: AssetCode = fxMatch?.[2]?.toUpperCase() === "USDC" ? "USDC" : "XLM";
     const amt = fxMatch?.[1] ?? "100";
     out.push({
       id: "q-fx", kind: "action",
-      title: fxMatch ? `Quote SDEX FX: ${amt} ${asset} vs Bank SWIFT` : "Open Stellar Cross-Border SDEX FX & /claim Escrow",
-      subtitle: "Exact Send / Exact Receive quotes vs SWIFT ($35 + 3.5%) & public /claim portal",
-      badge: "Stellar FX",
+      title: fxMatch ? `Quote SDEX FX: ${amt} ${asset} vs Bank SWIFT` : "Open Stellar Cross-Border SDEX FX, SEP-24/31 Anchors & /claim",
+      subtitle: "Live Horizon SDEX + MoneyGram / Circle / AlfredPay / Ripio / Yellow Card savings vs SWIFT ($35 + 3.5%)",
+      badge: "Stellar FX & Anchors",
       action: fxMatch ? { type: "prefill_fx", tab: "transfers", assetCode: asset, amountStr: amt } : { type: "navigate", tab: "transfers" },
     });
   }
