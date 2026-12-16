@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { formatTokens, formatUsdCents } from "@/domain/policyMath";
 import type { DisbursementView, VaultState } from "@/domain/types";
 import { lookupInvoiceMetadata } from "@/services/sandboxClient";
@@ -18,6 +18,8 @@ export function DisbursementQueueCard({
   onExecute: (id: number) => void; onCancel: (id: number) => void; onTimelockExpired: () => void;
 }) {
   const [elapsedSec, setElapsedSec] = useState(0);
+  const onExpiredRef = useRef(onTimelockExpired);
+  useEffect(() => { onExpiredRef.current = onTimelockExpired; }, [onTimelockExpired]);
   const rows = [...vault.disbursements].sort((a, b) => b.id - a.id);
   const liveNowSec = ledgerNowSec + elapsedSec;
   const anyApproved = rows.some((d) => d.status === "Approved");
@@ -33,10 +35,10 @@ export function DisbursementQueueCard({
 
   useEffect(() => {
     if (!awaitingLedgerSync) return;
-    onTimelockExpired();
-    const poll = setInterval(() => onTimelockExpired(), 3000);
+    onExpiredRef.current();
+    const poll = setInterval(() => onExpiredRef.current(), 3000);
     return () => clearInterval(poll);
-  }, [awaitingLedgerSync, onTimelockExpired]);
+  }, [awaitingLedgerSync]);
 
   return (
     <Panel title="Unified Disbursement Queue (Singles & Atomic Payroll Batches)" subtitle="Single disbursements and up to 10-item atomic payroll batches share CFO weighted quorum + timelock enforcement.">
