@@ -4,6 +4,9 @@ import {
   type DeploySandboxInput,
 } from "@/services/sandboxDeployer";
 
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
 export async function POST(req: Request) {
   try {
     const body = (await req.json()) as DeploySandboxInput;
