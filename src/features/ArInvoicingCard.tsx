@@ -9,6 +9,9 @@ import { defaultApStore } from "@/services/apStoreService";
 import { QrCodeBox } from "./shared/QrCodeBox";
 import { Panel, useVaultNetwork } from "./shared/StatusHelpers";
 
+const HTML_ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" };
+const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => HTML_ESC[c] ?? c);
+
 export function ArInvoicingCard({
   vault, invoices, onInvoicesChange, onToast,
 }: {
@@ -27,7 +30,7 @@ export function ArInvoicingCard({
   const [amountStr, setAmountStr] = useState("25");
   const [dueDateIso, setDueDateIso] = useState("2026-12-31");
   const [memo, setMemo] = useState("Q4 Enterprise Subscription");
-  const [latestLink, setLatestLink] = useState<string | null>(null);
+  const [latestSnap, setLatestSnap] = useState<{ url: string; id: string; amountStr: string; assetCode: AssetCode } | null>(null);
 
   const handleGenerate = () => {
     const lane = vault.lanes.find((l) => l.laneId === laneId) ?? vault.lanes[0];
@@ -37,10 +40,12 @@ export function ArInvoicingCard({
         id: invoiceId, companyName, customerName, category,
         vaultId: vault.vaultId, laneId: lane.laneId, muxedAddress: lane.muxedAddress,
         assetCode, amountStr, dueDateIso, memo, network,
+        createdLedger: vault.ledger.sequence, createdAtIso: new Date().toISOString(),
       });
+      const created = next[0];
       const path = `/pay?i=${token}`;
       const fullUrl = typeof window !== "undefined" ? `${window.location.origin}${path}` : path;
-      setLatestLink(fullUrl);
+      setLatestSnap({ url: fullUrl, id: created?.id ?? invoiceId, amountStr: created?.amountStr ?? amountStr, assetCode: created?.assetCode ?? assetCode });
       onInvoicesChange(next);
       onToast(`Generated shareable /pay invoice link for ${invoiceId}`, "ok");
     } catch (e) {
@@ -51,7 +56,7 @@ export function ArInvoicingCard({
   return (
     <Panel
       title="AR Customer Invoicing & Shareable /pay Checkout"
-      subtitle="Stateless HMAC-checksummed payment portal links flowing straight into CAP-84 W... department sub-ledgers."
+      subtitle="Checksum-verified stateless links flowing straight into CAP-84 W... department sub-ledgers."
     >
       <div className="grid gap-4 lg:grid-cols-[1.3fr_1fr] text-xs">
         <div className="grid gap-2.5 sm:grid-cols-2">
@@ -68,20 +73,20 @@ export function ArInvoicingCard({
         </div>
 
         <div className="subtle-panel p-3.5 space-y-2.5 flex flex-col justify-between">
-          {latestLink ? (
+          {latestSnap ? (
             <>
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0 space-y-1">
                   <div className="font-semibold text-sm flex items-center gap-1.5"><FileSpreadsheet className="h-4 w-4" /> Checkout Link Ready</div>
-                  <div className="code-addr break-all text-[11px]" style={{ color: "var(--ink-secondary)" }}>{latestLink}</div>
+                  <div className="code-addr break-all text-[11px]" style={{ color: "var(--ink-secondary)" }}>{latestSnap.url}</div>
                 </div>
-                <QrCodeBox value={latestLink} size={88} />
+                <QrCodeBox value={latestSnap.url} size={88} />
               </div>
               <div className="flex flex-wrap gap-2">
-                <Link href={latestLink.replace(/^https?:\/\/[^/]+/, "")} className="btn-primary inline-flex min-h-[44px] items-center gap-1.5 px-3 font-medium">
+                <Link href={latestSnap.url.replace(/^https?:\/\/[^/]+/, "")} className="btn-primary inline-flex min-h-[44px] items-center gap-1.5 px-3 font-medium">
                   <span>Open /pay Portal</span><ExternalLink className="h-3.5 w-3.5" />
                 </Link>
-                <button type="button" onClick={() => { navigator.clipboard.writeText(`<a href="${latestLink}">Pay ${invoiceId} (${amountStr} ${assetCode})</a>`).catch(() => {}); onToast("Copied embed snippet", "ok"); }} className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 font-medium">
+                <button type="button" onClick={() => { navigator.clipboard.writeText(`<a href="${escapeHtml(latestSnap.url)}">Pay ${escapeHtml(latestSnap.id)} (${escapeHtml(latestSnap.amountStr)} ${escapeHtml(latestSnap.assetCode)})</a>`).catch(() => {}); onToast("Copied escaped embed snippet", "ok"); }} className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 font-medium">
                   <Copy className="h-3.5 w-3.5" /><span>Copy Embed HTML</span>
                 </button>
               </div>

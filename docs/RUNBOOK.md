@@ -37,7 +37,7 @@ Deploys `VaultFactory` (`CDTY63...B4SS`) + `Showcase Vault` (`CBOY24...74THF`) a
 npm install; npm run dev
 ```
 
-- Opens **`http://localhost:3003`** with live Showcase balances (`$0.1159 XLM / $0.9998 USDC`), `3-hop` batched ledger reads (`2.5s` SWR cache), and Guided Walkthrough.
+- Opens **`http://localhost:3003`** with live Showcase balances (Dual-Oracle Reflector + RedStone XLM/USDC feeds), `3-hop` batched ledger reads (`2.5s` SWR cache), and Guided Walkthrough.
 - Clicking **`Launch Isolated Sandbox Vault`** executes a **2-block** Testnet deployment via Classic Multi-Op + `VaultFactory::create_and_fund_vault` (`~12s` PROD / `~14s` DEV).
 
 ---
@@ -61,7 +61,7 @@ npm run verify:recovery -- --bundle path/to/vellum-recovery-bundle.json --build-
 ```powershell
 npx tsc --noEmit                      # Strict TypeScript check (0 errors)
 npm run check:arch                    # ESLint <= 300 LOC, depcruise (0 cycles), Rust <= 300 LOC
-npm test                              # 19 Vitest suites, 223 tests (fast-check + Waves 1-3 + x402 + domain)
+npm test                              # 20 Vitest suites, 225 tests (fast-check + Waves 1-4 + x402 + domain)
 npx vitest bench src/domain/hotpaths.bench.ts --run
 npm run test:e2e                      # Official Dual-Mode (DEV + PROD) Playwright + Live Testnet E2E
 npm run build                         # Next.js 16.5.2 production build (0 errors, 0 warnings)

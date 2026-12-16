@@ -218,10 +218,11 @@ describe("Services & Security Property-Based Verification (fast-check)", () => {
       if (sym === "Balance") return { keyB64: entry.key.toXDR("base64"), key: ["Balance", SPONSOR.publicKey()], val: { amount: 0n }, liveUntil: 650_000 };
       return { keyB64: entry.key.toXDR("base64"), key: [sym], val: 0n, liveUntil: 650_000 };
     });
-    const spySim = vi.spyOn(stellarRpc, "simulateReadOnly").mockResolvedValue({
-      ok: true,
-      value: { reflector_micro: 12_000_000, reflector_ts: 1000, redstone_micro: 12_000_000, redstone_ts_s: 1000, spread_bps: 0, conservative_micro: 12_000_000, mode: 0 },
-    });
+    const spySim = vi.spyOn(stellarRpc, "simulateReadOnlyOnNetwork").mockImplementation(async (_net, _cid, method) => (
+      method === "latest_round"
+        ? { ok: true, value: { answer: 100_000_000n, round_id: 1n, timestamp: 1_700_000_000n } }
+        : { ok: true, value: { reflector_micro: 12_000_000, reflector_ts: 1000, redstone_micro: 12_000_000, redstone_ts_s: 1000, spread_bps: 0, conservative_micro: 12_000_000, mode: 0 } }
+    ));
     const spyLedger = vi.spyOn(stellarRpc, "getLedgerTelemetry").mockResolvedValue({
       sequence: 5000, closeTimeSec: 1_700_000_000, closeTimeMs: "1700000000000", oldestLedger: 4000, protocolVersion: 30,
     });

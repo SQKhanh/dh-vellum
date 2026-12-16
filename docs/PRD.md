@@ -27,7 +27,7 @@ By late 2026, Stellar hosts `$5B+` in tokenized RWAs and institutional stablecoi
 
 ---
 
-## 3. Core Product Workflows (4 Clean Screens)
+## 3. Core Product Workflows (5 Workspace Tabs + `/pay` & `/receipt`)
 
 1. **`Overview` (Command Desk, Multi-Vault Switcher & Runway Lab):**
    - Total Treasury USD balance (priced live via Reflector + RedStone), **Executive Action Inbox** (role-filtered urgent sign/execute/TTL/freeze alerts), **Multi-Vault & Network Switcher** (`Testnet Live` ↔ `Mainnet Safe Read-Only Inspect` + **Consolidated Liquidity** + **3-Step Org Setup Wizard**), segregated `W...` Sub-Accounts, **Glass-Box Runway & Macro Stress-Test Lab** (`XLM`, `USDC`, `Burn` sliders, Fan Chart SVG, Click-to-Trace Provenance Drawer, 1-Click Stage Rebalance), **⌘K Command Palette**, and compact Oracle + Ledger Telemetry.
@@ -36,6 +36,7 @@ By late 2026, Stellar hosts `$5B+` in tokenized RWAs and institutional stablecoi
    - **Proactive Fraud Shield & Clear-Sign Diffs:** Address Poisoning prefix/suffix collision detector, 24h & Batch Duplicate payout blocker, `>2.5×` behavioral vendor Spend-Spike warning, First-Time Recipient flag, live Horizon Account + USDC Trustline Readiness badges, and Before ➔ After department balance diff.
    - **Stellar SDEX FX & Claimable Balance Escrow:** Live Horizon `/paths/strict-send` orderbook quotes vs legacy SWIFT wires (`3.5% + $35`), cumulative treasury savings, Testnet SDEX swap, Zero-Trustline Claimable USDC Escrow (`createClaimableBalance` w/ safe clawback predicate), and 1-Click Trustline/Claim portal.
    - Create Proposal (`Proposer`), create **Atomic Batch Payroll Proposal** (`create_batch_proposal`, `2–10` allowlisted payouts across XLM/USDC lanes), or Fast-Path Payout (`Operational Delegate`) with weighted CFO quorum + timelock enforcement.
+   - **Autonomous AI Agent `x402` Channel & 4-Tab SDK:** Live `x402` Prepaid Voucher Stream console (`402` challenge -> L1 escrow fund -> `open_channel` -> `<0.5ms` Ed25519 micro-vouchers -> `close_channel` + ML-DSA-65 emergency Lane `#103` kill switch) alongside TypeScript / Python / MCP Tool / cURL snippets.
 3. **`Close & Billing` (`/pay`, `/receipt/[txHash]`, AP & ERP):**
    - **Shareable `/pay` AR Portal & Cryptographic Receipts (`/receipt/[txHash]`):** Stateless checksum-protected invoice links with `CAP-84 W...` QR, Freighter payment, live settlement polling (`PAID`), and Horizon-verified printable settlement receipts.
    - **AP Bills, Recurring Payroll & Month-End Close:** Vendor Bills (`GL 6100..6500`), zero-upload browser PDF `SHA-256` digests, idempotent Monthly Runs, Atlar-style Auto-Reconciliation (`Reconciliation %`), Horizon full-history stitching, formula-safe **QuickBooks Online / Xero / Double-Entry ERP CSV**, and printable Executive Board Pack.
@@ -43,7 +44,7 @@ By late 2026, Stellar hosts `$5B+` in tokenized RWAs and institutional stablecoi
    - Each cost center (`Engineering`, `Operations`, `AI Compute`, etc.) owns a deterministic **`W...` Muxed Contract Address** holding both **XLM** and **Official Circle Testnet USDC** balances with shared USD daily caps.
    - Strict multi-asset `INV-1` solvency ($\sum \text{LaneBalance}_{k,a} = \text{TotalAllocated}_a \le \text{SAC}_a.\text{balance}$), plus CFO **Inter-Lane Rebalance** (`rebalance_lanes`) shifting budgets across departments atomically on-chain.
    - **3-Way Reconciliation:** Queries Soroban `getEvents` (clamped via `getHealth().oldestLedger` to prevent `-32600` errors) + Horizon fallback to attribute external `to_muxed_id` deposits and expose `reconcile_deposit` for CFO approval.
-4. **`Governance & Audit`:**
+5. **`Governance & Audit`:**
    - **Weighted M-of-N CFO Roster & Policy Controls:** Displays active ML-DSA-65, WebAuthn FIDO2 (`rpIdHash` + `UV` enforced), and Freighter cosigner weights, quorum threshold, `32B` vs `1,952 B` PQ rent savings, and proposer/auditor role separation.
    - **Dual-Oracle Guard Panel:** Reflector CEX + RedStone MultiFeed live prices, spread %, resilient haircut mode vs `StrictDualOracle`, real **Circle USDC depeg corridor (`$0.985–$1.015`)**, plus Chainlink & CAP-88 `close_time_ms` telemetry.
    - **TTL/Rent Watchdog:** Queries live `liveUntilLedgerSeq` via `getLedgerEntries` for sharded Persistent keys and triggers `bump_ttl` across lanes, proposals, batches, historical/active signer approvals, and incidents.

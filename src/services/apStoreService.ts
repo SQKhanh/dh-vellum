@@ -2,7 +2,7 @@ import {
   defaultRecurringTemplates, sanitizeApBills, sanitizeRecurringTemplates,
   type ApBillItem, type RecurringTemplate,
 } from "@/domain/apPayroll";
-import { decodeInvoiceToken, encodeInvoiceToken, type ArInvoicePayload } from "@/domain/invoicePortal";
+import { decodeInvoiceToken, encodeInvoiceToken, type ArInvoiceDraft, type ArInvoicePayload } from "@/domain/invoicePortal";
 import { safeJsonParse, type StorageAdapter } from "@/domain/storageAdapter";
 import type { VaultState } from "@/domain/types";
 import { createBrowserStorageAdapter } from "./vaultRegistry";
@@ -37,7 +37,7 @@ export class ApStoreService {
     return out;
   }
 
-  saveArInvoice(draft: Omit<ArInvoicePayload, "v" | "chk">): { token: string; invoices: ArInvoicePayload[] } {
+  saveArInvoice(draft: ArInvoiceDraft): { token: string; invoices: ArInvoicePayload[] } {
     const token = encodeInvoiceToken(draft);
     const existingTokens = safeJsonParse<unknown>(this.storage.getItem(`${AR_PREFIX}${draft.vaultId}`));
     const arr = Array.isArray(existingTokens) ? existingTokens.filter((x): x is string => typeof x === "string") : [];

@@ -16,6 +16,8 @@ export interface ArInvoicePayload {
   dueDateIso: string;
   memo: string;
   network: NetworkId;
+  createdLedger: number;
+  createdAtIso: string;
   chk: string;
 }
 
@@ -45,6 +47,7 @@ function canonicalChecksumBody(p: Omit<ArInvoicePayload, "chk">): string {
   return [
     p.v, p.id, p.companyName, p.customerName, p.category,
     p.vaultId, p.laneId, p.muxedAddress, p.assetCode, p.amountStr, p.dueDateIso, p.memo, p.network,
+    p.createdLedger, p.createdAtIso,
   ].join("|");
 }
 
@@ -68,7 +71,15 @@ function b64UrlDecodeUtf8(token: string): string | null {
   }
 }
 
-export function encodeInvoiceToken(draft: Omit<ArInvoicePayload, "v" | "chk">): string {
+export type ArInvoiceDraft = Omit<ArInvoicePayload, "v" | "chk" | "createdLedger" | "createdAtIso"> & {
+  createdLedger?: number;
+  createdAtIso?: string;
+};
+
+export function encodeInvoiceToken(draft: ArInvoiceDraft): string {
+  const createdLedger = typeof draft.createdLedger === "number" && Number.isInteger(draft.createdLedger) && draft.createdLedger >= 0
+    ? draft.createdLedger : 0;
+  const createdAtIso = typeof draft.createdAtIso === "string" ? sanitizeText(draft.createdAtIso, 40) : "2026-12-16T00:00:00Z";
   const clean: Omit<ArInvoicePayload, "chk"> = {
     v: 1,
     id: sanitizeText(draft.id, 40) || "INV-2026-001",
@@ -83,6 +94,8 @@ export function encodeInvoiceToken(draft: Omit<ArInvoicePayload, "v" | "chk">): 
     dueDateIso: ISO_RX.test(draft.dueDateIso.trim()) ? draft.dueDateIso.trim() : "2026-12-31",
     memo: sanitizeText(draft.memo, 96),
     network: draft.network === "mainnet" ? "mainnet" : "testnet",
+    createdLedger,
+    createdAtIso: createdAtIso || "2026-12-16T00:00:00Z",
   };
   if (!CONTRACT_RX.test(clean.vaultId)) throw new Error("Invalid Vault contract ID");
   if (!MUXED_RX.test(clean.muxedAddress)) throw new Error("Invalid CAP-84 W... deposit address");
@@ -104,10 +117,13 @@ export function decodeInvoiceToken(rawToken: string | null | undefined): { ok: t
 
   const p = parsed as Record<string, unknown>;
   if (p.v !== 1 || typeof p.chk !== "string" || !/^[0-9a-f]{8}$/.test(p.chk)) return { ok: false, error: "Invalid invoice version/checksum." };
-  const strFields = ["id", "companyName", "customerName", "category", "vaultId", "muxedAddress", "assetCode", "amountStr", "dueDateIso", "memo", "network"] as const;
+  const strFields = ["id", "companyName", "customerName", "category", "vaultId", "muxedAddress", "assetCode", "amountStr", "dueDateIso", "memo", "network", "createdAtIso"] as const;
   for (const f of strFields) if (typeof p[f] !== "string") return { ok: false, error: `Invalid invoice field: ${f}` };
   if (typeof p.laneId !== "number" || !Number.isInteger(p.laneId) || p.laneId < 1 || p.laneId > 1_000_000) {
     return { ok: false, error: "Invalid laneId" };
+  }
+  if (typeof p.createdLedger !== "number" || !Number.isInteger(p.createdLedger) || p.createdLedger < 0) {
+    return { ok: false, error: "Invalid createdLedger" };
   }
   if (!CONTRACT_RX.test(p.vaultId as string) || !MUXED_RX.test(p.muxedAddress as string)) {
     return { ok: false, error: "Invalid Stellar contract/muxed address." };
@@ -133,6 +149,8 @@ export function decodeInvoiceToken(rawToken: string | null | undefined): { ok: t
     dueDateIso: p.dueDateIso as string,
     memo: sanitizeText(p.memo as string, 96),
     network: p.network,
+    createdLedger: p.createdLedger as number,
+    createdAtIso: sanitizeText(p.createdAtIso as string, 40),
   };
   if (fnv1aHex(canonicalChecksumBody(candidate)) !== p.chk) {
     return { ok: false, error: "Invoice checksum mismatch — link was modified." };

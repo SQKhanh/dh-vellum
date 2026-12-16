@@ -177,7 +177,16 @@ export function TransfersPanel({
         <CrossBorderFxCard vault={vault} signers={signers} freighterAddr={freighterAddr} readOnlyInspect={readOnlyInspect} onRefresh={onRefresh} onToast={onToast} />
       </PanelErrorBoundary>
 
-      <AgentCliCard vault={vault} />
+      <AgentCliCard
+        vault={vault}
+        delegate103Secret={!readOnlyInspect && activeRole === "delegate" && signers ? (vault.lanes.find((l) => l.laneId === 103)?.delegate === signers.delegate1.publicKey ? signers.delegate1.secret : signers.delegate2.secret) : undefined}
+        freighterAddr={readOnlyInspect ? null : freighterAddr}
+        canCfoKill={isCfo && canWriteSandbox}
+        readOnlyInspect={readOnlyInspect}
+        onEmergencyKillLane103={() => signers && void runAction("kill-103", () => submitGovernAction({ vaultId: vault.vaultId, nonce: vault.govNonce, currentLedger: vault.ledger.sequence, cfoPq: signers.cfoPq, action: { type: "SetLaneFrozen", laneId: 103, frozen: true } }), "Emergency Frozen AI Compute Lane #103")}
+        onRefresh={onRefresh}
+        onToast={onToast}
+      />
     </div>
   );
 }

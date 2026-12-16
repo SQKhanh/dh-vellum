@@ -38,17 +38,21 @@ export async function checkArInvoiceSettlement(invoice: ArInvoicePayload): Promi
     const state = await loadVaultState(invoice.vaultId, { forceRefresh: true, network: invoice.network });
     const evMatch = state.recentEvents.find((e) =>
       e.kind === "Muxed Deposit" &&
-      (e.muxedAddress === invoice.muxedAddress || e.laneId === invoice.laneId) &&
+      e.muxedAddress === invoice.muxedAddress &&
+      e.ledger > invoice.createdLedger &&
       e.assetCode === invoice.assetCode &&
       e.amountStroops !== null &&
       BigInt(e.amountStroops) >= expectedStroops,
     );
     if (evMatch) return { paid: true, txHash: evMatch.txHash, ledger: evMatch.ledger };
-  } catch { /* fallback to Horizon operations below */ }
+  } catch { /* fallback below */ }
 
   const ops = await fetchHistoricalHorizonTxs(invoice.muxedAddress, invoice.network, 10);
+  const createdMs = Date.parse(invoice.createdAtIso);
   const hit = ops.find((o) =>
-    (o.to === invoice.muxedAddress || o.to === invoice.vaultId) &&
+    o.to === invoice.muxedAddress &&
+    o.ledger > invoice.createdLedger &&
+    (!Number.isFinite(createdMs) || Date.parse(o.createdAtIso) >= createdMs) &&
     o.assetCode === invoice.assetCode &&
     tokensToStroops(o.amount) >= expectedStroops,
   );

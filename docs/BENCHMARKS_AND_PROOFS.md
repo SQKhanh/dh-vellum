@@ -69,13 +69,13 @@ Measured directly against live Testnet V5 Showcase (`CBOY247RDDV4IFO4JY6SW2KDEN5
 
 ---
 
-## 5. End-to-End & Security Verification Gates (`V7 + Waves 1, 2, 3`)
+## 5. End-to-End & Security Verification Gates (`V7 + Waves 1–4`)
 
 | Gate | Command | Result |
 |---|---|---|
-| Anti-Slop Design & UI Audit | `node kill_ai_slop_scan.mjs src` | **`0` slop signals** across `114` source files |
-| TypeScript & Layer Firewall | `npx tsc --noEmit && npm run check:arch` | **0 TS errors**, **0 ESLint errors/warnings**, **0 depcruise violations** (`135` modules, `596` deps), **`100/100` non-test TS/TSX/MJS files `<= 300` LOC (max `274`)**, **`29/29` Rust files `<= 300` LOC** |
-| TypeScript Unit & Property Suite | `npm test` | **19 files, 223/223 passed** (incl. `fast-check` + `/pay` tamper codec + AP/Recurring idempotency + Reconciliation/QuickBooks/Xero + Fraud Shield + Attack-Path + SDEX + `<0.5ms` `x402`) |
+| Anti-Slop Design & UI Audit | `node kill_ai_slop_scan.mjs src` | **`0` slop signals** across `116` files under `src` |
+| TypeScript & Layer Firewall | `npx tsc --noEmit && npm run check:arch` | **0 TS errors**, **0 ESLint errors/warnings**, **0 depcruise violations** (`137` modules, `606` deps), **`102/102` non-test TS/TSX/MJS files `<= 300` LOC (max `281`, max `261` in `src/`)**, **`29/29` Rust files `<= 300` LOC** |
+| TypeScript Unit & Property Suite | `npm test` | **20 files, 225/225 passed** (incl. `fast-check` + `x402LiveStreamClient` 4-tab SDK & voucher stream + `/pay` `createdLedger` anti-false-positive + AP/Recurring idempotency + Reconciliation/QuickBooks/Xero + Fraud Shield + Attack-Path + SDEX + `<0.5ms` `x402`) |
 | Dependency Security | `npm audit --omit=dev` | **0 vulnerabilities** |
 | CLI Agent & Offline Recovery | `npm run agent:pay -- --dry-run` & `npm run verify:recovery -- --self-test --build-emergency-xdr --action UnfreezeLane --lane 103` | Live `LaneCfg #103` verified via `getLedgerEntries`; offline FIPS 204 `ML-DSA-65` recovery XDR verified |
-| Dual-Mode Playwright E2E | `npm run test:e2e` (`DEV` + `PROD` on port `3003`) | **DEV (`17.25s` sandbox) + PROD (`17.11s` sandbox) 100% pass**, `0` console/page errors, WCAG `>= 44px` tap targets & `0` overflow across **all 5 tabs + `/pay` + `/pay?i=TAMPERED` + `/receipt/[txHash]` + `/methodology` + `⌘K` + Org Wizard at `390×844`**, Dynamic Nonce CSP verified across `/`, `/pay`, `/receipt/...`, live 45s timelock countdown -> **`Execute Settlement`** settled on-chain! |
+| Dual-Mode Playwright E2E | `npm run test:e2e` (`DEV` + `PROD` on port `3003`) | **DEV (`19.78s` sandbox) + PROD (`17.68s` sandbox) 100% pass**, `0` console/page errors, WCAG `>= 44px` tap targets & `0` overflow across **all 5 tabs + `/pay` (`DUE 2026-12-31` anti-false-positive) + `/pay?i=TAMPERED` + `/receipt/[txHash]` + `/methodology` + `⌘K` + Org Wizard at `390×844`**, Dynamic Nonce CSP verified across `/`, `/pay`, `/receipt/...`, live `x402` L1->voucher `#1..3`->close stream & live 45s timelock countdown -> **`Execute Settlement`** settled on-chain! |

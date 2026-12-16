@@ -56,6 +56,9 @@ describe("invoicePortal stateless codec & tamper protection", () => {
 describe("apPayroll & recurring idempotency invariants", () => {
   it("sanitizes untrusted JSON bills/templates and prevents double-staging in same period", () => {
     expect(sanitizeApBills([{ id: "1", vendorAddress: "BAD", amountStr: "10" }])).toHaveLength(0);
+    // [LOW-1] Reject invalid dueDateIso formats safely back to ISO date
+    const [cleanDateBill] = sanitizeApBills([{ id: "1", vendorAddress: G_ADDR, amountStr: "10", dueDateIso: "<bad-date>" }]);
+    expect(cleanDateBill?.dueDateIso).toBe("2026-12-31");
     expect(sanitizeRecurringTemplates([{ id: "1", name: "x", rows: [{ to: G_ADDR, amountStr: "5" }] }])).toHaveLength(0);
 
     const v = makeMockVaultState({

@@ -176,6 +176,10 @@ async function runMode(isProd) {
     await page.locator("text=Pending Claimable Balances:").waitFor({ timeout: 15_000 });
     await page.locator("button:has-text('Probe Live HTTP 402 Challenge')").click();
     await page.locator("text=HTTP 402 | X-PAYMENT-402:").waitFor({ timeout: 15_000 });
+    await page.locator("button:has-text('Python')").click();
+    await page.locator("text=import requests").waitFor();
+    await page.locator("button:has-text('MCP Tool')").click();
+    await page.locator("text=vellum_x402_pay_compute").waitFor();
     if (isProd) await page.screenshot({ path: path.join(IMG_DIR, "transfers-queue.png"), fullPage: true });
 
     await page.locator("nav[aria-label='Workspace Tabs'] button:has-text('Close & Billing')").click();
@@ -198,6 +202,7 @@ async function runMode(isProd) {
     if (payHref) {
       await page.goto(`${BASE_URL}${payHref}`, { waitUntil: "networkidle" });
       await page.locator("text=Invoice INV-2026-042").waitFor();
+      await page.locator("text=DUE 2026-12-31").waitFor();
       await auditLayout(page, "Mobile-390x844-PayPortal");
     }
     await page.goto(`${BASE_URL}/pay?i=TAMPERED_BAD_TOKEN`, { waitUntil: "networkidle" });
@@ -247,6 +252,8 @@ async function runMode(isProd) {
     assert.equal(await page.locator("button:has-text('Create Disbursement Proposal')").isDisabled(), true);
     await page.locator("button:has-text('Execute Fast Path Transfer')").click();
     await page.locator("text=Fast Path payout confirmed").waitFor({ timeout: 45_000 });
+    await page.locator("button:has-text('Run Live Prepaid Voucher Stream')").click();
+    await page.locator("text=Voucher #3").waitFor({ timeout: 45_000 });
 
     // Wait for live 45s timelock auto-tick -> Execute Settlement -> verify confirmed on Stellar Testnet
     await page.locator("div[aria-label='Active Role Selector'] button:has-text('CFO Governance')").click();

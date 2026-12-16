@@ -32,3 +32,14 @@ Soroban persistent ledger entries expire if unextended. Vellum exposes exact TTL
 - **Valuation Floor & `#18` Peg Corridor:** `VellumVault` takes the conservative lower price across Reflector DEX/CEX and RedStone feeds, capping USDC collateral against `[min_usdc_micro, max_usdc_micro]` (default `$0.985 .. $1.015`). Deviations above `max_deviation_bps` trigger `RESILIENT_HAIRCUT`; oracle halts freeze fast-path payouts fail-closed.
 - **Crypto-Agile Quorum:** Passkey WebAuthn P-256 (`cap <= pq_only_usd_cents`), hardware Ed25519 cosigner (Freighter), and FIPS-204 **ML-DSA-65** root signatures coexist per threshold weight. Rotating the root ML-DSA-65 digest updates 32-byte key hash storage without migrating funds.
 - **x402 Micro-Settlement Channel:** Lane #103 HTTP `402` machine compute vouchers verify canonical `VellumPay` signatures + ledger replay windows in memory/Redis in `<1ms` before optional on-chain settlement.
+
+---
+
+## 5. Pluggable `StorageAdapter` & Enterprise Extension Architecture (`Wave 4`)
+Zero external databases are required for local or Vercel edge operation; all client persistence runs strictly behind `StorageAdapter` (`src/domain/storageAdapter.ts`):
+- **Unified Stores:** `VaultRegistryService` (`vellum:vaults:v1`), `ApStoreService` (`vellum:ar:v1`, `vellum:ap:v1`, `vellum:rec:v1`), and `VendorTag` profiles (`treasuryAnalytics.ts`) share strict JSON sanitization & prototype-pollution defenses.
+- **Production Scaling Drop-Ins:**
+  - **Postgres / Multi-Region Store:** Implement `StorageAdapter` (or async service adapter) backed by PostgreSQL + Row-Level Security per organization `vaultId`, reusing all Layer 1 sanitization schemas unmodified.
+  - **Upstash Redis / Shared x402 Channel Registry:** Swap the in-memory `channels` / `redeemed` `Map` inside `x402Verifier.ts` for Redis atomic Lua/WATCH commands (`HSETNX` + monotonic `lastNonce`) for multi-instance Serverless concurrency.
+  - **Channel-Account Relayer Pool & TTL Keeper:** Dedicate rotated Testnet/Mainnet channel fee-payer accounts in `serverSponsor.ts` (`getSandboxSponsor`) and trigger permissionless `bump_ttl(lane_ids, disb_ids)` via cron when any key drops below `14d`.
+  - **CI/CD & External Audit Gates:** Every commit enforces `kill-ai-slop` (`0`), `tsc --noEmit` (`0`), `depcruise` (`0` cycles), `<= 300 LOC/file`, `cargo clippy -- -D warnings`, `223+` Vitest (`fast-check`), `35` Rust (`proptest 1000`), `npm audit --omit=dev` (`0`), Dynamic Nonce CSP, and Dual-Mode Playwright (`DEV` + `PROD`).

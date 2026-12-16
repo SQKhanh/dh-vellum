@@ -56,10 +56,20 @@ describe("apStoreService & receiptService", () => {
     const tok = encodeInvoiceToken({
       id: "INV-MATCH", companyName: "Labs", customerName: "Client", category: "SaaS",
       vaultId: V_ID, laneId: 101, muxedAddress: W_ADDR, assetCode: "XLM",
-      amountStr: "10", dueDateIso: "2026-12-31", memo: "M", network: "testnet",
+      amountStr: "10", dueDateIso: "2026-12-31", memo: "M", network: "testnet", createdLedger: 850,
     });
     const inv = decodeInvoiceToken(tok);
     if (!inv.ok) throw new Error("decode failed");
+
+    // [MEDIUM-1] Older ledger deposit (800 <= createdLedger 850) must NOT falsely settle new invoice
+    vi.spyOn(vaultReader, "loadVaultState").mockResolvedValueOnce(makeMockVaultState({
+      recentEvents: [{
+        id: "ev-old", ledger: 800, txHash, kind: "Muxed Deposit", laneId: 101,
+        muxedAddress: W_ADDR, assetCode: "XLM", amountStroops: "100000000", detail: "Old Deposit",
+      }],
+    }));
+    const notPaid = await checkArInvoiceSettlement(inv.invoice);
+    expect(notPaid.paid).toBe(false);
 
     vi.spyOn(vaultReader, "loadVaultState").mockResolvedValueOnce(makeMockVaultState({
       recentEvents: [{

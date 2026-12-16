@@ -59,6 +59,7 @@ export interface RichVendorProfile {
 const VALID_GL = new Set<GlAccountCode>(["6100", "6200", "6300", "6400", "6500"]);
 const G_RX = /^G[A-Z2-7]{55}$/;
 const SHA_RX = /^[0-9a-fA-F]{64}$/;
+const ISO_RX = /^\d{4}-\d{2}-\d{2}$/;
 
 export const toGlCode = (raw: unknown): GlAccountCode =>
   typeof raw === "string" && VALID_GL.has(raw as GlAccountCode) ? (raw as GlAccountCode) : "6200";
@@ -80,7 +81,7 @@ export function sanitizeApBills(raw: unknown): ApBillItem[] {
       laneId: typeof r.laneId === "number" && Number.isInteger(r.laneId) ? r.laneId : 101,
       assetCode: r.assetCode === "USDC" ? "USDC" : "XLM",
       amountStr: r.amountStr,
-      dueDateIso: typeof r.dueDateIso === "string" ? r.dueDateIso.slice(0, 10) : "2026-12-31",
+      dueDateIso: typeof r.dueDateIso === "string" && ISO_RX.test(r.dueDateIso.trim()) ? r.dueDateIso.trim() : "2026-12-31",
       memo: typeof r.memo === "string" ? r.memo.slice(0, 96) : "",
       attachmentSha256: typeof r.attachmentSha256 === "string" && SHA_RX.test(r.attachmentSha256) ? r.attachmentSha256 : undefined,
       status: r.status === "Staged" || r.status === "Settled" ? r.status : "Draft",
