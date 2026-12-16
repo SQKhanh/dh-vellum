@@ -37,7 +37,7 @@ export const VELLUM_ERROR_LABELS: Record<number, string> = {
   31: "Cooling period still active — please wait for ledger close past timelock",
   32: "Exceeds P-256 threshold — CFO ML-DSA-65 approval required",
   33: "Proposal validity window expired",
-  34: "Role conflict: Proposer and Auditor addresses must be distinct",
+  34: "Role conflict: Proposer/Auditor cannot share an operational delegate address",
 };
 
 export function errorLabel(code: number): string {
@@ -45,7 +45,7 @@ export function errorLabel(code: number): string {
 }
 
 export function formatContractErrorMessage(raw: string): string {
-  const m = raw.match(/Error\(Contract,\s*#(\d+)\)/);
+  const m = raw.match(/(?:Error\(Contract,\s*#|Contract rejected execution \(#)(\d+)\)?/);
   if (m) {
     return errorLabel(Number(m[1]));
   }
@@ -57,6 +57,15 @@ export function stroopsToUsdCentsCeil(amountStroops: bigint, priceMicro: bigint)
   const num = amountStroops * priceMicro;
   const cents = (num + STROOPS_MICRO_TO_CENTS_DIV - 1n) / STROOPS_MICRO_TO_CENTS_DIV;
   return Number(cents);
+}
+
+export function parsePositiveUsd(raw: string): number | null {
+  const clean = raw.trim();
+  if (!/^\d{1,7}(\.\d{1,2})?$/.test(clean)) return null;
+  const num = Number(clean);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  const cents = Math.round(num * 100);
+  return Number.isSafeInteger(cents) && cents > 0 ? num : null;
 }
 
 export function isValidPositiveDecimal(raw: string): boolean {
@@ -120,7 +129,10 @@ export function evaluatePreFlight(params: {
     globalFrozen,
   } = params;
 
-  const usdCents = stroopsToUsdCentsCeil(amountStroops, BigInt(Math.max(oraclePriceMicro, 1)));
+  const usdCents =
+    oraclePriceMicro > 0
+      ? stroopsToUsdCentsCeil(amountStroops, BigInt(oraclePriceMicro))
+      : 0;
   const projectedDailyUsdCents = lane.dailySpentUsdCents + usdCents;
   const dailyUtilizationPct =
     lane.dailyCapUsdCents > 0
@@ -132,6 +144,17 @@ export function evaluatePreFlight(params: {
     "Soroban Auth Guard: tracked asset contracts & contract creation blocked",
     "Conservative Valuation: ceiling USD rounding prevents split-transfer bypass",
   ];
+
+  if (oraclePriceMicro <= 0) {
+    return {
+      usdCents: 0,
+      projectedDailyUsdCents,
+      dailyUtilizationPct,
+      route: "BLOCKED",
+      blockReason: "Treasury oracle price unavailable — transfers paused until verified",
+      firewallGuarantees,
+    };
+  }
 
   if (globalFrozen) {
     return {

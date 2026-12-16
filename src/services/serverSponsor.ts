@@ -1,6 +1,7 @@
 import {
   Keypair,
   Operation,
+  StrKey,
   Transaction,
   TransactionBuilder,
   rpc,
@@ -95,6 +96,14 @@ export async function prepareTxWithSponsor(
 }> {
   const server = getRpcServer();
   const sponsor = await getSandboxSponsor(20);
+  if (sourcePublicKey !== undefined) {
+    if (!StrKey.isValidEd25519PublicKey(sourcePublicKey)) {
+      throw new HttpGuardError(400, "Invalid sourcePublicKey parameter");
+    }
+    if (sourcePublicKey === sponsor.publicKey()) {
+      throw new HttpGuardError(403, "Source public key cannot match sponsor");
+    }
+  }
   const feeAccount = sourcePublicKey || sponsor.publicKey();
   const [acct, latest] = await Promise.all([
     server.getAccount(feeAccount),

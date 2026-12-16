@@ -88,3 +88,12 @@ pub struct GovExecuted {
     pub nonce: u64,
     pub action_code: u32,
 }
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProposalCancelled {
+    #[topic]
+    pub proposal_id: u64,
+    #[topic]
+    pub lane_id: u64,
+}

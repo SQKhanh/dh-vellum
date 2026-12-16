@@ -11,10 +11,21 @@ export class HttpGuardError extends Error {
 
 const rateBuckets = new Map<string, number[]>();
 
-export function extractClientIp(req: Request): string {
+export function extractTrustedClientIp(req: Request): string {
+  const vercelIp = req.headers.get("x-vercel-forwarded-for");
+  if (vercelIp) {
+    return vercelIp.split(",")[0].trim() || "vercel-unknown";
+  }
+  const realIp = req.headers.get("x-real-ip")?.trim();
+  if (realIp) return realIp;
+
   const fwd = req.headers.get("x-forwarded-for");
-  if (fwd) return fwd.split(",")[0].trim() || "unknown";
-  return req.headers.get("x-real-ip")?.trim() || "local";
+  if (fwd) {
+    // Use rightmost proxy-appended IP rather than spoofable leftmost client header.
+    const parts = fwd.split(",").map((p) => p.trim()).filter(Boolean);
+    if (parts.length > 0) return parts[parts.length - 1];
+  }
+  return "local";
 }
 
 export async function readBoundedJsonBody<T>(
@@ -39,40 +50,61 @@ export async function readBoundedJsonBody<T>(
   if (contentLen > maxBytes) {
     throw new HttpGuardError(413, "Request payload exceeds 64 KB limit");
   }
-  const text = await req.text();
-  if (Buffer.byteLength(text, "utf8") > maxBytes) {
-    throw new HttpGuardError(413, "Request payload exceeds 64 KB limit");
+
+  const reader = req.body?.getReader();
+  if (!reader) {
+    throw new HttpGuardError(400, "Empty request body");
   }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {});
+      throw new HttpGuardError(413, "Request payload exceeds 64 KB limit");
+    }
+    chunks.push(value);
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    merged.set(c, offset);
+    offset += c.byteLength;
+  }
+  const text = new TextDecoder().decode(merged);
   try {
     return {
       body: JSON.parse(text) as T,
-      clientIp: extractClientIp(req),
+      clientIp: extractTrustedClientIp(req),
     };
   } catch {
     throw new HttpGuardError(400, "Malformed JSON payload");
   }
 }
 
-export function enforceRateLimit(
-  bucket: string,
-  ip: string,
-  maxRequests: number,
-  windowMs: number,
-): void {
-  const now = Date.now();
-  const key = `${bucket}:${ip}`;
+function checkWindow(key: string, maxRequests: number, windowMs: number, now: number): void {
   const recent = (rateBuckets.get(key) ?? []).filter((ts) => now - ts < windowMs);
   if (recent.length >= maxRequests) {
     const oldest = recent[0] ?? now;
     const retryAfter = Math.max(1, Math.ceil((windowMs - (now - oldest)) / 1000));
-    throw new HttpGuardError(
-      429,
-      `Rate limit exceeded. Retry in ${retryAfter}s.`,
-      retryAfter,
-    );
+    throw new HttpGuardError(429, `Rate limit exceeded. Retry in ${retryAfter}s.`, retryAfter);
   }
   recent.push(now);
   rateBuckets.set(key, recent);
+}
+
+export function enforceRateLimit(
+  bucket: string,
+  ip: string,
+  perIpMax: number,
+  windowMs: number,
+  globalMax = perIpMax * 4,
+): void {
+  const now = Date.now();
+  checkWindow(`${bucket}:global`, globalMax, windowMs, now);
+  checkWindow(`${bucket}:${ip}`, perIpMax, windowMs, now);
 
   if (rateBuckets.size > 1_000) {
     for (const [k, list] of rateBuckets.entries()) {

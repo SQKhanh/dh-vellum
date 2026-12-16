@@ -32,8 +32,9 @@ pub fn create_proposal(
     if *asset != sys_cfg.xlm_sac && *asset != sys_cfg.usdc_sac {
         return Err(VellumError::UnsupportedAsset);
     }
-    if !storage::has_lane(env, lane_id) {
-        return Err(VellumError::LaneNotFound);
+    let lane = storage::get_lane_cfg(env, lane_id)?;
+    if lane.frozen {
+        return Err(VellumError::LaneFrozen);
     }
     let lane_bal = storage::get_lane_balance(env, lane_id, asset);
     if lane_bal < amount {
@@ -66,6 +67,7 @@ pub fn create_proposal(
         executable_after_ts: 0,
         expires_at_ts,
         status: STATUS_PENDING,
+        approval_kind: 0,
     };
     storage::set_proposal(env, &prop);
 
@@ -95,6 +97,10 @@ pub fn approve_proposal(
     if prop.status != STATUS_PENDING {
         return Err(VellumError::InvalidProposalState);
     }
+    let lane = storage::get_lane_cfg(env, prop.lane_id)?;
+    if lane.frozen {
+        return Err(VellumError::LaneFrozen);
+    }
     let now_s = env.ledger().timestamp();
     if now_s > prop.expires_at_ts {
         return Err(VellumError::ProposalExpired);
@@ -122,6 +128,7 @@ pub fn approve_proposal(
     prop.status = STATUS_APPROVED;
     prop.executable_after_ts = exec_after;
     prop.expires_at_ts = exec_deadline;
+    prop.approval_kind = auth_kind;
     storage::set_proposal(env, &prop);
 
     let approval = ApprovalRecord {

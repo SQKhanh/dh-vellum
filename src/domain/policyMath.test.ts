@@ -6,6 +6,8 @@ import {
 import { explorerContractUrl } from "./links";
 import {
   evaluatePreFlight,
+  formatContractErrorMessage,
+  parsePositiveUsd,
   stroopsToUsdCentsCeil,
   tokensToStroops,
 } from "./policyMath";
@@ -158,10 +160,38 @@ describe("policyMath", () => {
     } satisfies VaultState;
 
     const csv = buildAuditPackCsv(fakeVault);
+    expect(csv).toContain("BalanceUsd,DailySpentUsd");
+    expect(csv).toContain("$60.00");
+    expect(csv).toContain("$5.00");
     expect(csv).toContain("\"' =CMD()\"");
     expect(explorerContractUrl("GA6XWW72F")).toBe("https://stellar.expert/explorer/testnet/account/GA6XWW72F");
     expect(explorerContractUrl("WAUHMHW2Y2VKRONHXCESLQ7VW26T425CQSLOZQNHJ2YSKQSN3XIFOAAAAAAAAAAAMX4ZA")).toMatch(
       /^https:\/\/stellar\.expert\/explorer\/testnet\/contract\/CAUHM/,
     );
+  });
+
+  it("translates both raw and scrubbed contract errors, validates USD inputs, and blocks stale oracle", () => {
+    expect(formatContractErrorMessage("HostError: Error(Contract, #31)")).toContain("Cooling period");
+    expect(formatContractErrorMessage("Contract rejected execution (#31)")).toContain("Cooling period");
+    expect(formatContractErrorMessage("Contract rejected execution (#34)")).toContain("Role conflict");
+
+    expect(parsePositiveUsd("25.50")).toBe(25.5);
+    expect(parsePositiveUsd("Infinity")).toBeNull();
+    expect(parsePositiveUsd("0x100")).toBeNull();
+    expect(parsePositiveUsd("-5")).toBeNull();
+    expect(parsePositiveUsd("0")).toBeNull();
+
+    const stale = evaluatePreFlight({
+      lane: sampleLane,
+      amountStroops: tokensToStroops("50"),
+      assetBalanceStroops: tokensToStroops("500"),
+      recipient: "GBALLOW111",
+      oraclePriceMicro: 0,
+      pqOnlyUsdCents: 10_000,
+      timelockSecs: 45,
+      globalFrozen: false,
+    });
+    expect(stale.route).toBe("BLOCKED");
+    expect(stale.blockReason).toContain("oracle price unavailable");
   });
 });

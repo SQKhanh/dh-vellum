@@ -91,4 +91,8 @@ fn test_factory_deploys_isolated_vellum_vault_wasm() {
     assert_eq!(factory.get_vault_count(), 2);
     assert_eq!(factory.get_vault_at(&0), v1);
     assert_eq!(factory.get_vault_at(&1), v2);
+    assert!(factory.is_vault(&v1));
+    assert!(factory.is_vault(&v2));
+    assert!(!factory.is_vault(&Address::generate(&env)));
+    factory.bump_factory_ttl(&Some(v1));
 }

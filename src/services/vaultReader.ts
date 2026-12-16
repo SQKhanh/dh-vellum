@@ -240,7 +240,14 @@ export async function loadVaultState(
         executableAfterTs: toNum(p.executable_after_ts),
         expiresAtTs: toNum(p.expires_at_ts),
         status: mapStatus(toNum(p.status)),
-        approvalKind: null,
+        approvalKind:
+          toNum(p.approval_kind) === 1
+            ? "ML-DSA-65"
+            : toNum(p.approval_kind) === 2
+              ? "Sandbox P-256"
+              : toNum(p.approval_kind) === 3
+                ? "WebAuthn P-256"
+                : null,
       };
     });
 

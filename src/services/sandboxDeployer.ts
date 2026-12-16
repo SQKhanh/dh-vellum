@@ -61,6 +61,10 @@ function assertValidInput(body: DeploySandboxInput): void {
   if (body.proposerPublicKey === body.auditorPublicKey) {
     throw new HttpGuardError(400, "Proposer and Auditor public keys must be distinct");
   }
+  const delegates = new Set([body.delegate1PublicKey, body.delegate2PublicKey]);
+  if (delegates.has(body.proposerPublicKey) || delegates.has(body.auditorPublicKey)) {
+    throw new HttpGuardError(400, "Operational delegates must be distinct from Proposer and Auditor");
+  }
 }
 
 export async function deployIsolatedSandboxServer(body: DeploySandboxInput): Promise<{

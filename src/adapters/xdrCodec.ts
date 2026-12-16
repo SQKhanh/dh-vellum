@@ -91,6 +91,8 @@ export function govActionToScVal(
     | { type: "SetGlobalFreeze"; frozen: boolean }
     | { type: "SetOracleCfg"; cfg: OracleCfgInput }
     | { type: "SetTimelockPolicy"; timelockSecs: number; pqOnlyUsdCents: number }
+    | { type: "SetProposer"; proposer: string }
+    | { type: "SetAuditor"; auditor: string }
     | { type: "RotateCfoPqHash"; hash: Uint8Array }
     | { type: "SetCfoPasskey"; pk: Uint8Array | null }
     | { type: "ReconcileDeposit"; laneId: number; asset: string; amount: bigint }
@@ -142,6 +144,16 @@ export function govActionToScVal(
         xdr.ScVal.scvSymbol("SetTimelockPolicy"),
         nativeToScVal(BigInt(kind.timelockSecs), { type: "u64" }),
         nativeToScVal(BigInt(kind.pqOnlyUsdCents), { type: "i128" }),
+      ]);
+    case "SetProposer":
+      return xdr.ScVal.scvVec([
+        xdr.ScVal.scvSymbol("SetProposer"),
+        new Address(kind.proposer).toScVal(),
+      ]);
+    case "SetAuditor":
+      return xdr.ScVal.scvVec([
+        xdr.ScVal.scvSymbol("SetAuditor"),
+        new Address(kind.auditor).toScVal(),
       ]);
     case "RotateCfoPqHash":
       return xdr.ScVal.scvVec([

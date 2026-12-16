@@ -105,10 +105,15 @@ impl VaultFactory {
             .unwrap_or(0);
         let next_count = count.checked_add(1).ok_or(FactoryError::MathOverflow)?;
         let key = DataKey::VaultAt(count);
+        let reg_key = DataKey::RegisteredVault(vault.clone());
         env.storage().persistent().set(&key, &vault);
+        env.storage().persistent().set(&reg_key, &true);
         env.storage()
             .persistent()
             .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND);
+        env.storage()
+            .persistent()
+            .extend_ttl(&reg_key, TTL_THRESHOLD, TTL_EXTEND);
         env.storage()
             .instance()
             .set(&DataKey::VaultCount, &next_count);
@@ -160,6 +165,26 @@ impl VaultFactory {
             .persistent()
             .get(&DataKey::VaultAt(index))
             .ok_or(FactoryError::IndexOutOfBounds)
+    }
+
+    pub fn is_vault(env: Env, addr: Address) -> bool {
+        env.storage()
+            .persistent()
+            .has(&DataKey::RegisteredVault(addr))
+    }
+
+    pub fn bump_factory_ttl(env: Env, vault: Option<Address>) {
+        env.storage()
+            .instance()
+            .extend_ttl(TTL_THRESHOLD, TTL_EXTEND);
+        if let Some(v) = vault {
+            let reg_key = DataKey::RegisteredVault(v);
+            if env.storage().persistent().has(&reg_key) {
+                env.storage()
+                    .persistent()
+                    .extend_ttl(&reg_key, TTL_THRESHOLD, TTL_EXTEND);
+            }
+        }
     }
 }
 

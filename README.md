@@ -18,21 +18,21 @@ Judges and operators can inspect the live pre-seeded **Reference Showcase Vault*
 
 | Component | Identifier | Stellar Expert Link |
 |---|---|---|
-| **`VellumVault` WASM Hash** | `1d528f8b6deff3a9e4cdb303d775d35f01661e7d172690a179588f883d60cd04` | [Upload TX](https://stellar.expert/explorer/testnet/tx/a82c7938f5cda0e95a32ceb8d17622ed43b4998ba13b0a39ea4e3d58578917cf) |
-| **`VaultFactory` Contract** | `CC4WO47BZ4AZ53DG2LFADKIM22AL4K43QPXXQUHIHTMEUK4Y65LC6RWA` | [Contract](https://stellar.expert/explorer/testnet/contract/CC4WO47BZ4AZ53DG2LFADKIM22AL4K43QPXXQUHIHTMEUK4Y65LC6RWA) |
-| **Showcase `VellumVault`** | `CCFMCQ72XIYWYPITEIM6VAKF7BSMTCKNWI4HWC72ZMSZT5UKRFFYWDPG` | [Contract](https://stellar.expert/explorer/testnet/contract/CCFMCQ72XIYWYPITEIM6VAKF7BSMTCKNWI4HWC72ZMSZT5UKRFFYWDPG) |
+| **`VellumVault` WASM Hash** | `3fc7ae4397c366d99cbe97b767929dbd9df8506fa0da0b1c93929a54ae0ae69b` | [Upload TX](https://stellar.expert/explorer/testnet/tx/8607a3a81d4fe58e47da3bcc40b1f0431b2b7e452b7fcbfc2204ada2e67aec60) |
+| **`VaultFactory` Contract** | `CBBE5UVJBPUFHFIEBNCVQDZLTDSXEN4H3EFZCL77D72TCNYPWSPJYLIZ` | [Contract](https://stellar.expert/explorer/testnet/contract/CBBE5UVJBPUFHFIEBNCVQDZLTDSXEN4H3EFZCL77D72TCNYPWSPJYLIZ) |
+| **Showcase `VellumVault`** | `CBNGLWVGSYA3TZGTAAQHR2ZIRGV24H4SGF7IF4F472DR6YKZONGAUHOY` | [Contract](https://stellar.expert/explorer/testnet/contract/CBNGLWVGSYA3TZGTAAQHR2ZIRGV24H4SGF7IF4F472DR6YKZONGAUHOY) |
 | **Reflector CEX Oracle** | `CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63` | [Contract](https://stellar.expert/explorer/testnet/contract/CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63) |
 | **RedStone Adapter** | `CBIHT4HVRIT5OMVLSXZ44J2ZAXYBDDGOSCN3LTN2DOC6SWHDS5IP6BK3` | [Contract](https://stellar.expert/explorer/testnet/contract/CBIHT4HVRIT5OMVLSXZ44J2ZAXYBDDGOSCN3LTN2DOC6SWHDS5IP6BK3) |
 | **Chainlink Testnet Proxy** | `CBUF6IADAWPWIDWRTHJNINKXHG2UTIQ6TU2F2HRAXWAI7OT3KJPKK6O4` | [Contract](https://stellar.expert/explorer/testnet/contract/CBUF6IADAWPWIDWRTHJNINKXHG2UTIQ6TU2F2HRAXWAI7OT3KJPKK6O4) |
 
 ### Verified Showcase On-Chain Transactions
 
-- **Deploy `VaultFactory` & Showcase `VellumVault`:** [`d83246cb...`](https://stellar.expert/explorer/testnet/tx/d83246cb299683b4b0223a961c7de9a76fe4187dcc7bbe4f95738d048377f657) | [`97a0cc8b...`](https://stellar.expert/explorer/testnet/tx/97a0cc8be775a3a9d206a3b3c03b75658f652647d147b611369530fa67834ce7)
-- **CAP-84 `W...` Deposits (`#101 Engineering`, `#102 Operations`, `#103 AI Compute`):** [`8edd970e...`](https://stellar.expert/explorer/testnet/tx/8edd970e06333f116dfa6f0e1b04dc3a1299162960f748ddc0a90f98e927a893) | [`58d7adea...`](https://stellar.expert/explorer/testnet/tx/58d7adea1696c1e8adb2c57836593ddb77d57dcf1d428d51932c33cdb34f4816) | [`0fd292df...`](https://stellar.expert/explorer/testnet/tx/0fd292df17e07bf93adb76b18230af73f83e75d3607f1e1b87f113124b43ff9d)
-- **Delegate Automated Policy Transfer (`40 XLM`, Dual-Oracle `DUAL_OK`):** [`b5d5831a...`](https://stellar.expert/explorer/testnet/tx/b5d5831ac968e892f50088714d6b11bf7a7adfc25f42ceebcfb213f444548f9b)
-- **Locked Auto-Trip Circuit Breaker (`#103`, code `#10` -> Auto-Frozen) + CFO ML-DSA-65 Unfreeze (`govern`):** [`c99aeed9...`](https://stellar.expert/explorer/testnet/tx/c99aeed9f692918ad4b23217a8a6c7c1b57f3f2103058168404a6e33c5cbfdbd) | [`c39839e9...`](https://stellar.expert/explorer/testnet/tx/c39839e94cf9211e34611fb62a481f6fea47feec1b1701d987e28b75e6a2371c)
-- **Proposal `#0` Created -> CFO ML-DSA-65 Approved -> Executed after 45s Timelock:** [`propose0`](https://stellar.expert/explorer/testnet/tx/a18709512f0ec0b5f6423743ad3d7c6ba82bd503b2fdb3b191c9fdeb6d9dc1a1) | [`approvePq0`](https://stellar.expert/explorer/testnet/tx/1c1863f56965abe6e2927baec7a44de7f36c0fe72a70f0dc563f3b712bf9172a) | [`execute0`](https://stellar.expert/explorer/testnet/tx/7a7aba412302f0f435d5b475e1808ee762db3c342e0a4646421fc291d05c4270)
-- **Pending Proposal `#1` (`950 XLM > $100` Requiring ML-DSA-65):** [`31d60b69...`](https://stellar.expert/explorer/testnet/tx/31d60b696cd0175b52f257d164a38a1b12ffdc5a5d07cce0b3a139c8b0d4dc1a)
+- **Deploy `VaultFactory` & Showcase `VellumVault`:** [`5855bb0a...`](https://stellar.expert/explorer/testnet/tx/5855bb0a5b87ba44806e387f21848777bb806e46a1db549be966fbafd2fa549d) | [`76485e8b...`](https://stellar.expert/explorer/testnet/tx/76485e8b3f0248b3406b15ca257ad03bab54c6ebabf3acc87eb62c528dc3f1a8)
+- **CAP-84 `W...` Deposits (`#101 Engineering`, `#102 Operations`, `#103 AI Compute`):** [`760d4696...`](https://stellar.expert/explorer/testnet/tx/760d46965f76f61edd09a7f7d5a8aa18fc9d2a388bcd4ec54fb7c8e72030c9df) | [`16a02ff3...`](https://stellar.expert/explorer/testnet/tx/16a02ff3d446ce1f54b2b6fc06d3e395a8bd2706f8da724852a857e92bef817a) | [`a1d150b3...`](https://stellar.expert/explorer/testnet/tx/a1d150b335c807332fe9ba795cb264c88eed4c40734c647821c4306e6544b4db)
+- **Delegate Automated Policy Transfer (`40 XLM`, Dual-Oracle `DUAL_OK`):** [`e23d46dd...`](https://stellar.expert/explorer/testnet/tx/e23d46dd65989ddf1d175858cc16847964bde568bfbfdf72a540cb45ba744060)
+- **Locked Auto-Trip Circuit Breaker (`#103`, code `#10` -> Auto-Frozen) + CFO ML-DSA-65 Unfreeze (`govern`):** [`77ef4b8c...`](https://stellar.expert/explorer/testnet/tx/77ef4b8ca1746309e9a6571ddefecd2c00c234d7896667da4507a2712ec77816) | [`c65f631e...`](https://stellar.expert/explorer/testnet/tx/c65f631e3fc216f82fd538e2010cc97685c7ab247debfe7807c8accb6ec056ea)
+- **Proposal `#0` Created -> CFO ML-DSA-65 Approved -> Executed after 45s Timelock:** [`propose0`](https://stellar.expert/explorer/testnet/tx/bba8e87ba22b1ca0d6f65e6547d9d85c2467ae189e8d096909d78edc84aede5d) | [`approvePq0`](https://stellar.expert/explorer/testnet/tx/7013fbcfe3c8e4a0f92b9643eed4d2e20319ba5b609b455afbf1b65214b181c0) | [`execute0`](https://stellar.expert/explorer/testnet/tx/6a5b5a822d9d83d46f9c36af420157f6af301763681d224c6ee8907149a63bcd)
+- **Pending Proposal `#1` (`950 XLM > $100` Requiring ML-DSA-65):** [`c14b8120...`](https://stellar.expert/explorer/testnet/tx/c14b8120c92b17ac4acb6bd8773a2867b08af3a45e8daf86956408a4f051482f)
 
 ---
 
@@ -66,12 +66,12 @@ flowchart LR
 
 1. **Compartment Solvency & CAP-71 Firewall (`__check_auth`):**  
    `sum(lane_bal[lane, asset]) + unallocated[asset] == sac.balance(vault)`. Both `AuthProof::Delegated` and `AuthProof::MlDsa65` reject `global_frozen` execution and block external calls targeting tracked SAC contracts, `self`, or contract creation.
-2. **Locked Delegate Circuit Breaker & Timelock Hardening (`proposals.rs`, `fast_path.rs`):**  
-   Caller-controlled trip suppression is eliminated (`should_trip = lane.auto_trip`); proposals validate lane balance at creation, re-price oracle thresholds at approval (`max(created_usd, live_usd)`), re-verify oracle health & USDC peg before disbursement, and enforce strict expiry deadlines (`ProposalExpired`).
+2. **CAP-51 WebAuthn + Role Segregation + Locked Breaker (`webauthn.rs`, `gov.rs`, `proposals.rs`):**  
+   Supports native browser WebAuthn hardware passkeys (verifying authenticatorData `UP` flag, `webauthn.get` `clientDataJSON`, exact base64url SHA-256 challenge, and Low-S `secp256r1_verify`) alongside **Sandbox P-256** and **FIPS 204 ML-DSA-65** (persisting `approval_kind` on proposals). Enforces strict role disjointness (`proposer` & `auditor` cannot match any `delegate`), blocks frozen-lane proposal creation/approval, eliminates caller trip suppression (`should_trip = lane.auto_trip`), and verifies live oracle health prior to settlement.
 3. **Post-Quantum Key Storage Optimization (`ml_dsa_65_verify`):**  
    Persistent storage saves only the **32-byte SHA-256 digest** of the CFO FIPS 204 public key (**98.3% persistent rent reduction** vs raw **1,952-byte** storage).
-4. **Sponsor Relay Firewall & Low-S P-256:**  
-   `/api/testnet/relay` rejects cross-origin browser requests (`403`), `FeeBumpTransaction` envelopes, WASM uploads, direct SAC transfers, sponsor `sourceAccount` authorizations, and non-factory contracts. Client `secp256r1` ECDSA signatures enforce canonical Low-S (`s <= N/2`) verification across `100%` of signatures, labeled transparently as **Sandbox P-256** (non-hardware).
+4. **Sponsor Relay Firewall, O(1) Factory Verification & Strict Nonce CSP:**  
+   `middleware.ts` enforces dynamic per-request cryptographic nonces (`script-src 'self' 'nonce-...' 'strict-dynamic'`, zero `'unsafe-inline'` in production). `/api/testnet/relay` rejects cross-origin requests (`403`), enforces streaming `<= 64 KB` body bounds (`413`) + proxy-hardened global IP-rotation rate limits (`429`), verifies target vaults in **O(1)** via `VaultFactory.is_vault`, and blocks `FeeBumpTransaction` envelopes, WASM uploads, direct SAC transfers, or sponsor authorizations.
 
 ---
 

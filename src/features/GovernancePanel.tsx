@@ -11,6 +11,7 @@ import {
   type SandboxSignerSet,
 } from "@/services/txBuilder";
 import { AuditTrailCard } from "./AuditTrailCard";
+import { GovernanceRoleControls } from "./GovernanceRoleControls";
 import { AddressLink, StatusLabel } from "./shared/StatusHelpers";
 
 export function GovernancePanel({
@@ -181,18 +182,44 @@ export function GovernancePanel({
               Switch Active Role to <strong>CFO Approver</strong> to execute root governance updates.
             </p>
           )}
+          <GovernanceRoleControls
+            vault={vault}
+            canGov={canGov}
+            busy={busy}
+            signers={signers}
+            onRunGov={runGov}
+            onError={onError}
+          />
         </section>
 
         <section className="surface-panel min-w-0 space-y-3 p-5 lg:col-span-6">
-          <h2 className="text-xl font-semibold">Dual-Oracle Circuit Breaker & TTL Watchdog</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xl font-semibold">Dual-Oracle Circuit Breaker &amp; TTL Watchdog</h2>
+            <StatusLabel
+              tone={
+                vault.xlmOracle.mode === "DUAL_OK"
+                  ? "ok"
+                  : vault.xlmOracle.mode === "RESILIENT_HAIRCUT"
+                    ? "warn"
+                    : "danger"
+              }
+              text={
+                vault.xlmOracle.mode === "DUAL_OK"
+                  ? "Dual-Oracle Verified"
+                  : vault.xlmOracle.mode === "RESILIENT_HAIRCUT"
+                    ? "Resilient Haircut (+10%)"
+                    : "Oracle Stale"
+              }
+            />
+          </div>
           <div className="subtle-panel space-y-2 p-3 text-xs">
             <div className="flex justify-between gap-2">
-              <span style={{ color: "var(--ink-muted)" }}>Reflector (14 dec, s)</span>
+              <span style={{ color: "var(--ink-muted)" }}>Reflector CEX Feed</span>
               <a
                 href={explorerContractUrl(vault.oracleCfg.reflector)}
                 target="_blank"
                 rel="noreferrer"
-                className="code-addr underline"
+                className="code-addr inline-flex min-h-[44px] items-center underline sm:min-h-0"
                 style={{ color: "var(--accent)" }}
               >
                 {vault.xlmOracle.reflectorMicro > 0
@@ -201,7 +228,7 @@ export function GovernancePanel({
               </a>
             </div>
             <div className="flex justify-between gap-2">
-              <span style={{ color: "var(--ink-muted)" }}>RedStone (U256, ms/1000)</span>
+              <span style={{ color: "var(--ink-muted)" }}>RedStone Feed</span>
               <span className="num-tabular">
                 {vault.xlmOracle.redstoneMicro > 0
                   ? `$${(vault.xlmOracle.redstoneMicro / 1e8).toFixed(4)} / XLM`
@@ -247,8 +274,9 @@ export function GovernancePanel({
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs" style={{ color: "var(--ink-muted)" }}>
-              Chainlink Reference:{" "}
-              {vault.chainlinkRefs.map((c) => `${c.pair} $${c.priceUsd.toFixed(2)}`).join(" | ")}
+              {vault.chainlinkRefs.length > 0
+                ? `Chainlink Reference: ${vault.chainlinkRefs.map((c) => `${c.pair} $${c.priceUsd.toFixed(4)}`).join(" | ")}`
+                : "Circuit Breaker Policy: Rejects >200 bps divergence"}
             </span>
             <button
               type="button"
@@ -257,8 +285,8 @@ export function GovernancePanel({
               className="btn-secondary min-h-[44px] px-3 text-xs disabled:opacity-45"
             >
               {vault.oracleCfg.strictDualOracle
-                ? "Strict Dual Active -> Resilient"
-                : "Resilient Mode -> Strict Dual"}
+                ? "Strict Dual to Resilient"
+                : "Resilient to Strict Dual"}
             </button>
           </div>
         </section>

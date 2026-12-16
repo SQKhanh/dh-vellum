@@ -13,14 +13,16 @@ export function SubAccountCards({
   onToggleFreeze,
   onUpdatePolicy,
   onAllowVendor,
+  onRemoveVendor,
   onRotateDelegate,
 }: {
   lanes: SubAccountLane[];
   canGov: boolean;
   busy: string | null;
   onToggleFreeze: (laneId: number, currentFrozen: boolean) => void;
-  onUpdatePolicy: (lane: SubAccountLane, singleUsd: number, dailyUsd: number) => void;
+  onUpdatePolicy: (lane: SubAccountLane, singleUsdStr: string, dailyUsdStr: string) => void;
   onAllowVendor: (laneId: number, addr: string) => void;
+  onRemoveVendor: (laneId: number, addr: string) => void;
   onRotateDelegate: (laneId: number, delegateAddr: string) => void;
 }) {
   const [qrLaneId, setQrLaneId] = useState<number | null>(lanes[0]?.laneId ?? null);
@@ -129,20 +131,38 @@ export function SubAccountCards({
 
           {editLaneId === lane.laneId && (
             <div className="subtle-panel space-y-2.5 p-3 text-xs">
-              <div className="font-semibold">CFO Lane Controls (ML-DSA-65 Nonce)</div>
+              <div className="font-semibold">Sub-Account Policy &amp; Access</div>
               <div className="grid grid-cols-2 gap-2">
                 <label className="space-y-1">
                   <span>Single-Tx Cap (USD)</span>
-                  <input value={singleUsd} onChange={(e) => setSingleUsd(e.target.value)} className="field-input min-h-[44px] w-full px-2 text-xs num-tabular" />
+                  <input type="number" min="0.01" step="0.01" value={singleUsd} onChange={(e) => setSingleUsd(e.target.value)} className="field-input min-h-[44px] w-full px-2 text-xs num-tabular" />
                 </label>
                 <label className="space-y-1">
                   <span>Daily Cap (USD)</span>
-                  <input value={dailyUsd} onChange={(e) => setDailyUsd(e.target.value)} className="field-input min-h-[44px] w-full px-2 text-xs num-tabular" />
+                  <input type="number" min="0.01" step="0.01" value={dailyUsd} onChange={(e) => setDailyUsd(e.target.value)} className="field-input min-h-[44px] w-full px-2 text-xs num-tabular" />
                 </label>
               </div>
-              <button type="button" disabled={!canGov || busy !== null} onClick={() => onUpdatePolicy(lane, Number(singleUsd), Number(dailyUsd))} className="btn-secondary min-h-[44px] w-full px-3 text-xs">
+              <button type="button" disabled={!canGov || busy !== null} onClick={() => onUpdatePolicy(lane, singleUsd, dailyUsd)} className="btn-secondary min-h-[44px] w-full px-3 text-xs">
                 Save USD Caps
               </button>
+              {lane.allowedRecipients.length > 0 && (
+                <div className="space-y-1.5 pt-1">
+                  <div style={{ color: "var(--ink-muted)" }}>Current Allowlisted Vendors</div>
+                  {lane.allowedRecipients.map((addr) => (
+                    <div key={addr} className="flex items-center justify-between gap-2">
+                      <AddressLink address={addr} chars={6} />
+                      <button
+                        type="button"
+                        disabled={!canGov || busy !== null}
+                        onClick={() => onRemoveVendor(lane.laneId, addr)}
+                        className="btn-secondary min-h-[44px] shrink-0 px-3 text-xs"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
               <label className="block space-y-1">
                 <span>Add Allowlisted Recipient (G... or C...)</span>
                 <div className="flex gap-2">

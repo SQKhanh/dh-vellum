@@ -5,6 +5,7 @@ use crate::types::{
     ApprovalAuth, GovernanceAction, VellumError, DOMAIN_APPROVE_TAG, DOMAIN_AUTH_CTX,
     DOMAIN_GOV_TAG,
 };
+use crate::webauthn;
 
 pub fn compute_gov_digest(
     env: &Env,
@@ -106,6 +107,24 @@ pub fn verify_proposal_approval(
             env.crypto().secp256r1_verify(&passkey_pk, &digest, sig);
             let pk_hash: BytesN<32> = env.crypto().sha256(&passkey_pk.into()).into();
             Ok((pk_hash, 2))
+        }
+        ApprovalAuth::WebAuthn(auth_data, client_data_json, sig) => {
+            if usd_cents > cfg.pq_only_usd_cents {
+                return Err(VellumError::PqApprovalRequired);
+            }
+            let passkey_pk = cfg
+                .cfo_passkey_pk
+                .ok_or(VellumError::UnauthorizedPasskey)?;
+            webauthn::verify_webauthn_secp256r1(
+                env,
+                &passkey_pk,
+                &digest.into(),
+                auth_data,
+                client_data_json,
+                sig,
+            )?;
+            let pk_hash: BytesN<32> = env.crypto().sha256(&passkey_pk.into()).into();
+            Ok((pk_hash, 3))
         }
     }
 }

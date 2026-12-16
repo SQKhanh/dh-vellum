@@ -50,7 +50,10 @@ export function ProposalQueueCard({
   const isCfo = activeRole === "cfo";
   const isReadOnlyAuditor = activeRole === "auditor";
 
-  const handleApprove = async (proposalId: number, mode: "ml_dsa_65" | "secp256r1") => {
+  const handleApprove = async (
+    proposalId: number,
+    mode: "ml_dsa_65" | "secp256r1" | "webauthn",
+  ) => {
     if (!canWriteSandbox || !signers || !isCfo) return;
     setBusy(`app-${proposalId}`);
     try {
@@ -61,11 +64,15 @@ export function ProposalQueueCard({
         authMode: mode,
         cfoPq: signers.cfoPq,
         cfoPasskey: signers.cfoPasskey,
+        cfoWebAuthn: signers.cfoWebAuthn,
       });
-      await onTxSuccess(
-        `Proposal #${proposalId} approved (${mode === "ml_dsa_65" ? "ML-DSA-65" : "Sandbox P-256"})`,
-        res.hash,
-      );
+      const modeLabel =
+        mode === "ml_dsa_65"
+          ? "ML-DSA-65"
+          : mode === "webauthn"
+            ? "WebAuthn P-256"
+            : "Sandbox P-256";
+      await onTxSuccess(`Proposal #${proposalId} approved (${modeLabel})`, res.hash);
     } catch (e) {
       onError(e instanceof Error ? e.message : "Approval failed");
     } finally {
@@ -148,6 +155,9 @@ export function ProposalQueueCard({
                       Proposal #{p.id} (Lane #{p.laneId})
                     </span>
                     <StatusLabel tone={view.tone} text={view.text} />
+                    {p.approvalKind && (
+                      <StatusLabel tone="neutral" text={`Approval: ${p.approvalKind}`} />
+                    )}
                     {needsPq && <StatusLabel tone="neutral" text="ML-DSA-65 Required" />}
                   </div>
                   <div className="num-tabular" style={{ color: "var(--ink-secondary)" }}>
@@ -180,6 +190,17 @@ export function ProposalQueueCard({
                       >
                         Approve (Sandbox P-256)
                       </button>
+                      {signers?.cfoWebAuthn && (
+                        <button
+                          type="button"
+                          disabled={!canWriteSandbox || !isCfo || needsPq || busy !== null}
+                          onClick={() => handleApprove(p.id, "webauthn")}
+                          className="btn-secondary min-h-[44px] px-3 text-xs font-medium disabled:opacity-45"
+                          title={!isCfo ? "Switch Active Role to CFO Approver" : needsPq ? "Exceeds P-256 cap; ML-DSA-65 required" : "Sign with enrolled WebAuthn hardware passkey"}
+                        >
+                          Approve (WebAuthn Passkey)
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={!canWriteSandbox || !isCfo || busy !== null}

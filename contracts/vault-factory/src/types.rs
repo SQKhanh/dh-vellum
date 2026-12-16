@@ -17,6 +17,7 @@ pub enum DataKey {
     WasmHash,
     VaultCount,
     VaultAt(u64),
+    RegisteredVault(Address),
 }
 
 #[contracttype]

@@ -7,6 +7,7 @@ import {
 } from "@/adapters/crypto";
 import { bytesToHex } from "@/adapters/crypto";
 import { connectFreighter } from "@/adapters/freighter";
+import { isWebAuthnAvailable, registerWebAuthnPasskey } from "@/adapters/webauthn";
 import type { InvoiceMetadata } from "@/domain/auditExport";
 import type { SandboxSignerSet } from "./txBuilder";
 
@@ -163,5 +164,22 @@ export async function rotateSandboxPqKeypair(signers: SandboxSignerSet): Promise
         pkHashHex: next.pkHashHex,
       },
     },
+  };
+}
+
+export function checkWebAuthnSupport(): boolean {
+  return isWebAuthnAvailable();
+}
+
+export async function enrollHardwarePasskey(accountLabel: string): Promise<{
+  publicKeyHex: string;
+  pkBytes: Uint8Array;
+  credentialIdB64Url: string;
+}> {
+  const res = await registerWebAuthnPasskey(accountLabel);
+  return {
+    publicKeyHex: res.publicKeyHex,
+    pkBytes: hexToBytes(res.publicKeyHex),
+    credentialIdB64Url: res.credentialIdB64Url,
   };
 }

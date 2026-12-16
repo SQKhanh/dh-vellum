@@ -4,6 +4,7 @@ import { useState } from "react";
 import {
   formatTokens,
   isValidPositiveDecimal,
+  parsePositiveUsd,
   tokensToStroops,
 } from "@/domain/policyMath";
 import type { AssetCode, RoleKind, SubAccountLane, VaultState } from "@/domain/types";
@@ -92,12 +93,14 @@ export function SubAccountsPanel({
 
   const handleCreateLane = async () => {
     if (!canGov || !signers) return;
-    const singleCents = Math.round(Number(newSingleUsd || "0") * 100);
-    const dailyCents = Math.round(Number(newDailyUsd || "0") * 100);
-    if (singleCents <= 0 || dailyCents < singleCents) {
-      onError("Daily cap must be positive and >= single transaction cap");
+    const singleUsd = parsePositiveUsd(newSingleUsd);
+    const dailyUsd = parsePositiveUsd(newDailyUsd);
+    if (singleUsd === null || dailyUsd === null || dailyUsd < singleUsd) {
+      onError("Enter valid positive USD caps (daily cap must be >= single cap)");
       return;
     }
+    const singleCents = Math.round(singleUsd * 100);
+    const dailyCents = Math.round(dailyUsd * 100);
     const nextId = vault.lanes.reduce((max, l) => Math.max(max, l.laneId), 100) + 1;
     await runGovAction("create-lane", `Created Sub-Account #${nextId} (${newLabel})`, {
       type: "CreateLane",
@@ -116,9 +119,11 @@ export function SubAccountsPanel({
     });
   };
 
-  const handleUpdatePolicy = async (lane: SubAccountLane, sUsd: number, dUsd: number) => {
-    if (!(sUsd > 0 && dUsd >= sUsd)) {
-      onError("Daily USD cap must be >= Single-Tx USD cap");
+  const handleUpdatePolicy = async (lane: SubAccountLane, sUsdStr: string, dUsdStr: string) => {
+    const sUsd = parsePositiveUsd(sUsdStr);
+    const dUsd = parsePositiveUsd(dUsdStr);
+    if (sUsd === null || dUsd === null || dUsd < sUsd) {
+      onError("Enter valid positive USD caps (daily USD cap must be >= single-tx USD cap)");
       return;
     }
     await runGovAction(`pol-${lane.laneId}`, `Updated USD caps for Lane #${lane.laneId}`, {
@@ -167,6 +172,9 @@ export function SubAccountsPanel({
                   <option value="USDC">USDC</option>
                 </select>
                 <input
+                  type="number"
+                  min="0.0000001"
+                  step="any"
                   value={depAmount}
                   onChange={(e) => setDepAmount(e.target.value)}
                   className="field-input min-h-[44px] w-full px-3 text-sm num-tabular"
@@ -233,11 +241,11 @@ export function SubAccountsPanel({
               </label>
               <label className="space-y-1">
                 <span>Single-Tx Cap ($)</span>
-                <input value={newSingleUsd} onChange={(e) => setNewSingleUsd(e.target.value)} className="field-input min-h-[44px] w-full px-2.5 text-xs num-tabular" />
+                <input type="number" min="0.01" step="0.01" value={newSingleUsd} onChange={(e) => setNewSingleUsd(e.target.value)} className="field-input min-h-[44px] w-full px-2.5 text-xs num-tabular" />
               </label>
               <label className="space-y-1">
                 <span>Daily Cap ($)</span>
-                <input value={newDailyUsd} onChange={(e) => setNewDailyUsd(e.target.value)} className="field-input min-h-[44px] w-full px-2.5 text-xs num-tabular" />
+                <input type="number" min="0.01" step="0.01" value={newDailyUsd} onChange={(e) => setNewDailyUsd(e.target.value)} className="field-input min-h-[44px] w-full px-2.5 text-xs num-tabular" />
               </label>
             </div>
             <button
@@ -259,6 +267,7 @@ export function SubAccountsPanel({
         onToggleFreeze={(id, cur) => runGovAction(`fr-${id}`, `Lane #${id} ${cur ? "unfrozen" : "isolated (frozen)"} via ML-DSA-65`, { type: "SetLaneFrozen", laneId: id, frozen: !cur })}
         onUpdatePolicy={handleUpdatePolicy}
         onAllowVendor={(id, addr) => runGovAction(`allow-${id}`, `Allowlisted vendor on Lane #${id}`, { type: "SetAllowedRecipient", laneId: id, addr, allowed: true })}
+        onRemoveVendor={(id, addr) => runGovAction(`rem-${id}`, `Removed vendor from Lane #${id}`, { type: "SetAllowedRecipient", laneId: id, addr, allowed: false })}
         onRotateDelegate={(id, delegate) => runGovAction(`del-${id}`, `Rotated operational delegate for Lane #${id}`, { type: "RotateDelegate", laneId: id, delegate })}
       />
     </div>

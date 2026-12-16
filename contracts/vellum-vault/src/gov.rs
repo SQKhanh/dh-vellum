@@ -8,12 +8,36 @@ use crate::proposals::STATUS_EXECUTED;
 use crate::storage;
 use crate::types::{GovernanceAction, LaneConfig, VellumError, MIN_TIMELOCK_SECS};
 
+pub fn check_delegate_distinct(env: &Env, delegate: &Address) -> Result<(), VellumError> {
+    let sys = storage::get_config(env)?;
+    if *delegate == sys.proposer || *delegate == sys.auditor {
+        return Err(VellumError::RoleConflict);
+    }
+    Ok(())
+}
+
+pub fn check_role_distinct_from_delegates(
+    env: &Env,
+    candidate: &Address,
+) -> Result<(), VellumError> {
+    let cnt = storage::get_counters(env)?;
+    for idx in 0..cnt.lane_count {
+        let lid = storage::get_lane_id_at(env, idx)?;
+        let lcfg = storage::get_lane_cfg(env, lid)?;
+        if lcfg.delegate == *candidate {
+            return Err(VellumError::RoleConflict);
+        }
+    }
+    Ok(())
+}
+
 pub fn init_lane_internal(
     env: &Env,
     cfg: &LaneConfig,
     recipients: &Vec<Address>,
 ) -> Result<(), VellumError> {
     fast_path::validate_lane_cfg(cfg)?;
+    check_delegate_distinct(env, &cfg.delegate)?;
     if storage::has_lane(env, cfg.lane_id) {
         return Err(VellumError::LaneAlreadyExists);
     }
@@ -52,6 +76,7 @@ pub fn apply_governance_action(
         }
         GovernanceAction::UpdateLanePolicy(cfg) => {
             fast_path::validate_lane_cfg(&cfg)?;
+            check_delegate_distinct(env, &cfg.delegate)?;
             if !storage::has_lane(env, cfg.lane_id) {
                 return Err(VellumError::LaneNotFound);
             }
@@ -59,6 +84,7 @@ pub fn apply_governance_action(
             2
         }
         GovernanceAction::RotateDelegate(lane_id, new_delegate) => {
+            check_delegate_distinct(env, &new_delegate)?;
             let mut cfg = storage::get_lane_cfg(env, lane_id)?;
             cfg.delegate = new_delegate;
             storage::set_lane_cfg(env, &cfg);
@@ -103,6 +129,7 @@ pub fn apply_governance_action(
             if proposer == cfg.auditor {
                 return Err(VellumError::RoleConflict);
             }
+            check_role_distinct_from_delegates(env, &proposer)?;
             cfg.proposer = proposer;
             storage::set_config(env, &cfg);
             9
@@ -112,6 +139,7 @@ pub fn apply_governance_action(
             if auditor == cfg.proposer {
                 return Err(VellumError::RoleConflict);
             }
+            check_role_distinct_from_delegates(env, &auditor)?;
             cfg.auditor = auditor;
             storage::set_config(env, &cfg);
             10
@@ -139,6 +167,11 @@ pub fn apply_governance_action(
             }
             prop.status = STATUS_CANCELLED;
             storage::set_proposal(env, &prop);
+            events::ProposalCancelled {
+                proposal_id,
+                lane_id: prop.lane_id,
+            }
+            .publish(env);
             14
         }
         GovernanceAction::UpgradeWasm(wasm_hash) => {

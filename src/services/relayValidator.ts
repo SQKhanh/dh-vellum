@@ -3,7 +3,6 @@ import {
   Contract,
   Transaction,
   TransactionBuilder,
-  nativeToScVal,
   rpc,
   scValToNative,
   xdr,
@@ -46,34 +45,19 @@ async function isFactoryVault(contractId: string): Promise<boolean> {
     const server = getRpcServer();
     const dummy = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
     const fac = new Contract(deployment.factoryId);
-    const dummyTx = (op: xdr.Operation) =>
-      new TransactionBuilder(
-        { accountId: () => dummy, sequenceNumber: () => "0", incrementSequenceNumber: () => {} },
-        { fee: "100", networkPassphrase: TESTNET_PASSPHRASE },
-      )
-        .addOperation(op)
-        .setTimeout(30)
-        .build();
+    const dummyTx = new TransactionBuilder(
+      { accountId: () => dummy, sequenceNumber: () => "0", incrementSequenceNumber: () => {} },
+      { fee: "100", networkPassphrase: TESTNET_PASSPHRASE },
+    )
+      .addOperation(fac.call("is_vault", new Address(contractId).toScVal()))
+      .setTimeout(30)
+      .build();
 
-    const cntSim = await server.simulateTransaction(dummyTx(fac.call("get_vault_count")));
-    if (!rpc.Api.isSimulationSuccess(cntSim) || !cntSim.result?.retval) return false;
-    const total = Number(scValToNative(cntSim.result.retval));
-    const start = Math.max(0, total - 40);
-    const indices = Array.from({ length: total - start }, (_, i) => total - 1 - i);
-
-    const checks = await Promise.all(
-      indices.map(async (idx) => {
-        const sim = await server.simulateTransaction(
-          dummyTx(fac.call("get_vault_at", nativeToScVal(BigInt(idx), { type: "u64" }))),
-        );
-        if (!rpc.Api.isSimulationSuccess(sim) || !sim.result?.retval) return null;
-        return String(scValToNative(sim.result.retval));
-      }),
-    );
-    for (const v of checks) {
-      if (v) verifiedVaults.add(v);
-    }
-    return verifiedVaults.has(contractId);
+    const sim = await server.simulateTransaction(dummyTx);
+    if (!rpc.Api.isSimulationSuccess(sim) || !sim.result?.retval) return false;
+    const registered = Boolean(scValToNative(sim.result.retval));
+    if (registered) verifiedVaults.add(contractId);
+    return registered;
   } catch {
     return false;
   }

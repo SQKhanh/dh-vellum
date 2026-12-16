@@ -94,7 +94,7 @@ export default function MethodologyPage() {
                 href={explorerContractUrl(deployment.factoryId)}
                 target="_blank"
                 rel="noreferrer"
-                className="code-addr break-all underline"
+                className="code-addr inline-flex min-h-[44px] items-center break-all underline sm:min-h-0"
                 style={{ color: "var(--accent)" }}
               >
                 {deployment.factoryId}
@@ -106,7 +106,7 @@ export default function MethodologyPage() {
                 href={explorerContractUrl(deployment.showcaseVaultId)}
                 target="_blank"
                 rel="noreferrer"
-                className="code-addr break-all underline"
+                className="code-addr inline-flex min-h-[44px] items-center break-all underline sm:min-h-0"
                 style={{ color: "var(--accent)" }}
               >
                 {deployment.showcaseVaultId}

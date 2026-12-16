@@ -106,7 +106,7 @@ export function AuditTrailCard({ vault }: { vault: VaultState }) {
                 key={ev.id}
                 className="subtle-panel flex flex-wrap items-center justify-between gap-2 p-3 text-xs"
               >
-                <div className="min-w-0 flex-1 break-all">
+                <div className="min-w-0 flex-1 break-words">
                   <span className="font-semibold">{ev.kind}</span>
                   {ev.laneId ? ` (Lane #${ev.laneId})` : ""} |{" "}
                   <span style={{ color: "var(--ink-secondary)" }}>{ev.detail}</span>
@@ -119,7 +119,7 @@ export function AuditTrailCard({ vault }: { vault: VaultState }) {
                     href={explorerTxUrl(ev.txHash)}
                     target="_blank"
                     rel="noreferrer"
-                    className="code-addr underline"
+                    className="code-addr inline-flex min-h-[44px] items-center underline sm:min-h-0"
                     style={{ color: "var(--accent)" }}
                   >
                     {shortenAddr(ev.txHash, 6)}

@@ -72,7 +72,7 @@ export function TransfersPanel({
       amountStroops,
       assetBalanceStroops: laneBalStroops,
       recipient: recipient.trim(),
-      oraclePriceMicro: priceMicro || 12_000_000,
+      oraclePriceMicro: priceMicro,
       pqOnlyUsdCents: vault.config.pqOnlyUsdCents,
       timelockSecs: vault.config.timelockSecs,
       globalFrozen: vault.config.globalFrozen,
@@ -190,7 +190,7 @@ export function TransfersPanel({
                   const id = Number(e.target.value);
                   setLaneId(id);
                   const found = vault.lanes.find((l) => l.laneId === id);
-                  if (found?.allowedRecipients[0]) setRecipient(found.allowedRecipients[0]);
+                  setRecipient(found?.allowedRecipients[0] ?? "");
                 }}
                 className="field-input min-h-[44px] w-full px-3 text-sm"
               >
@@ -214,6 +214,9 @@ export function TransfersPanel({
                   <option value="USDC">USDC</option>
                 </select>
                 <input
+                  type="number"
+                  min="0.0000001"
+                  step="any"
                   value={amountStr}
                   onChange={(e) => setAmountStr(e.target.value)}
                   className="field-input min-h-[44px] w-full px-3 text-sm num-tabular"

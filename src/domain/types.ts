@@ -78,7 +78,7 @@ export interface ProposalItem {
   executableAfterTs: number;
   expiresAtTs: number;
   status: ProposalStatus;
-  approvalKind: "ML-DSA-65" | "Sandbox P-256" | null;
+  approvalKind: "ML-DSA-65" | "WebAuthn P-256" | "Sandbox P-256" | null;
 }
 
 export interface IncidentItem {

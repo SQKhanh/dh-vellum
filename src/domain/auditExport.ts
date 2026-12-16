@@ -1,4 +1,4 @@
-import { formatTokens, formatUsdCents } from "./policyMath";
+import { formatTokens, formatUsdCents, stroopsToUsdCentsCeil } from "./policyMath";
 import type { VaultState } from "./types";
 
 export interface InvoiceMetadata {
@@ -36,16 +36,23 @@ export function buildAuditPackCsv(vault: VaultState): string {
       "Id",
       "LaneId",
       "Asset",
-      "CounterpartyOrDelegate",
+      "DepartmentOrCounterparty",
       "AmountTokens",
-      "UsdValue",
+      "BalanceUsd",
+      "DailySpentUsd",
       "StatusOrReason",
       "MuxedAddressOrMetadataHash",
       "TimestampUnix",
     ].join(","),
   ];
 
+  const xlmPrice = BigInt(Math.max(vault.xlmOracle.conservativeMicro, 0));
+  const usdcPrice = BigInt(Math.max(vault.usdcOracle.conservativeMicro, 0));
+
   for (const lane of vault.lanes) {
+    const laneUsdCents =
+      stroopsToUsdCentsCeil(BigInt(lane.xlmBalanceStroops || "0"), xlmPrice) +
+      stroopsToUsdCentsCeil(BigInt(lane.usdcBalanceStroops || "0"), usdcPrice);
     rows.push(
       [
         "SUB_ACCOUNT_LANE",
@@ -54,6 +61,7 @@ export function buildAuditPackCsv(vault: VaultState): string {
         "XLM/USDC",
         lane.label,
         `${formatTokens(lane.xlmBalanceStroops)} XLM | ${formatTokens(lane.usdcBalanceStroops)} USDC`,
+        xlmPrice > 0n || usdcPrice > 0n ? formatUsdCents(laneUsdCents) : "Oracle Unavailable",
         formatUsdCents(lane.dailySpentUsdCents),
         `${lane.frozen ? "FROZEN" : "ACTIVE"} | Delegate ${lane.delegate}`,
         lane.muxedAddress,
@@ -74,6 +82,7 @@ export function buildAuditPackCsv(vault: VaultState): string {
         prop.to,
         formatTokens(prop.amountStroops),
         formatUsdCents(prop.usdCentsAtProposal),
+        "",
         `${prop.status}${prop.approvalKind ? ` (${prop.approvalKind})` : ""}`,
         prop.metadataHashHex,
         prop.createdTs,
@@ -89,9 +98,10 @@ export function buildAuditPackCsv(vault: VaultState): string {
         "INCIDENT",
         inc.id,
         inc.laneId,
-        inc.assetAddress,
+        inc.assetAddress === vault.config.usdcSac ? "USDC" : "XLM",
         inc.to,
         formatTokens(inc.amountStroops),
+        "",
         "",
         `${inc.reasonLabel} (#${inc.reasonCode})`,
         inc.actor,

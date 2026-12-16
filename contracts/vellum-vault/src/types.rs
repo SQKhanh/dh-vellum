@@ -1,4 +1,4 @@
-use soroban_sdk::{contracterror, contracttype, Address, BytesN, String, Vec};
+use soroban_sdk::{contracterror, contracttype, Address, Bytes, BytesN, String, Vec};
 
 pub const DOMAIN_GOV_TAG: &[u8] = b"vellum:gov:v1";
 pub const DOMAIN_APPROVE_TAG: &[u8] = b"vellum:approve:v1";
@@ -149,6 +149,7 @@ pub struct ProposalRecord {
     pub executable_after_ts: u64,
     pub expires_at_ts: u64,
     pub status: u32,
+    pub approval_kind: u32,
 }
 
 #[contracttype]
@@ -178,6 +179,7 @@ pub struct IncidentRecord {
 pub enum ApprovalAuth {
     MlDsa65(BytesN<1952>, BytesN<3309>),
     Secp256r1(BytesN<64>),
+    WebAuthn(Bytes, Bytes, BytesN<64>),
 }
 
 #[contracttype]

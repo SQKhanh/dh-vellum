@@ -27,10 +27,22 @@ const GOV_ACTION_NAMES: Record<number, string> = {
   9: "Rotate Proposer",
   10: "Rotate Auditor",
   11: "Rotate CFO ML-DSA-65 Key",
-  12: "Update CFO P-256 Key",
+  12: "Update CFO Passkey",
   13: "Reconcile Deposit",
   14: "Cancel Proposal",
   15: "Upgrade WASM",
+};
+
+const EVENT_DISPLAY_NAMES: Record<string, string> = {
+  lane_created: "Lane Created",
+  muxed_deposit: "Muxed Deposit",
+  fast_transfer_executed: "Policy Transfer",
+  incident_logged: "Policy Guard Alert",
+  proposal_created: "Proposal Queued",
+  proposal_approved: "Proposal Approved",
+  proposal_executed: "Proposal Settled",
+  proposal_cancelled: "Proposal Cancelled",
+  gov_executed: "Governance Action",
 };
 
 export async function readOracleSnapshot(
@@ -72,8 +84,9 @@ export async function readOracleSnapshot(
 }
 
 export async function readChainlinkRefs(): Promise<ChainlinkFeedView[]> {
+  const treasuryFeeds = CHAINLINK_FEED_IDS.filter((f) => f.pair === "USDC/USD");
   const out = await Promise.all(
-    CHAINLINK_FEED_IDS.map(async (f) => {
+    treasuryFeeds.map(async (f) => {
       const res = await simulateReadOnly<Record<string, unknown>>(
         CHAINLINK_PROXY_TESTNET,
         "latest_round",
@@ -117,14 +130,20 @@ export function decodeVaultEvent(
     valMap = null;
   }
 
-  const kind = String(topics[0] || "ContractEvent");
+  const rawKind = String(topics[0] || "contract_event");
+  const kind = EVENT_DISPLAY_NAMES[rawKind] ?? rawKind;
   const topic1 = numOrNull(topics[1]);
   const topic2 = numOrNull(topics[2]);
-  const isTwoTopicLaneEvent =
-    kind === "ProposalCreated" || kind === "ProposalExecuted" || kind === "IncidentLogged";
-  const laneId = isTwoTopicLaneEvent
+  const twoTopicLaneEvents = new Set([
+    "proposal_created",
+    "proposal_executed",
+    "proposal_cancelled",
+    "incident_logged",
+  ]);
+  const oneTopicLaneEvents = new Set(["lane_created", "muxed_deposit", "fast_transfer_executed"]);
+  const laneId = twoTopicLaneEvents.has(rawKind)
     ? topic2
-    : kind === "LaneCreated" || kind === "MuxedDeposit" || kind === "FastTransferExecuted"
+    : oneTopicLaneEvents.has(rawKind)
       ? topic1
       : null;
 
@@ -134,27 +153,30 @@ export function decodeVaultEvent(
   const muxedAddress = laneId !== null ? encodeMuxedContractAddress(vaultId, laneId) : null;
 
   let detail = kind;
-  if (kind === "MuxedDeposit" && amt) {
-    detail = `Deposited ${formatTokens(amt)} ${assetCode ?? ""}`;
-  } else if (kind === "FastTransferExecuted" && amt) {
+  if (rawKind === "muxed_deposit" && amt) {
+    detail = `Deposited ${formatTokens(amt)} ${assetCode ?? "XLM"}`;
+  } else if (rawKind === "fast_transfer_executed" && amt) {
     const usd = valMap?.usd_cents ? ` (${formatUsdCents(toNum(valMap.usd_cents))})` : "";
-    detail = `Auto-settled ${formatTokens(amt)} ${assetCode ?? ""}${usd}`;
-  } else if (kind === "IncidentLogged") {
+    detail = `Settled ${formatTokens(amt)} ${assetCode ?? "XLM"}${usd}`;
+  } else if (rawKind === "incident_logged") {
     const code = toNum(valMap?.reason_code);
-    const tripped = valMap?.tripped ? " - Lane Isolated" : "";
+    const tripped = valMap?.tripped ? " - Lane Frozen" : "";
     detail = `Incident #${topic1 ?? 0}: ${errorLabel(code)}${tripped}`;
-  } else if (kind === "ProposalCreated" && amt) {
-    detail = `Proposal #${topic1 ?? 0} queued: ${formatTokens(amt)} ${assetCode ?? ""}`;
-  } else if (kind === "ProposalApproved") {
-    const authLbl = toNum(valMap?.auth_kind) === 1 ? "ML-DSA-65" : "P-256 Key";
+  } else if (rawKind === "proposal_created" && amt) {
+    detail = `Proposal #${topic1 ?? 0}: ${formatTokens(amt)} ${assetCode ?? "XLM"}`;
+  } else if (rawKind === "proposal_approved") {
+    const ak = toNum(valMap?.auth_kind);
+    const authLbl = ak === 1 ? "ML-DSA-65" : ak === 3 ? "WebAuthn P-256" : "Sandbox P-256";
     detail = `Proposal #${topic1 ?? 0} approved (${authLbl})`;
-  } else if (kind === "ProposalExecuted" && amt) {
-    detail = `Proposal #${topic1 ?? 0} settled: ${formatTokens(amt)} ${assetCode ?? ""}`;
-  } else if (kind === "GovExecuted") {
+  } else if (rawKind === "proposal_executed" && amt) {
+    detail = `Proposal #${topic1 ?? 0} settled: ${formatTokens(amt)} ${assetCode ?? "XLM"}`;
+  } else if (rawKind === "proposal_cancelled") {
+    detail = `Proposal #${topic1 ?? 0} cancelled`;
+  } else if (rawKind === "gov_executed") {
     const label = GOV_ACTION_NAMES[toNum(valMap?.action_code)] ?? "Policy Update";
     detail = `Nonce #${topic1 ?? 0}: ${label}`;
-  } else if (kind === "LaneCreated") {
-    detail = `Single Cap ${formatUsdCents(toNum(valMap?.single_tx_cap_usd_cents))} / Daily ${formatUsdCents(toNum(valMap?.daily_cap_usd_cents))}`;
+  } else if (rawKind === "lane_created") {
+    detail = `Single Cap ${formatUsdCents(toNum(valMap?.single_tx_cap_usd_cents))} | Daily ${formatUsdCents(toNum(valMap?.daily_cap_usd_cents))}`;
   }
 
   return {

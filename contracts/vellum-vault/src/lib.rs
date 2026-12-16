@@ -18,6 +18,7 @@ pub mod proposals;
 pub mod storage;
 pub mod types;
 pub mod views;
+pub mod webauthn;
 
 use types::{
     ApprovalAuth, ApprovalRecord, AuthProof, Config, Counters, DailySpend, DataKey,
