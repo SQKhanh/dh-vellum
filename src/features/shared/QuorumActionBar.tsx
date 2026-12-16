@@ -33,7 +33,7 @@ export function QuorumActionBar({
   busy: string | null; onApprove: (mode: ApprovalAuthMode) => void; onExecute: () => void; onCancel: () => void;
 }) {
   const canApprove = status === "Pending" && (canWriteSandbox || hasHardwareCosigner);
-  const canExecute = remainingSec === 0 && approvalWeight >= config.quorumThreshold;
+  const canExecute = remainingSec === 0 && approvalWeight >= config.quorumThreshold && (!needsPq || pqApproved);
   const needsRepropose = status === "Approved" && approvalWeight < config.quorumThreshold;
   const nonPqDisabled = isNonPqApprovalDisabled({ canWrite: canWriteSandbox || hasHardwareCosigner, isCfo, needsPq, pqApproved, busy: busy !== null });
 

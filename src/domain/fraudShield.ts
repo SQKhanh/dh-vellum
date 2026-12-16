@@ -31,12 +31,13 @@ export interface FraudShieldReport {
 
 const normAddr = (s: string) => s.trim().toUpperCase();
 
-export function collectKnownAddresses(vault: VaultState): Array<{ address: string; label: string }> {
+export function collectKnownAddresses(vault: VaultState, excludeDisbursementId?: number): Array<{ address: string; label: string }> {
   const byAddr = new Map<string, string>();
   for (const l of vault.lanes) {
     for (const r of l.allowedRecipients) { const a = normAddr(r); if (a && !byAddr.has(a)) byAddr.set(a, `Allowlisted (#${l.laneId} ${l.label})`); }
   }
   for (const d of vault.disbursements) {
+    if (d.id === excludeDisbursementId) continue;
     for (const it of d.items) { const a = normAddr(it.to); if (a && !byAddr.has(a)) byAddr.set(a, `Historical Recipient (Disb #${d.id})`); }
   }
   if (vault.config.proposer) byAddr.set(normAddr(vault.config.proposer), "Vault Proposer");
@@ -55,9 +56,9 @@ export function isPoisoningMatch(rawCandidate: string, rawKnown: string): boolea
   );
 }
 
-export function detectAddressPoisoning(rawTarget: string, vault: VaultState, rowIndex?: number): FraudAlert | null {
+export function detectAddressPoisoning(rawTarget: string, vault: VaultState, rowIndex?: number, excludeDisbursementId?: number): FraudAlert | null {
   const targetAddr = normAddr(rawTarget);
-  const known = collectKnownAddresses(vault);
+  const known = collectKnownAddresses(vault, excludeDisbursementId);
   const hit = known.find((k) => isPoisoningMatch(targetAddr, k.address));
   if (!hit) return null;
   return {
@@ -70,14 +71,14 @@ export function detectAddressPoisoning(rawTarget: string, vault: VaultState, row
   };
 }
 
-export function computeHistoricalSpendStats(vault: VaultState) {
+export function computeHistoricalSpendStats(vault: VaultState, excludeDisbursementId?: number) {
   const perRecipientUsd = new Map<string, number[]>();
   const settledRecipients = new Set<string>();
   const xP = BigInt(Math.max(vault.xlmOracle.conservativeMicro, 0));
   const uP = BigInt(Math.max(vault.usdcOracle.conservativeMicro, 0));
 
   for (const d of vault.disbursements) {
-    if (d.status === "Cancelled") continue;
+    if (d.id === excludeDisbursementId || d.status === "Cancelled") continue;
     for (const it of d.items) {
       if (d.status === "Executed") settledRecipients.add(it.to);
       const usd = stroopsToUsdCentsCeil(BigInt(it.amountStroops), it.assetCode === "USDC" ? uP : xP);
@@ -103,18 +104,20 @@ export function evaluateSingleFraudShield(params: {
   recipient: string;
   amountStr: string;
   usdCents: number;
+  excludeDisbursementId?: number;
 }): FraudShieldReport {
-  const { vault, laneId, assetCode, amountStr, usdCents } = params;
+  const { vault, laneId, assetCode, amountStr, usdCents, excludeDisbursementId } = params;
   const recipient = normAddr(params.recipient);
   const alerts: FraudAlert[] = [];
   const lane = vault.lanes.find((l) => l.laneId === laneId);
   const stroops = tokensToStroops(amountStr);
-  const { perRecipientUsd, settledRecipients } = computeHistoricalSpendStats(vault);
+  const { perRecipientUsd, settledRecipients } = computeHistoricalSpendStats(vault, excludeDisbursementId);
 
-  const poison = detectAddressPoisoning(recipient, vault);
+  const poison = detectAddressPoisoning(recipient, vault, undefined, excludeDisbursementId);
   if (poison) alerts.push(poison);
 
   const dup24h = vault.disbursements.find((d) =>
+    d.id !== excludeDisbursementId &&
     d.status !== "Cancelled" &&
     Math.abs(vault.ledger.closeTimeSec - d.createdTs) <= 86_400 &&
     d.items.some((it) => it.to === recipient && it.assetCode === assetCode && it.amountStroops === stroops.toString()),
@@ -171,11 +174,12 @@ export function evaluateSingleFraudShield(params: {
 export function evaluateBatchFraudShield(
   vault: VaultState,
   rows: Array<{ laneId: number; assetCode: AssetCode; to: string; amountStr: string }>,
+  opts?: { excludeDisbursementId?: number },
 ): FraudShieldReport {
   const alerts: FraudAlert[] = [];
   const seenBatchKeys = new Map<string, number>();
   const aggDeltas = new Map<string, { laneId: number; assetCode: AssetCode; stroops: bigint; usdCents: number }>();
-  const { perRecipientUsd, settledRecipients } = computeHistoricalSpendStats(vault);
+  const { perRecipientUsd, settledRecipients } = computeHistoricalSpendStats(vault, opts?.excludeDisbursementId);
   const xP = BigInt(Math.max(vault.xlmOracle.conservativeMicro, 0));
   const uP = BigInt(Math.max(vault.usdcOracle.conservativeMicro, 0));
 
@@ -195,7 +199,7 @@ export function evaluateBatchFraudShield(
       seenBatchKeys.set(key, idx);
     }
 
-    const poison = detectAddressPoisoning(row.to, vault, idx);
+    const poison = detectAddressPoisoning(row.to, vault, idx, opts?.excludeDisbursementId);
     if (poison) alerts.push(poison);
 
     const med = medianUsdCents(perRecipientUsd.get(row.to));

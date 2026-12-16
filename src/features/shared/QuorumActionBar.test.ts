@@ -66,4 +66,54 @@ describe("QuorumActionBar cross-device permissions ([MAJOR-1])", () => {
     expect(html).not.toMatch(/disabled=""[^>]*>Execute Settlement</);
     expect(html).toMatch(/disabled=""[^>]*>Cancel</);
   });
+
+  it("locks Execute Settlement when needsPq is true and pqApproved is false even after weight reaches quorum ([INFO-1])", () => {
+    const htmlBlocked = renderToStaticMarkup(
+      React.createElement(QuorumActionBar, {
+        itemId: 9,
+        prefix: "p",
+        status: "Approved",
+        approvalWeight: cfg.quorumThreshold,
+        pqApproved: false,
+        needsPq: true,
+        remainingSec: 0,
+        config: cfg,
+        signers: null,
+        hasHardwareCosigner: false,
+        canWriteSandbox: true,
+        isCfo: true,
+        isReadOnlyAuditor: false,
+        canExecuteOverride: true,
+        busy: null,
+        onApprove: vi.fn(),
+        onExecute: vi.fn(),
+        onCancel: vi.fn(),
+      }),
+    );
+    expect(htmlBlocked).toMatch(/disabled=""[^>]*>Execute Settlement</);
+
+    const htmlPqOk = renderToStaticMarkup(
+      React.createElement(QuorumActionBar, {
+        itemId: 9,
+        prefix: "p",
+        status: "Approved",
+        approvalWeight: cfg.quorumThreshold,
+        pqApproved: true,
+        needsPq: true,
+        remainingSec: 0,
+        config: cfg,
+        signers: null,
+        hasHardwareCosigner: false,
+        canWriteSandbox: true,
+        isCfo: true,
+        isReadOnlyAuditor: false,
+        canExecuteOverride: true,
+        busy: null,
+        onApprove: vi.fn(),
+        onExecute: vi.fn(),
+        onCancel: vi.fn(),
+      }),
+    );
+    expect(htmlPqOk).not.toMatch(/disabled=""[^>]*>Execute Settlement</);
+  });
 });

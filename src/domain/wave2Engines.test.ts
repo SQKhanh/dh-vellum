@@ -71,6 +71,33 @@ describe("fraudShield detectors & clear-sign diff", () => {
     ]);
     expect(batchDup.blockedByDanger).toBe(true);
     expect(batchDup.alerts.some((a) => a.category === "duplicate")).toBe(true);
+
+    const selfDisb0Only = makeMockVaultState({
+      disbursements: [{
+        id: 0, proposer: g2, items: [{ laneId: 101, assetCode: "XLM", assetAddress: "X", to: KNOWN_G, amountStroops: "100000000" }],
+        manifestHashHex: "ab".repeat(32), totalUsdCents: 120, createdTs: 1_765_000_000 - 100, executableAfterTs: 0, expiresAtTs: 9_999_999_999,
+        status: "Pending", approvalWeight: 0, pqApproved: false, approvalKind: null,
+      }],
+    });
+    const noSelfDup = evaluateSingleFraudShield({
+      vault: selfDisb0Only, laneId: 101, assetCode: "XLM", recipient: KNOWN_G, amountStr: "10", usdCents: 120, excludeDisbursementId: 0,
+    });
+    expect(noSelfDup.alerts.some((a) => a.category === "duplicate")).toBe(false);
+
+    const withOtherDisb1 = makeMockVaultState({
+      disbursements: [
+        ...selfDisb0Only.disbursements,
+        {
+          id: 1, proposer: g2, items: [{ laneId: 101, assetCode: "XLM", assetAddress: "X", to: KNOWN_G, amountStroops: "100000000" }],
+          manifestHashHex: "cd".repeat(32), totalUsdCents: 120, createdTs: 1_765_000_000 - 50, executableAfterTs: 0, expiresAtTs: 9_999_999_999,
+          status: "Pending", approvalWeight: 0, pqApproved: false, approvalKind: null,
+        },
+      ],
+    });
+    const catchesRealDup = evaluateSingleFraudShield({
+      vault: withOtherDisb1, laneId: 101, assetCode: "XLM", recipient: KNOWN_G, amountStr: "10", usdCents: 120, excludeDisbursementId: 0,
+    });
+    expect(catchesRealDup.alerts.some((a) => a.category === "duplicate" && a.title.includes("Disb #1"))).toBe(true);
   });
 });
 

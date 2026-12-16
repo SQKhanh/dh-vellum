@@ -62,9 +62,12 @@ function ApprovePortalInner() {
     if (!vault || !disb) return null;
     if (disb.items.length === 1) {
       const it = disb.items[0];
-      return evaluateSingleFraudShield({ vault, laneId: it.laneId, assetCode: it.assetCode, recipient: it.to, amountStr: formatTokens(it.amountStroops, 7), usdCents: disb.totalUsdCents });
+      return evaluateSingleFraudShield({
+        vault, laneId: it.laneId, assetCode: it.assetCode, recipient: it.to,
+        amountStr: formatTokens(it.amountStroops, 7), usdCents: disb.totalUsdCents, excludeDisbursementId: disb.id,
+      });
     }
-    return evaluateBatchFraudShield(vault, disb.items.map((it) => ({ laneId: it.laneId, assetCode: it.assetCode, to: it.to, amountStr: formatTokens(it.amountStroops, 7) })));
+    return evaluateBatchFraudShield(vault, disb.items.map((it) => ({ laneId: it.laneId, assetCode: it.assetCode, to: it.to, amountStr: formatTokens(it.amountStroops, 7) })), { excludeDisbursementId: disb.id });
   }, [vault, disb]);
 
   const runAction = async (key: string, fn: () => Promise<{ hash: string }>, okMsg: string) => {
@@ -187,7 +190,7 @@ function ApprovePortalInner() {
             ) : (
               <div className="space-y-2.5 pt-1">
                 {perms.freighterConnectedUnregistered && freighterAddr && (
-                  <div role="alert" className="subtle-panel p-3 flex flex-wrap items-center justify-between gap-2" style={{ color: "var(--accent-warn)" }}>
+                  <div role="alert" className="subtle-panel p-3 flex flex-wrap items-center justify-between gap-2" style={{ color: "var(--accent-danger)" }}>
                     <span>Connected Freighter wallet ({shortenAddr(freighterAddr, 6, 6)}) is not an active CFO signer on this vault.</span>
                     <button type="button" onClick={() => void connectFreighterWallet().then(setFreighterAddr).catch((e) => setMsg({ text: e instanceof Error ? e.message : "Freighter unavailable", tone: "error" }))} className="btn-secondary inline-flex min-h-[44px] items-center px-3 text-xs font-medium">
                       Switch Wallet
