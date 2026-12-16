@@ -130,7 +130,7 @@ async function runMode(isProd) {
     await Promise.all([page.waitForEvent("download"), page.locator("button:has-text('QuickBooks Online CSV')").click()]);
     await page.locator("button:has-text('Open Executive Board Pack')").click();
     await page.locator("button:has-text('Group (')").click();
-    await page.locator("text=Consolidated Multi-Entity Balance Summary").waitFor();
+    await page.locator("text=Group Balance Summary").waitFor();
     await page.locator("button:has-text('Single Entity')").click();
     await auditLayout(page, "Desktop-BoardReport");
     await page.locator("button[aria-label='Close board report']").click();

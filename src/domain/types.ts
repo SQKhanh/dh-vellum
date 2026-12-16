@@ -156,6 +156,8 @@ export interface VaultState {
   lastTtlBumpLedger: number;
   totalAllocXlmStroops: string;
   totalAllocUsdcStroops: string;
+  sacXlmStroops?: string;
+  sacUsdcStroops?: string;
   unallocatedXlmStroops: string;
   unallocatedUsdcStroops: string;
   cfoSigners: CfoSignerView[];

@@ -28,7 +28,7 @@ export function VaultSwitcherBar({
 
   const netEntities = entities.filter((e) => e.network === network);
   const activeEntity = entities.find((e) => e.vaultId === activeVaultId && e.network === network) ?? entities.find((e) => e.vaultId === activeVaultId);
-  const consolidated = deriveConsolidatedLiquidity(entities.map((e) => ({ entity: e, vault: vaultCacheByKey[`${e.network}:${e.vaultId}`] ?? null })));
+  const consolidated = deriveConsolidatedLiquidity(entities.map((e) => ({ entity: e, vault: vaultCacheByKey[`${e.network}:${e.vaultId}`] ?? null })), network);
 
   const handleConnectSubmit = () => {
     if (!/^C[A-Z2-7]{55}$/.test(customId.trim())) return;
@@ -66,7 +66,7 @@ export function VaultSwitcherBar({
           )}
 
           <button type="button" onClick={() => setShowConsolidated((v) => !v)} className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 font-medium">
-            <span>Consolidated ({consolidated.loadedCount}/{consolidated.vaultCount}): {formatUsdCents(consolidated.totalUsdCents)}</span>
+            <span>{network === "mainnet" ? "Mainnet" : "Testnet"} Consolidated ({consolidated.loadedCount}/{consolidated.vaultCount}): {formatUsdCents(consolidated.totalUsdCents)}</span>
             {showConsolidated ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
           </button>
         </div>
@@ -125,8 +125,8 @@ export function VaultSwitcherBar({
 
       {showConsolidated && (
         <div className="subtle-panel p-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-          <div><div style={{ color: "var(--ink-muted)" }}>Total Entities Tracked</div><div className="font-semibold text-sm num-tabular">{consolidated.vaultCount} Vault(s) ({consolidated.loadedCount} Synced)</div></div>
-          <div><div style={{ color: "var(--ink-muted)" }}>Consolidated NAV</div><div className="font-semibold text-sm num-tabular">{formatUsdCents(consolidated.totalUsdCents)}</div></div>
+          <div><div style={{ color: "var(--ink-muted)" }}>Entities ({network.toUpperCase()} ONLY)</div><div className="font-semibold text-sm num-tabular">{consolidated.vaultCount} Vault(s) ({consolidated.loadedCount} Synced){consolidated.excludedOtherNetworkCount > 0 ? ` · ${consolidated.excludedOtherNetworkCount} other-net excluded` : ""}</div></div>
+          <div><div style={{ color: "var(--ink-muted)" }}>Consolidated NAV ({network.toUpperCase()})</div><div className="font-semibold text-sm num-tabular">{formatUsdCents(consolidated.totalUsdCents)}</div></div>
           <div><div style={{ color: "var(--ink-muted)" }}>Aggregate XLM / USDC</div><div className="font-semibold text-sm num-tabular">{formatUsdCents(consolidated.xlmUsdCents)} / {formatUsdCents(consolidated.usdcUsdCents)}</div></div>
           <div><div style={{ color: "var(--ink-muted)" }}>Open Urgent Alerts</div><div className="font-semibold text-sm num-tabular">{consolidated.urgentActionCount} item(s)</div></div>
         </div>

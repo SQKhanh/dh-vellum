@@ -72,7 +72,14 @@ export function GovernancePanel({
     try {
       const r = await runLiveSolvencyVerification(vault.vaultId, network);
       setSolvencyReport(r);
-      onToast(r.overallVerified ? "Cryptographic INV-1 & IMP-1..14 Solvency Verified (0 stroops delta)" : "Solvency proof detected check warning", r.overallVerified ? "ok" : "error");
+      onToast(
+        r.verificationStatus === "FULLY_VERIFIED"
+          ? "Cryptographic INV-1 & IMP-1..14 Solvency Verified (0 stroops delta)"
+          : r.verificationStatus === "MAINNET_RPC_VERIFIED_FACTORY_UNATTESTED"
+            ? "Mainnet RPC Solvency Verified (Factory Unattested)"
+            : "Solvency proof detected check warning",
+        r.overallVerified ? "ok" : "error",
+      );
     } catch (e) {
       onToast(e instanceof Error ? e.message : "Solvency verification failed", "error");
     } finally {
@@ -104,9 +111,15 @@ export function GovernancePanel({
       >
         {solvencyReport && (
           <div className="subtle-panel p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="inline-flex items-center gap-1.5 font-semibold" style={{ color: solvencyReport.overallVerified ? "var(--accent-ok)" : "var(--accent-danger)" }}>
+            <span className="inline-flex items-center gap-1.5 font-semibold" style={{ color: solvencyReport.verificationStatus === "FULLY_VERIFIED" ? "var(--accent-ok)" : solvencyReport.verificationStatus === "MAINNET_RPC_VERIFIED_FACTORY_UNATTESTED" ? "var(--accent-warn)" : "var(--accent-danger)" }}>
               <CheckCircle2 className="h-4 w-4 shrink-0" />
-              <span>INV-1 Verified ({solvencyReport.equations[0].asset} Δ={solvencyReport.equations[0].conservationDeltaStroops} · {solvencyReport.equations[1].asset} Δ={solvencyReport.equations[1].conservationDeltaStroops})</span>
+              <span>
+                {solvencyReport.verificationStatus === "FULLY_VERIFIED"
+                  ? "INV-1 Verified"
+                  : solvencyReport.verificationStatus === "MAINNET_RPC_VERIFIED_FACTORY_UNATTESTED"
+                    ? "MAINNET RPC VERIFIED (FACTORY UNATTESTED)"
+                    : "Solvency Warning"} ({solvencyReport.equations[0].asset} Δ={solvencyReport.equations[0].conservationDeltaStroops} · {solvencyReport.equations[1].asset} Δ={solvencyReport.equations[1].conservationDeltaStroops})
+              </span>
             </span>
             <Link href={`/verify?vault=${vault.vaultId}&net=${network}`} className="underline font-medium" style={{ color: "var(--accent-primary)" }}>Open Full /verify Certificate</Link>
           </div>

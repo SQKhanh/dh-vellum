@@ -20,6 +20,8 @@ export interface ActionInboxItem {
 }
 
 export interface ConsolidatedLiquidity {
+  network: "testnet" | "mainnet";
+  excludedOtherNetworkCount: number;
   vaultCount: number;
   loadedCount: number;
   totalUsdCents: number;
@@ -119,9 +121,14 @@ export function deriveActionInboxItems(
   return items.sort((a, b) => rank[a.severity] - rank[b.severity]);
 }
 
-export function deriveConsolidatedLiquidity(entries: Array<{ entity: SavedVaultEntity; vault: VaultState | null }>): ConsolidatedLiquidity {
+export function deriveConsolidatedLiquidity(
+  entries: Array<{ entity: SavedVaultEntity; vault: VaultState | null }>,
+  activeNetwork?: "testnet" | "mainnet",
+): ConsolidatedLiquidity {
+  const targetNetwork = activeNetwork ?? entries[0]?.entity.network ?? "testnet";
+  const scoped = entries.filter((e) => e.entity.network === targetNetwork);
   let [loadedCount, xlmUsdCents, usdcUsdCents, urgentActionCount] = [0, 0, 0, 0];
-  for (const { vault } of entries) {
+  for (const { vault } of scoped) {
     if (!vault) continue;
     loadedCount += 1;
     const xP = BigInt(Math.max(vault.xlmOracle.conservativeMicro, 0));
@@ -130,5 +137,14 @@ export function deriveConsolidatedLiquidity(entries: Array<{ entity: SavedVaultE
     usdcUsdCents += uP > 0n ? stroopsToUsdCentsCeil(BigInt(vault.totalAllocUsdcStroops || "0"), uP) : 0;
     urgentActionCount += deriveActionInboxItems(vault, "cfo").length;
   }
-  return { vaultCount: entries.length, loadedCount, totalUsdCents: xlmUsdCents + usdcUsdCents, xlmUsdCents, usdcUsdCents, urgentActionCount };
+  return {
+    network: targetNetwork,
+    excludedOtherNetworkCount: entries.length - scoped.length,
+    vaultCount: scoped.length,
+    loadedCount,
+    totalUsdCents: xlmUsdCents + usdcUsdCents,
+    xlmUsdCents,
+    usdcUsdCents,
+    urgentActionCount,
+  };
 }

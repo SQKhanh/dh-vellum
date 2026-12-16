@@ -30,6 +30,7 @@ export const makeMockVaultState = (o: Partial<VaultState> = {}): VaultState => (
   },
   govNonce: 2, lastTtlBumpLedger: 100,
   totalAllocXlmStroops: "5000000000", totalAllocUsdcStroops: "100000000",
+  sacXlmStroops: "5000000000", sacUsdcStroops: "100000000",
   unallocatedXlmStroops: "0", unallocatedUsdcStroops: "0",
   cfoSigners: [{ signerHashHex: "ab".repeat(32), kind: "ML-DSA-65", kindCode: 1, weight: 2, active: true, addr: null }],
   lanes: [makeMockLane()], disbursements: [], incidents: [],

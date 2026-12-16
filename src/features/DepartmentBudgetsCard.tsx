@@ -41,11 +41,12 @@ export function DepartmentBudgetsCard({
       const raw = draftUsd[r.laneId];
       if (raw === undefined) continue;
       const num = Number(raw);
-      if (!Number.isFinite(num) || num <= 0) {
-        onToast?.(`Invalid monthly budget ($) for #${r.laneId}`, "error");
+      const cents = Math.round(num * 100);
+      if (!Number.isFinite(num) || num < 1 || cents < 100 || num > 100_000_000) {
+        onToast?.(`Invalid monthly budget ($) for #${r.laneId} (min $1.00)`, "error");
         return;
       }
-      next[r.laneId] = Math.round(num * 100);
+      next[r.laneId] = cents;
     }
     setSavedMap(saveDepartmentBudgets(vault.vaultId, next));
     setDraftUsd({});

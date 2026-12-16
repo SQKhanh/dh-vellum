@@ -16,6 +16,8 @@ export interface GroupEntityRow {
 }
 
 export interface ConsolidatedGroupSummary {
+  network: "testnet" | "mainnet";
+  excludedOtherNetworkCount: number;
   entityCount: number;
   loadedCount: number;
   totalUsdCents: number;
@@ -25,14 +27,19 @@ export interface ConsolidatedGroupSummary {
   rows: GroupEntityRow[];
 }
 
+/** Consolidates vaults strictly within one Stellar network so Testnet play-money never enters Mainnet totals ([RT9-MED-1]). */
 export function buildConsolidatedGroupReport(
   entries: Array<{ entity: SavedVaultEntity; vault: VaultState | null }>,
   eurPerUsd: number | null = null,
+  activeNetwork?: "testnet" | "mainnet",
 ): ConsolidatedGroupSummary {
+  const targetNetwork = activeNetwork ?? entries[0]?.entity.network ?? "testnet";
+  const scoped = entries.filter((e) => e.entity.network === targetNetwork);
+  const excludedOtherNetworkCount = entries.length - scoped.length;
   let [loadedCount, totalUsdCents, totalXlmStroops, totalUsdcStroops] = [0, 0, 0n, 0n];
   const rows: GroupEntityRow[] = [];
 
-  for (const { entity, vault } of entries) {
+  for (const { entity, vault } of scoped) {
     if (!vault) continue;
     loadedCount += 1;
     const xP = BigInt(Math.max(vault.xlmOracle.conservativeMicro, 0));
@@ -59,5 +66,15 @@ export function buildConsolidatedGroupReport(
   }
 
   const totalEurCents = eurPerUsd && eurPerUsd > 0 ? Math.round(totalUsdCents * eurPerUsd) : null;
-  return { entityCount: entries.length, loadedCount, totalUsdCents, totalEurCents, totalXlmStroops, totalUsdcStroops, rows };
+  return {
+    network: targetNetwork,
+    excludedOtherNetworkCount,
+    entityCount: scoped.length,
+    loadedCount,
+    totalUsdCents,
+    totalEurCents,
+    totalXlmStroops,
+    totalUsdcStroops,
+    rows,
+  };
 }

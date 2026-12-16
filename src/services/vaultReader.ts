@@ -209,6 +209,7 @@ async function fetchFreshVaultState(vaultId: string, network: "testnet" | "mainn
     },
     govNonce: toNum(cntRaw.gov_nonce), lastTtlBumpLedger: toNum(cntRaw.last_ttl_bump_ledger),
     totalAllocXlmStroops: totalAllocXlm.toString(), totalAllocUsdcStroops: totalAllocUsdc.toString(),
+    sacXlmStroops: sacXlm.toString(), sacUsdcStroops: sacUsdc.toString(),
     unallocatedXlmStroops: (sacXlm > totalAllocXlm ? sacXlm - totalAllocXlm : 0n).toString(),
     unallocatedUsdcStroops: (sacUsdc > totalAllocUsdc ? sacUsdc - totalAllocUsdc : 0n).toString(),
     cfoSigners, lanes, disbursements, incidents, xlmOracle, usdcOracle, chainlinkRefs, ledger, ttlEntries,

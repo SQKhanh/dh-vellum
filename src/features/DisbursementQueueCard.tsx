@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { formatTokens, formatUsdCents } from "@/domain/policyMath";
 import type { DisbursementView, VaultState } from "@/domain/types";
 import { lookupInvoiceMetadata } from "@/services/sandboxClient";
@@ -18,12 +18,11 @@ export function DisbursementQueueCard({
   onExecute: (id: number) => void; onCancel: (id: number) => void; onTimelockExpired: () => void;
 }) {
   const [elapsedSec, setElapsedSec] = useState(0);
-  const expiredSyncRef = useRef<Set<number>>(new Set());
   const rows = [...vault.disbursements].sort((a, b) => b.id - a.id);
   const liveNowSec = ledgerNowSec + elapsedSec;
-  const hasCooling = rows.some((d) => d.status === "Approved" && d.executableAfterTs > liveNowSec);
+  const anyApproved = rows.some((d) => d.status === "Approved");
+  const awaitingLedgerSync = rows.some((d) => d.status === "Approved" && d.executableAfterTs <= liveNowSec && d.executableAfterTs > ledgerNowSec);
 
-  const anyApproved = vault.disbursements.some((d) => d.status === "Approved");
   useEffect(() => { setElapsedSec(0); }, [ledgerNowSec, vault.vaultId]);
 
   useEffect(() => {
@@ -33,12 +32,11 @@ export function DisbursementQueueCard({
   }, [anyApproved]);
 
   useEffect(() => {
-    const newlyReady = rows.find((d) => d.status === "Approved" && d.executableAfterTs <= liveNowSec && !expiredSyncRef.current.has(d.id));
-    if (newlyReady && elapsedSec > 0) {
-      expiredSyncRef.current.add(newlyReady.id);
-      onTimelockExpired();
-    }
-  }, [rows, liveNowSec, elapsedSec, onTimelockExpired]);
+    if (!awaitingLedgerSync) return;
+    onTimelockExpired();
+    const poll = setInterval(() => onTimelockExpired(), 3000);
+    return () => clearInterval(poll);
+  }, [awaitingLedgerSync, onTimelockExpired]);
 
   return (
     <Panel title="Unified Disbursement Queue (Singles & Atomic Payroll Batches)" subtitle="Single disbursements and up to 10-item atomic payroll batches share CFO weighted quorum + timelock enforcement.">
@@ -47,7 +45,8 @@ export function DisbursementQueueCard({
       ) : (
         <div className="space-y-3">
           {rows.map((d: DisbursementView) => {
-            const view = timelockStatusView(d.status, d.executableAfterTs, d.expiresAtTs, liveNowSec);
+            const viewNowSec = d.status === "Approved" && d.executableAfterTs > ledgerNowSec ? Math.min(liveNowSec, d.executableAfterTs - 1) : liveNowSec;
+            const view = timelockStatusView(d.status, d.executableAfterTs, d.expiresAtTs, viewNowSec);
             const needsPq = d.totalUsdCents > vault.config.pqOnlyUsdCents;
             const isBatch = d.items.length > 1;
             const first = d.items[0];
@@ -83,7 +82,8 @@ export function DisbursementQueueCard({
                 <QuorumActionBar
                   itemId={d.id} prefix={isBatch ? "b" : "p"} status={d.status}
                   approvalWeight={d.approvalWeight} pqApproved={d.pqApproved} needsPq={needsPq}
-                  remainingSec={hasCooling || d.executableAfterTs > liveNowSec ? view.remaining : 0} config={vault.config} signers={signers}
+                  remainingSec={d.status !== "Approved" ? 0 : d.executableAfterTs > liveNowSec ? view.remaining : d.executableAfterTs > ledgerNowSec ? Math.max(1, d.executableAfterTs - ledgerNowSec) : 0}
+                  config={vault.config} signers={signers}
                   hasHardwareCosigner={hasHardwareCosigner} canWriteSandbox={canWriteSandbox}
                   isCfo={isCfo} isReadOnlyAuditor={isReadOnlyAuditor} busy={busy}
                   onApprove={(m) => onApprove(d.id, m)} onExecute={() => onExecute(d.id)} onCancel={() => onCancel(d.id)}

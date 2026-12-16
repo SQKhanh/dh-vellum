@@ -19,12 +19,17 @@ export interface DepartmentBudgetRow {
 export const BUDGETS_STORAGE_KEY = "vellum:dept-budgets:v1";
 export const BUDGETS_UPDATED_EVENT = "vellum:budgets-updated";
 
+const BLOCKED_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const FALLBACK_TS_SEC = 1_765_843_200;
+
 export function loadDepartmentBudgets(
   vaultId: string,
   storage: StorageAdapter = createBrowserStorageAdapter(),
 ): Record<number, number> {
+  if (!vaultId || BLOCKED_KEYS.has(vaultId)) return {};
   const all = safeJsonParse<Record<string, unknown>>(storage.getItem(BUDGETS_STORAGE_KEY));
-  const vaultMap = all?.[vaultId];
+  if (!all || Array.isArray(all) || !Object.prototype.hasOwnProperty.call(all, vaultId)) return {};
+  const vaultMap = all[vaultId];
   if (!vaultMap || typeof vaultMap !== "object" || Array.isArray(vaultMap)) return {};
   const out: Record<number, number> = {};
   for (const [k, v] of Object.entries(vaultMap)) {
@@ -41,13 +46,22 @@ export function saveDepartmentBudgets(
   budgets: Record<number, number>,
   storage: StorageAdapter = createBrowserStorageAdapter(),
 ): Record<number, number> {
-  const existing = safeJsonParse<Record<string, Record<number, number>>>(storage.getItem(BUDGETS_STORAGE_KEY)) ?? {};
+  if (!vaultId || BLOCKED_KEYS.has(vaultId)) return {};
+  const existingRaw = safeJsonParse<unknown>(storage.getItem(BUDGETS_STORAGE_KEY));
+  const safeExisting: Record<string, Record<number, number>> = {};
+  if (existingRaw && typeof existingRaw === "object" && !Array.isArray(existingRaw)) {
+    for (const [k, v] of Object.entries(existingRaw)) {
+      if (!BLOCKED_KEYS.has(k) && v && typeof v === "object" && !Array.isArray(v)) {
+        safeExisting[k] = v as Record<number, number>;
+      }
+    }
+  }
   const clean: Record<number, number> = {};
   for (const [k, v] of Object.entries(budgets)) {
     const id = Number(k);
     if (Number.isInteger(id) && id > 0 && Number.isFinite(v) && v >= 0) clean[id] = Math.round(v);
   }
-  storage.setItem(BUDGETS_STORAGE_KEY, JSON.stringify({ ...existing, [vaultId]: clean }));
+  storage.setItem(BUDGETS_STORAGE_KEY, JSON.stringify({ ...safeExisting, [vaultId]: clean }));
   if (typeof window !== "undefined") window.dispatchEvent(new Event(BUDGETS_UPDATED_EVENT));
   return clean;
 }
@@ -59,9 +73,11 @@ export function computeDepartmentBudgets(
 ): DepartmentBudgetRow[] {
   const xP = BigInt(Math.max(vault.xlmOracle.conservativeMicro, 0));
   const uP = BigInt(Math.max(vault.usdcOracle.conservativeMicro, 0));
-  const sec = Number.isFinite(vault.ledger.closeTimeSec) && vault.ledger.closeTimeSec > 0 ? vault.ledger.closeTimeSec : 1_765_843_200;
+  const rawSec = vault.ledger.closeTimeSec;
+  const sec = Number.isFinite(rawSec) && rawSec >= 1_577_836_800 && rawSec <= 4_102_444_800 ? rawSec : FALLBACK_TS_SEC;
   const d = new Date(sec * 1000);
-  const [year, month, dayOfMonth] = [d.getUTCFullYear(), d.getUTCMonth(), Math.max(1, d.getUTCDate())];
+  const safeD = Number.isNaN(d.getTime()) ? new Date(FALLBACK_TS_SEC * 1000) : d;
+  const [year, month, dayOfMonth] = [safeD.getUTCFullYear(), safeD.getUTCMonth(), Math.max(1, safeD.getUTCDate())];
   const daysInMonth = Math.max(dayOfMonth, new Date(Date.UTC(year, month + 1, 0)).getUTCDate());
 
   const actualByLane = new Map<number, number>();

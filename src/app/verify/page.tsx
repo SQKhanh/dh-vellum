@@ -97,9 +97,18 @@ function VerifyPortalInner() {
           <div className="space-y-4">
             <div className="subtle-panel p-3.5 flex flex-wrap items-center justify-between gap-2">
               <div className="space-y-0.5 min-w-0">
-                <div className="font-bold text-sm flex items-center gap-2">
-                  <span>{report.overallVerified ? "CRYPTOGRAPHICALLY VERIFIED" : "VERIFICATION WARNING"}</span>
-                  <StatusLabel tone={report.overallVerified ? "ok" : "danger"} text={report.overallVerified ? "ALL PROOFS PASS" : "CHECK FAILED"} />
+                <div className="font-bold text-sm flex flex-wrap items-center gap-2">
+                  <span>
+                    {report.verificationStatus === "FULLY_VERIFIED"
+                      ? "CRYPTOGRAPHICALLY VERIFIED"
+                      : report.verificationStatus === "MAINNET_RPC_VERIFIED_FACTORY_UNATTESTED"
+                        ? (report.network === "mainnet" ? "MAINNET RPC VERIFIED (FACTORY UNATTESTED)" : "RPC VERIFIED (FACTORY UNATTESTED)")
+                        : "VERIFICATION WARNING"}
+                  </span>
+                  <StatusLabel
+                    tone={report.verificationStatus === "FULLY_VERIFIED" ? "ok" : report.verificationStatus === "MAINNET_RPC_VERIFIED_FACTORY_UNATTESTED" ? "warn" : "danger"}
+                    text={report.verificationStatus === "FULLY_VERIFIED" ? "ALL PROOFS PASS" : report.verificationStatus === "MAINNET_RPC_VERIFIED_FACTORY_UNATTESTED" ? "FACTORY UNATTESTED" : "CHECK FAILED"}
+                  />
                 </div>
                 <div className="code-addr flex flex-wrap items-center gap-x-2 break-all" style={{ color: "var(--ink-muted)" }}>
                   <a href={explorerContractUrl(report.vaultId, report.network)} target="_blank" rel="noreferrer" className="inline-flex min-h-[44px] items-center underline">{shortenAddr(report.vaultId, 8, 8)}</a>

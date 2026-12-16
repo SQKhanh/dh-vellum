@@ -28,27 +28,44 @@ export interface SolvencyProofReport {
   liveWasmSha256Hex: string | null;
   expectedWasmSha256Hex: string | null;
   wasmMatched: boolean | null;
+  factoryAttested: boolean;
+  solvencyVerified: boolean;
+  verificationStatus: "FULLY_VERIFIED" | "MAINNET_RPC_VERIFIED_FACTORY_UNATTESTED" | "VERIFICATION_WARNING";
   equations: [SolvencyEquationCheck, SolvencyEquationCheck];
   invariants: InvariantCheckRow[];
   overallVerified: boolean;
 }
 
+const INT_RX = /^-?\d+$/;
+
+/** Verifies INV-1 conservation using actual on-chain SAC balance rather than derived unallocated delta ([RT9-MED-2]). */
 export function verifyAssetEquation(vault: VaultState, asset: "XLM" | "USDC"): SolvencyEquationCheck {
   let laneSum = 0n;
   for (const lane of vault.lanes) {
     laneSum += BigInt(asset === "USDC" ? lane.usdcBalanceStroops || "0" : lane.xlmBalanceStroops || "0");
   }
   const totalAlloc = BigInt(asset === "USDC" ? vault.totalAllocUsdcStroops || "0" : vault.totalAllocXlmStroops || "0");
-  const unalloc = BigInt(asset === "USDC" ? vault.unallocatedUsdcStroops || "0" : vault.unallocatedXlmStroops || "0");
-  const sacBal = totalAlloc + unalloc;
-  const delta = totalAlloc - laneSum;
-  const conserved = delta === 0n && sacBal >= totalAlloc && unalloc >= 0n;
+  const rawSac = asset === "USDC" ? vault.sacUsdcStroops : vault.sacXlmStroops;
+  const hasSac = typeof rawSac === "string" && INT_RX.test(rawSac);
+  if (!hasSac) {
+    const delta = totalAlloc !== laneSum ? totalAlloc - laneSum : -totalAlloc;
+    return {
+      asset, laneSumStroops: laneSum.toString(), totalAllocatedStroops: totalAlloc.toString(),
+      sacBalanceStroops: "0", unallocatedStroops: (-totalAlloc).toString(),
+      conservationDeltaStroops: delta.toString(), conserved: false,
+    };
+  }
+  const sacBal = BigInt(rawSac);
+  const signedUnalloc = sacBal - totalAlloc;
+  const allocDelta = totalAlloc - laneSum;
+  const conserved = allocDelta === 0n && sacBal >= totalAlloc && sacBal >= laneSum;
+  const delta = allocDelta !== 0n ? allocDelta : (sacBal < totalAlloc ? sacBal - totalAlloc : 0n);
   return {
     asset,
     laneSumStroops: laneSum.toString(),
     totalAllocatedStroops: totalAlloc.toString(),
     sacBalanceStroops: sacBal.toString(),
-    unallocatedStroops: unalloc.toString(),
+    unallocatedStroops: signedUnalloc.toString(),
     conservationDeltaStroops: delta.toString(),
     conserved,
   };
@@ -71,22 +88,34 @@ export function buildSolvencyProofReport(params: {
   const activePqCount = vault.cfoSigners.filter((s) => s.active && s.kindCode === 1).length;
   const usdcMicro = vault.usdcOracle.conservativeMicro;
   const usdcInBand = usdcMicro > 0 && usdcMicro >= vault.oracleCfg.minUsdcMicro && usdcMicro <= vault.oracleCfg.maxUsdcMicro;
-  const minTtlRem = vault.ttlEntries.length > 0 ? Math.min(...vault.ttlEntries.map((t) => t.remainingLedgers)) : 1;
+  const ttlChecked = vault.ttlEntries.length > 0;
+  const minTtlRem = ttlChecked ? Math.min(...vault.ttlEntries.map((t) => t.remainingLedgers)) : 0;
+  const { proposer, auditor } = vault.config;
+  const rolesDistinct = proposer !== auditor && proposer !== vault.vaultId && auditor !== vault.vaultId &&
+    !vault.lanes.some((l) => l.delegate === proposer || l.delegate === auditor || l.delegate === vault.vaultId);
 
   const invariants: InvariantCheckRow[] = [
     { id: "INV-1", label: "Exact XLM + USDC Conservation (0 stroop error)", passed: eqXlm.conserved && eqUsdc.conserved, detail: `XLM Δ=${eqXlm.conservationDeltaStroops} · USDC Δ=${eqUsdc.conservationDeltaStroops}` },
     { id: "IMP-2", label: "Weighted Quorum & ML-DSA-65 Root Invariant", passed: activeWeight >= vault.config.quorumThreshold && activePqCount >= 1 && vault.config.cfoPqPkHashHex.length === 64, detail: `Active weight ${activeWeight} >= ${vault.config.quorumThreshold}, PQ root(s): ${activePqCount}` },
-    { id: "IMP-4", label: "Proposer / Auditor Role Separation", passed: vault.config.proposer !== vault.config.auditor && vault.config.proposer !== vault.vaultId, detail: `Proposer != Auditor != Vault` },
+    { id: "IMP-4", label: "Proposer / Auditor / Delegate Role Separation", passed: rolesDistinct, detail: rolesDistinct ? "Proposer != Auditor != Delegates != Vault" : "Role address collision detected" },
     { id: "ORACLE", label: "Dual-Oracle Circuit Breaker & USDC Corridor", passed: vault.xlmOracle.conservativeMicro > 0 && usdcInBand, detail: `USDC $${(usdcMicro / 1e8).toFixed(4)} in [$${(vault.oracleCfg.minUsdcMicro / 1e8).toFixed(3)}..$${(vault.oracleCfg.maxUsdcMicro / 1e8).toFixed(3)}]` },
-    { id: "RENT", label: "Soroban Persistent State Alive", passed: minTtlRem > 0, detail: `Shortest remaining TTL: ${minTtlRem.toLocaleString()} ledgers` },
+    { id: "RENT", label: "Soroban Persistent State Alive", passed: ttlChecked && minTtlRem > 0, detail: ttlChecked ? `Shortest remaining TTL: ${minTtlRem.toLocaleString()} ledgers` : "Unverified (0 Soroban TTL entries loaded)" },
   ];
 
-  const allInvPass = invariants.every((i) => i.passed);
-  const overallVerified = allInvPass && factoryVerified !== false && wasmMatched !== false;
+  const solvencyVerified = invariants.every((i) => i.passed);
+  const factoryAttested = factoryVerified === true && wasmMatched === true;
+  const overallVerified = solvencyVerified && factoryVerified !== false && wasmMatched !== false;
+  const verificationStatus: SolvencyProofReport["verificationStatus"] = !overallVerified
+    ? "VERIFICATION_WARNING"
+    : factoryAttested
+      ? "FULLY_VERIFIED"
+      : "MAINNET_RPC_VERIFIED_FACTORY_UNATTESTED";
+
   return {
     vaultId: vault.vaultId, network, verifiedAtIso: new Date().toISOString(),
     ledgerSequence: vault.ledger.sequence, protocolVersion: vault.ledger.protocolVersion,
     factoryId, factoryVerified, liveWasmSha256Hex: liveWasm, expectedWasmSha256Hex, wasmMatched,
+    factoryAttested, solvencyVerified, verificationStatus,
     equations: [eqXlm, eqUsdc], invariants, overallVerified,
   };
 }

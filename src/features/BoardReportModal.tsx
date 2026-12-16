@@ -12,6 +12,7 @@ import { computeRwaYieldPlan, formatEurCents, loadRwaSweepPrefs } from "@/domain
 import type { SavedVaultEntity } from "@/domain/storageAdapter";
 import type { VaultState } from "@/domain/types";
 import { loadLiveEurRate } from "@/services/stellarFxService";
+import { useVaultNetwork } from "./shared/StatusHelpers";
 
 export function BoardReportModal({
   open, vault, recon, apBills = [], allEntities, onClose,
@@ -19,6 +20,7 @@ export function BoardReportModal({
   open: boolean; vault: VaultState; recon: ReconciliationSummary; apBills?: ApBillItem[];
   allEntities?: Array<{ entity: SavedVaultEntity; vault: VaultState | null }>; onClose: () => void;
 }) {
+  const network = useVaultNetwork();
   const [scope, setScope] = useState<"single" | "group">("single");
   const [eurPerUsd, setEurPerUsd] = useState<number | null>(null);
   useEffect(() => {
@@ -39,8 +41,8 @@ export function BoardReportModal({
     [vault, eurPerUsd],
   );
   const group = useMemo(
-    () => buildConsolidatedGroupReport(allEntities ?? [{ entity: { vaultId: vault.vaultId, name: "Active Treasury", network: "testnet", preset: "enterprise", pinned: true, addedAtIso: "" }, vault }], eurPerUsd),
-    [allEntities, vault, eurPerUsd],
+    () => buildConsolidatedGroupReport(allEntities ?? [{ entity: { vaultId: vault.vaultId, name: "Active Treasury", network, preset: "enterprise", pinned: true, addedAtIso: "" }, vault }], eurPerUsd, network),
+    [allEntities, vault, eurPerUsd, network],
   );
 
   if (!open) return null;
@@ -84,7 +86,10 @@ export function BoardReportModal({
 
         {scope === "group" && (
           <div className="space-y-2">
-            <div className="font-semibold text-sm">Consolidated Multi-Entity Balance Summary ({group.loadedCount} Loaded Entities)</div>
+            <div className="font-semibold text-sm">
+              Consolidated {group.network.toUpperCase()} Group Balance Summary ({group.loadedCount} Entities · {group.network === "mainnet" ? "MAINNET ONLY" : "TESTNET ONLY (SANDBOX)"}
+              {group.excludedOtherNetworkCount > 0 ? ` · ${group.excludedOtherNetworkCount} cross-network vault(s) excluded` : ""})
+            </div>
             <table className="w-full text-left border-collapse">
               <thead><tr style={{ color: "var(--ink-muted)" }}><th className="py-1.5 pr-3">Entity / Vault</th><th className="py-1.5 pr-3">Network</th><th className="py-1.5 pr-3">XLM / USDC</th><th className="py-1.5 text-right">NAV (USD / EUR)</th></tr></thead>
               <tbody>
