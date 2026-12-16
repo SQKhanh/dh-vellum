@@ -1,6 +1,10 @@
 import {
+  Account,
   Address,
+  Asset,
   Contract,
+  Keypair,
+  Operation,
   TransactionBuilder,
   rpc,
   scValToNative,
@@ -11,6 +15,7 @@ import {
   TESTNET_HORIZON_URL,
   TESTNET_PASSPHRASE,
   TESTNET_RPC_URL,
+  USDC_ISSUER_TESTNET,
 } from "./constants";
 import type { LedgerTelemetry, TtlEntryView } from "@/domain/types";
 
@@ -87,6 +92,7 @@ export async function fetchTtlEntries(
   currentLedger: number,
   laneIds: number[],
   proposalIds: number[],
+  batchIds: number[] = [],
 ): Promise<TtlEntryView[]> {
   const server = getRpcServer();
   const vaultScAddr = new Address(vaultId).toScAddress();
@@ -125,6 +131,20 @@ export async function fetchTtlEntries(
           key: xdr.ScVal.scvVec([
             xdr.ScVal.scvSymbol("Proposal"),
             xdr.ScVal.scvU64(xdr.Uint64.fromString(String(pid))),
+          ]),
+          durability: xdr.ContractDataDurability.persistent,
+        }),
+      ),
+    })),
+    ...batchIds.slice(0, 2).map((bid) => ({
+      label: `Batch #${bid}`,
+      keyType: "Persistent" as const,
+      key: xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: vaultScAddr,
+          key: xdr.ScVal.scvVec([
+            xdr.ScVal.scvSymbol("BatchProposal"),
+            xdr.ScVal.scvU64(xdr.Uint64.fromString(String(bid))),
           ]),
           durability: xdr.ContractDataDurability.persistent,
         }),
@@ -196,5 +216,46 @@ export async function fetchHorizonFallbackTxs(accountOrContract: string): Promis
     }));
   } catch {
     return [];
+  }
+}
+
+export async function submitHorizonUsdcTrustlines(
+  feePayer: Keypair,
+  targets: Keypair[],
+): Promise<boolean> {
+  if (targets.length === 0) return true;
+  try {
+    const acctRes = await fetch(`${TESTNET_HORIZON_URL}/accounts/${feePayer.publicKey()}`, {
+      cache: "no-store",
+    });
+    if (!acctRes.ok) return false;
+    const acctJson = (await acctRes.json()) as { sequence?: string };
+    if (!acctJson.sequence) return false;
+    const usdc = new Asset("USDC", USDC_ISSUER_TESTNET);
+    const builder = new TransactionBuilder(new Account(feePayer.publicKey(), acctJson.sequence), {
+      fee: "1000",
+      networkPassphrase: TESTNET_PASSPHRASE,
+    });
+    for (const kp of targets) {
+      builder.addOperation(Operation.changeTrust({ asset: usdc, source: kp.publicKey() }));
+    }
+    const tx = builder.setTimeout(60).build();
+    const seen = new Set<string>([feePayer.publicKey()]);
+    const allSigners = [feePayer];
+    for (const kp of targets) {
+      if (!seen.has(kp.publicKey())) {
+        seen.add(kp.publicKey());
+        allSigners.push(kp);
+      }
+    }
+    tx.sign(...allSigners);
+    const subRes = await fetch(`${TESTNET_HORIZON_URL}/transactions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ tx: tx.toXDR() }),
+    });
+    return subRes.ok;
+  } catch {
+    return false;
   }
 }

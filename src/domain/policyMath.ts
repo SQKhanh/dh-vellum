@@ -38,6 +38,12 @@ export const VELLUM_ERROR_LABELS: Record<number, string> = {
   32: "Exceeds P-256 threshold — CFO ML-DSA-65 approval required",
   33: "Proposal validity window expired",
   34: "Role conflict: Proposer/Auditor cannot share an operational delegate address",
+  35: "CFO signer already approved this proposal or batch",
+  36: "CFO signer record not found",
+  37: "Quorum cannot drop below threshold or remove the last ML-DSA-65 signer",
+  38: "Source and destination sub-account lanes must differ",
+  39: "Batch payout must contain between 2 and 10 items",
+  40: "Unauthorized or inactive CFO quorum signer",
 };
 
 export function errorLabel(code: number): string {

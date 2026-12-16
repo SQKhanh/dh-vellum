@@ -1,9 +1,11 @@
 "use client";
 
+import { useMemo, useState } from "react";
 import { buildAuditPackCsv, buildAuditPackJson } from "@/domain/auditExport";
 import { explorerTxUrl } from "@/domain/links";
 import { formatTokens, shortenAddr } from "@/domain/policyMath";
-import type { VaultState } from "@/domain/types";
+import { filterLedgerEvents } from "@/domain/treasuryAnalytics";
+import type { AssetCode, VaultState } from "@/domain/types";
 import { AddressLink, StatusLabel } from "./shared/StatusHelpers";
 
 function triggerDownload(filename: string, content: string, mime: string): void {
@@ -17,6 +19,26 @@ function triggerDownload(filename: string, content: string, mime: string): void 
 }
 
 export function AuditTrailCard({ vault }: { vault: VaultState }) {
+  const [query, setQuery] = useState("");
+  const [kindFilter, setKindFilter] = useState("ALL");
+  const [laneFilter, setLaneFilter] = useState<string>("ALL");
+  const [assetFilter, setAssetFilter] = useState<AssetCode | "ALL">("ALL");
+
+  const distinctKinds = useMemo(
+    () => ["ALL", ...Array.from(new Set(vault.recentEvents.map((e) => e.kind)))],
+    [vault.recentEvents],
+  );
+  const filteredEvents = useMemo(
+    () =>
+      filterLedgerEvents(vault.recentEvents, {
+        query,
+        kind: kindFilter,
+        laneId: laneFilter === "ALL" ? null : Number(laneFilter),
+        asset: assetFilter,
+      }),
+    [vault.recentEvents, query, kindFilter, laneFilter, assetFilter],
+  );
+
   return (
     <div className="space-y-6">
       <section className="surface-panel p-5">
@@ -92,16 +114,64 @@ export function AuditTrailCard({ vault }: { vault: VaultState }) {
           </div>
         )}
 
-        <h3 className="mb-2 mt-5 text-sm font-semibold">
-          On-Chain Soroban Event Stream ({vault.recentEvents.length})
-        </h3>
-        {vault.recentEvents.length === 0 ? (
+        <div className="mb-3 mt-5 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold">
+            On-Chain Soroban Event Stream ({filteredEvents.length} / {vault.recentEvents.length})
+          </h3>
+          <div className="flex flex-wrap gap-2">
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Filter hash or detail..."
+              className="field-input min-h-[44px] w-44 px-2.5 text-xs"
+              aria-label="Filter ledger events"
+            />
+            <select
+              value={kindFilter}
+              onChange={(e) => setKindFilter(e.target.value)}
+              className="field-input min-h-[44px] px-2 text-xs"
+              aria-label="Filter event kind"
+            >
+              {distinctKinds.map((k) => (
+                <option key={k} value={k}>
+                  {k === "ALL" ? "All Event Types" : k}
+                </option>
+              ))}
+            </select>
+            <select
+              value={laneFilter}
+              onChange={(e) => setLaneFilter(e.target.value)}
+              className="field-input min-h-[44px] px-2 text-xs"
+              aria-label="Filter lane"
+            >
+              <option value="ALL">All Lanes</option>
+              {vault.lanes.map((l) => (
+                <option key={l.laneId} value={String(l.laneId)}>
+                  #{l.laneId} {l.label}
+                </option>
+              ))}
+            </select>
+            <select
+              value={assetFilter}
+              onChange={(e) => setAssetFilter(e.target.value as AssetCode | "ALL")}
+              className="field-input min-h-[44px] px-2 text-xs"
+              aria-label="Filter asset"
+            >
+              <option value="ALL">All Assets</option>
+              <option value="XLM">XLM</option>
+              <option value="USDC">USDC</option>
+            </select>
+          </div>
+        </div>
+        {filteredEvents.length === 0 ? (
           <div className="subtle-panel p-3 text-xs" style={{ color: "var(--ink-muted)" }}>
-            Recent 2,000-ledger window contains no archived events for this contract yet.
+            {vault.recentEvents.length === 0
+              ? "Recent 4,000-ledger window contains no archived events for this contract yet."
+              : "No events match your active ledger filters."}
           </div>
         ) : (
           <div className="space-y-2">
-            {vault.recentEvents.map((ev) => (
+            {filteredEvents.map((ev) => (
               <div
                 key={ev.id}
                 className="subtle-panel flex flex-wrap items-center justify-between gap-2 p-3 text-xs"

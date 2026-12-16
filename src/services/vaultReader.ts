@@ -5,7 +5,7 @@ import {
   USDC_SAC_TESTNET,
   XLM_SAC_TESTNET,
 } from "@/adapters/constants";
-import { bytesToHex, encodeMuxedContractAddress } from "@/adapters/crypto";
+import { encodeMuxedContractAddress } from "@/adapters/crypto";
 import {
   fetchEventsClamped,
   fetchTtlEntries,
@@ -13,13 +13,13 @@ import {
   simulateReadOnly,
 } from "@/adapters/stellarRpc";
 import deployment from "@/config/testnet-deployment.json";
-import { errorLabel } from "@/domain/policyMath";
 import type {
+  BatchProposalItem,
+  CfoSignerView,
   IncidentItem,
   LedgerEventItem,
   OracleCfgView,
   ProposalItem,
-  ProposalStatus,
   SubAccountLane,
   VaultConfigView,
   VaultState,
@@ -30,19 +30,13 @@ import {
   readOracleSnapshot,
   toNum,
 } from "./oracleReader";
-
-function toHex(v: unknown): string {
-  if (v instanceof Uint8Array) return bytesToHex(v);
-  if (Array.isArray(v)) return bytesToHex(Uint8Array.from(v as number[]));
-  return String(v ?? "");
-}
-
-function mapStatus(s: number): ProposalStatus {
-  if (s === 1) return "Approved";
-  if (s === 2) return "Executed";
-  if (s === 3) return "Cancelled";
-  return "Pending";
-}
+import {
+  parseBatchProposal,
+  parseCfoSigner,
+  parseIncidentRecord,
+  parseSingleProposal,
+  rawToHex,
+} from "./vaultReaderHelpers";
 
 export async function loadVaultState(
   vaultIdInput?: string,
@@ -71,8 +65,11 @@ export async function loadVaultState(
 
   const rawCfg = cfgRes.value;
   const config: VaultConfigView = {
-    cfoPqPkHashHex: toHex(rawCfg.cfo_pq_pk_hash),
-    cfoPasskeyPkHex: rawCfg.cfo_passkey_pk ? toHex(rawCfg.cfo_passkey_pk) : null,
+    cfoPqPkHashHex: rawToHex(rawCfg.cfo_pq_pk_hash),
+    cfoPasskeyPkHex: rawCfg.cfo_passkey_pk ? rawToHex(rawCfg.cfo_passkey_pk) : null,
+    webauthnRpIdHashHex: rawCfg.webauthn_rp_id_hash ? rawToHex(rawCfg.webauthn_rp_id_hash) : null,
+    requireWebauthnUv: Boolean(rawCfg.require_webauthn_uv),
+    quorumThreshold: Math.max(1, toNum(rawCfg.quorum_threshold || 1)),
     proposer: String(rawCfg.proposer),
     auditor: String(rawCfg.auditor),
     xlmSac: String(rawCfg.xlm_sac || XLM_SAC_TESTNET),
@@ -97,8 +94,10 @@ export async function loadVaultState(
   const rawCnt = cntRes.value;
   const laneCount = toNum(rawCnt.lane_count);
   const nextProposalId = toNum(rawCnt.next_proposal_id);
+  const nextBatchId = toNum(rawCnt.next_batch_id);
   const nextIncidentId = toNum(rawCnt.next_incident_id);
   const govNonce = toNum(rawCnt.gov_nonce);
+  const signerCount = toNum(rawCnt.signer_count);
   const lastTtlBumpLedger = toNum(rawCnt.last_ttl_bump_ledger);
   const dayBucket = Math.floor(ledger.closeTimeSec / 86400);
 
@@ -107,15 +106,22 @@ export async function loadVaultState(
     { length: Math.min(20, nextProposalId) },
     (_, i) => nextProposalId - 1 - i,
   );
+  const batchIds = Array.from(
+    { length: Math.min(10, nextBatchId) },
+    (_, i) => nextBatchId - 1 - i,
+  );
   const incidentIds = Array.from(
     { length: Math.min(20, nextIncidentId) },
     (_, i) => nextIncidentId - 1 - i,
   );
+  const signerIndices = Array.from({ length: Math.min(16, signerCount) }, (_, i) => i);
 
-  // Batch 1: Fetch all lane headers, proposals, incidents, totals, oracles, and events concurrently!
+  // Batch 1: Fetch lanes, signers, proposals, batches, incidents, totals, oracles, and events concurrently.
   const [
     laneConfigsRaw,
+    signersRaw,
     proposalsRaw,
+    batchesRaw,
     incidentsRaw,
     allocXlm,
     allocUsdc,
@@ -135,11 +141,29 @@ export async function loadVaultState(
       ),
     ),
     Promise.all(
+      signerIndices.map((idx) =>
+        simulateReadOnly<Record<string, unknown>>(
+          vaultId,
+          "get_cfo_signer_at",
+          nativeToScVal(BigInt(idx), { type: "u64" }),
+        ),
+      ),
+    ),
+    Promise.all(
       proposalIds.map((pid) =>
         simulateReadOnly<Record<string, unknown>>(
           vaultId,
           "get_proposal",
           nativeToScVal(BigInt(pid), { type: "u64" }),
+        ),
+      ),
+    ),
+    Promise.all(
+      batchIds.map((bid) =>
+        simulateReadOnly<Record<string, unknown>>(
+          vaultId,
+          "get_batch_proposal",
+          nativeToScVal(BigInt(bid), { type: "u64" }),
         ),
       ),
     ),
@@ -218,56 +242,24 @@ export async function loadVaultState(
         };
       }),
     ),
-    fetchTtlEntries(vaultId, ledger.sequence, laneIds, proposalIds.slice(0, 6)),
+    fetchTtlEntries(vaultId, ledger.sequence, laneIds, proposalIds.slice(0, 4), batchIds),
   ]);
 
+  const cfoSigners: CfoSignerView[] = signersRaw
+    .filter((r): r is { ok: true; value: Record<string, unknown> } => r.ok && Boolean(r.value))
+    .map((r) => parseCfoSigner(r.value));
+
   const proposals: ProposalItem[] = proposalsRaw
-    .filter((r): r is { ok: true; value: Record<string, unknown> } => r.ok)
-    .map((r) => {
-      const p = r.value;
-      const assetAddr = String(p.asset);
-      return {
-        id: toNum(p.id),
-        laneId: toNum(p.lane_id),
-        assetCode: assetAddr === config.usdcSac ? "USDC" : "XLM",
-        assetAddress: assetAddr,
-        to: String(p.to),
-        amountStroops: String(p.amount),
-        proposer: String(p.proposer),
-        metadataHashHex: toHex(p.metadata_hash),
-        usdCentsAtProposal: toNum(p.usd_cents_at_proposal),
-        createdTs: toNum(p.created_ts),
-        executableAfterTs: toNum(p.executable_after_ts),
-        expiresAtTs: toNum(p.expires_at_ts),
-        status: mapStatus(toNum(p.status)),
-        approvalKind:
-          toNum(p.approval_kind) === 1
-            ? "ML-DSA-65"
-            : toNum(p.approval_kind) === 2
-              ? "Sandbox P-256"
-              : toNum(p.approval_kind) === 3
-                ? "WebAuthn P-256"
-                : null,
-      };
-    });
+    .filter((r): r is { ok: true; value: Record<string, unknown> } => r.ok && Boolean(r.value))
+    .map((r) => parseSingleProposal(r.value, config));
+
+  const batches: BatchProposalItem[] = batchesRaw
+    .filter((r): r is { ok: true; value: Record<string, unknown> } => r.ok && Boolean(r.value))
+    .map((r) => parseBatchProposal(r.value, config));
 
   const incidents: IncidentItem[] = incidentsRaw
     .filter((r): r is { ok: true; value: Record<string, unknown> } => r.ok && Boolean(r.value))
-    .map((r) => {
-      const inc = r.value;
-      const code = toNum(inc.reason_code);
-      return {
-        id: toNum(inc.id),
-        laneId: toNum(inc.lane_id),
-        actor: String(inc.actor),
-        assetAddress: String(inc.asset),
-        to: String(inc.to),
-        amountStroops: String(inc.amount),
-        reasonCode: code,
-        reasonLabel: errorLabel(code),
-        ts: toNum(inc.ts),
-      };
-    });
+    .map((r) => parseIncidentRecord(r.value));
 
   const recentEvents: LedgerEventItem[] = rawEvents.map((ev) =>
     decodeVaultEvent(vaultId, config.xlmSac, config.usdcSac, ev),
@@ -284,8 +276,10 @@ export async function loadVaultState(
     totalAllocUsdcStroops: allocUsdc.ok ? String(allocUsdc.value) : "0",
     unallocatedXlmStroops: unallocXlm.ok ? String(unallocXlm.value) : "0",
     unallocatedUsdcStroops: unallocUsdc.ok ? String(unallocUsdc.value) : "0",
+    cfoSigners,
     lanes: laneDetails,
     proposals,
+    batches,
     incidents,
     xlmOracle,
     usdcOracle,

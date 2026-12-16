@@ -1,8 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { explorerContractUrl } from "@/domain/links";
-import { formatUsdCents } from "@/domain/policyMath";
 import type { RoleKind, VaultState } from "@/domain/types";
 import { rotateSandboxPqKeypair } from "@/services/sandboxClient";
 import {
@@ -12,6 +10,9 @@ import {
 } from "@/services/txBuilder";
 import { AuditTrailCard } from "./AuditTrailCard";
 import { GovernanceRoleControls } from "./GovernanceRoleControls";
+import { OracleWatchdogCard } from "./OracleWatchdogCard";
+import { PolicyCodePanel } from "./PolicyCodePanel";
+import { QuorumSignerPanel } from "./QuorumSignerPanel";
 import { AddressLink, StatusLabel } from "./shared/StatusHelpers";
 
 export function GovernancePanel({
@@ -94,7 +95,15 @@ export function GovernancePanel({
     try {
       const laneIds = vault.lanes.map((l) => l.laneId);
       const proposalIds = vault.proposals.slice(0, 6).map((p) => p.id);
-      const res = await submitBumpTtl(vault.vaultId, laneIds, proposalIds);
+      const batchIds = vault.batches.slice(0, 4).map((b) => b.id);
+      const incidentIds = vault.incidents.slice(0, 4).map((i) => i.id);
+      const res = await submitBumpTtl(
+        vault.vaultId,
+        laneIds,
+        proposalIds,
+        batchIds,
+        incidentIds,
+      );
       await onTxSuccess("Extended persistent & instance TTL (~30d ledger window)", res.hash);
     } catch (e) {
       onError(e instanceof Error ? e.message : "TTL extension failed");
@@ -108,7 +117,7 @@ export function GovernancePanel({
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <section className="surface-panel min-w-0 space-y-3 p-5 lg:col-span-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-xl font-semibold">Role Segregation & Post-Quantum Root</h2>
+            <h2 className="text-xl font-semibold">Role Segregation &amp; Post-Quantum Root</h2>
             <StatusLabel
               tone={vault.config.globalFrozen ? "danger" : "ok"}
               text={vault.config.globalFrozen ? "GLOBAL FREEZE" : "OPERATIONAL"}
@@ -139,7 +148,7 @@ export function GovernancePanel({
           </div>
 
           <div className="subtle-panel space-y-1.5 p-3 text-xs">
-            <div className="font-semibold">ML-DSA-65 State Rent & Signer Transparency</div>
+            <div className="font-semibold">ML-DSA-65 State Rent &amp; Signer Transparency</div>
             <div style={{ color: "var(--ink-secondary)" }}>
               Soroban persistent storage stores only a <strong>32-byte SHA-256</strong> key hash
               (98.3% smaller than storing the <strong>1,952-byte</strong> FIPS 204 key). Local
@@ -153,7 +162,7 @@ export function GovernancePanel({
               type="button"
               disabled={!canGov || busy !== null}
               onClick={() =>
-                runGov(
+                void runGov(
                   vault.config.globalFrozen ? "Global pause lifted" : "Emergency global pause activated",
                   { type: "SetGlobalFreeze", frozen: !vault.config.globalFrozen },
                 )
@@ -165,7 +174,7 @@ export function GovernancePanel({
             <button
               type="button"
               disabled={!canGov || busy !== null}
-              onClick={handleToggleTimelock}
+              onClick={() => void handleToggleTimelock()}
               className="btn-secondary min-h-[44px] px-3 text-xs disabled:opacity-45"
             >
               Timelock: {vault.config.timelockSecs <= 60 ? "45s to 24h" : "24h to 45s"}
@@ -173,7 +182,7 @@ export function GovernancePanel({
             <button
               type="button"
               disabled={!canGov || busy !== null}
-              onClick={handleRotatePqKey}
+              onClick={() => void handleRotatePqKey()}
               className="btn-primary min-h-[44px] px-3 text-xs disabled:opacity-45"
             >
               Rotate ML-DSA-65 Key
@@ -194,105 +203,32 @@ export function GovernancePanel({
           />
         </section>
 
-        <section className="surface-panel min-w-0 space-y-3 p-5 lg:col-span-6">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-xl font-semibold">Dual-Oracle Circuit Breaker &amp; TTL Watchdog</h2>
-            <StatusLabel
-              tone={
-                vault.xlmOracle.mode === "DUAL_OK"
-                  ? "ok"
-                  : vault.xlmOracle.mode === "RESILIENT_HAIRCUT"
-                    ? "warn"
-                    : "danger"
-              }
-              text={
-                vault.xlmOracle.mode === "DUAL_OK"
-                  ? "Dual-Oracle Verified"
-                  : vault.xlmOracle.mode === "RESILIENT_HAIRCUT"
-                    ? "Resilient Haircut (+10%)"
-                    : "Oracle Stale"
-              }
-            />
-          </div>
-          <div className="subtle-panel space-y-2 p-3 text-xs">
-            <div className="flex justify-between gap-2">
-              <span style={{ color: "var(--ink-muted)" }}>Reflector CEX Feed</span>
-              <a
-                href={explorerContractUrl(vault.oracleCfg.reflector)}
-                target="_blank"
-                rel="noreferrer"
-                className="code-addr inline-flex min-h-[44px] items-center underline sm:min-h-0"
-                style={{ color: "var(--accent)" }}
-              >
-                {vault.xlmOracle.reflectorMicro > 0
-                  ? `$${(vault.xlmOracle.reflectorMicro / 1e8).toFixed(4)} / XLM`
-                  : "Stale / Unavailable"}
-              </a>
-            </div>
-            <div className="flex justify-between gap-2">
-              <span style={{ color: "var(--ink-muted)" }}>RedStone Feed</span>
-              <span className="num-tabular">
-                {vault.xlmOracle.redstoneMicro > 0
-                  ? `$${(vault.xlmOracle.redstoneMicro / 1e8).toFixed(4)} / XLM`
-                  : "Single-Oracle Mode Active"}
-              </span>
-            </div>
-            <div className="flex justify-between gap-2">
-              <span style={{ color: "var(--ink-muted)" }}>USDC Depeg Corridor</span>
-              <span className="num-tabular">
-                ${(vault.oracleCfg.minUsdcMicro / 1e8).toFixed(4)} to $
-                {(vault.oracleCfg.maxUsdcMicro / 1e8).toFixed(4)}
-              </span>
-            </div>
-            <div className="flex justify-between gap-2">
-              <span style={{ color: "var(--ink-muted)" }}>P-256 Policy Cap</span>
-              <span className="num-tabular">{formatUsdCents(vault.config.pqOnlyUsdCents)}</span>
-            </div>
-          </div>
-
-          <div className="subtle-panel space-y-1.5 p-3 text-xs">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold">Soroban State TTL Watchdog</span>
-              <button
-                type="button"
-                disabled={!canBumpTtl || busy !== null}
-                onClick={handleBumpTtl}
-                className="btn-secondary min-h-[44px] px-3 text-xs disabled:opacity-45"
-              >
-                {busy === "ttl" ? "Extending..." : "Bump Vault TTL"}
-              </button>
-            </div>
-            {vault.ttlEntries.map((entry) => (
-              <div key={entry.label} className="flex justify-between gap-2">
-                <span style={{ color: "var(--ink-muted)" }}>
-                  {entry.label} ({entry.keyType})
-                </span>
-                <span className="num-tabular">
-                  {entry.remainingLedgers.toLocaleString()} ledgers (~{entry.estimatedDaysRemaining}d)
-                </span>
-              </div>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs" style={{ color: "var(--ink-muted)" }}>
-              {vault.chainlinkRefs.length > 0
-                ? `Chainlink Reference: ${vault.chainlinkRefs.map((c) => `${c.pair} $${c.priceUsd.toFixed(4)}`).join(" | ")}`
-                : "Circuit Breaker Policy: Rejects >200 bps divergence"}
-            </span>
-            <button
-              type="button"
-              disabled={!canGov || busy !== null}
-              onClick={handleToggleStrictOracle}
-              className="btn-secondary min-h-[44px] px-3 text-xs disabled:opacity-45"
-            >
-              {vault.oracleCfg.strictDualOracle
-                ? "Strict Dual to Resilient"
-                : "Resilient to Strict Dual"}
-            </button>
-          </div>
-        </section>
+        <OracleWatchdogCard
+          vault={vault}
+          canBumpTtl={canBumpTtl}
+          canGov={canGov}
+          busy={busy}
+          onBumpTtl={() => void handleBumpTtl()}
+          onToggleStrictOracle={() => void handleToggleStrictOracle()}
+        />
       </div>
+
+      <QuorumSignerPanel
+        vault={vault}
+        canGov={canGov}
+        busy={busy}
+        signers={signers}
+        onRunGov={runGov}
+        onError={onError}
+      />
+
+      <PolicyCodePanel
+        vault={vault}
+        canGov={canGov}
+        signers={signers}
+        onTxSuccess={onTxSuccess}
+        onError={onError}
+      />
 
       <AuditTrailCard vault={vault} />
     </div>

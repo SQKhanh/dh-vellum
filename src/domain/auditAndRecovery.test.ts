@@ -1,0 +1,138 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildAuditPackCsv,
+  buildAuditPackJson,
+  canonicalInvoiceString,
+} from "./auditExport";
+import { explorerContractUrl, explorerTxUrl } from "./links";
+import { buildRecoveryPayloadObject, canonicalRecoveryPayload } from "./recoveryKit";
+import { makeMockLane, makeMockVaultState } from "./testFixtures";
+
+describe("canonicalInvoiceString determinism", () => {
+  it("trims whitespace across all invoice fields identically", () => {
+    const a = canonicalInvoiceString({
+      invoiceRef: " INV-01 ",
+      department: " Engineering ",
+      vendor: " GBUV ",
+      asset: " XLM ",
+      amount: " 50 ",
+      memo: " Monthly GPU ",
+    });
+    const b = canonicalInvoiceString({
+      invoiceRef: "INV-01",
+      department: "Engineering",
+      vendor: "GBUV",
+      asset: "XLM",
+      amount: "50",
+      memo: "Monthly GPU",
+    });
+    expect(a).toBe(b);
+  });
+});
+
+describe("buildAuditPackCsv security and V4 completeness", () => {
+  it.each([
+    "=CMD()",
+    " =CMD()",
+    "+SUM(1,2)",
+    "-2+3",
+    "@cmd",
+    "\t=1+1",
+    "\r=1+1",
+  ])("prefixes dangerous spreadsheet trigger %j with single quote", (poison) => {
+    const csv = buildAuditPackCsv(
+      makeMockVaultState({ lanes: [makeMockLane({ label: poison })] }),
+    );
+    expect(csv).toContain(`"'${poison.replace(/"/g, '""')}"`);
+  });
+
+  it("includes explicit ValuedUsd/DailySpentUsd columns, Not Applicable defaults, batches, and incidents", () => {
+    const vault = makeMockVaultState({
+      proposals: [
+        {
+          id: 0, laneId: 101, assetCode: "USDC",
+          assetAddress: "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+          to: "GBUVJQSK6Q32KYNIFZLQEADUHTQKB3GWBAWMDDJPIKJN2O2OVWWALL3O",
+          amountStroops: "250000000",
+          proposer: "GDQR2CIUGCA7G3VLO3B67ZILC5WWX6JKMUGLTQ3HLFAKI3RTUMTQQKFB",
+          metadataHashHex: "cd".repeat(32), usdCentsAtProposal: 2500, createdTs: 1000,
+          executableAfterTs: 1045, expiresAtTs: 5000, status: "Executed",
+          approvalWeight: 2, pqApproved: true, approvalKind: "ML-DSA-65",
+        },
+      ],
+      batches: [
+        {
+          id: 0,
+          proposer: "GDQR2CIUGCA7G3VLO3B67ZILC5WWX6JKMUGLTQ3HLFAKI3RTUMTQQKFB",
+          items: [
+            {
+              laneId: 101, assetCode: "XLM",
+              assetAddress: "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+              to: "GBUVJQSK6Q32KYNIFZLQEADUHTQKB3GWBAWMDDJPIKJN2O2OVWWALL3O",
+              amountStroops: "100000000",
+            },
+          ],
+          manifestHashHex: "ef".repeat(32), totalUsdCents: 120, createdTs: 1100,
+          executableAfterTs: 1145, expiresAtTs: 5100, status: "Approved",
+          approvalWeight: 1, pqApproved: false, approvalKind: "WebAuthn P-256",
+        },
+      ],
+      incidents: [
+        {
+          id: 0, laneId: 101, actor: "GACT",
+          assetAddress: "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+          to: "GDEST", amountStroops: "100000000", reasonCode: 10,
+          reasonLabel: "Recipient not on lane allowlist", ts: 1200,
+        },
+      ],
+    });
+
+    const csv = buildAuditPackCsv(vault);
+    expect(csv).toContain("ValuedUsd,DailySpentUsd");
+    expect(csv).toContain('"SUB_ACCOUNT_LANE"');
+    expect(csv).toContain('"PROPOSAL"');
+    expect(csv).toContain('"BATCH_PROPOSAL"');
+    expect(csv).toContain('"INCIDENT"');
+    expect(csv).toContain('"Not Applicable"');
+  });
+
+  it("outputs structured JSON snapshot including schema and conservative prices", () => {
+    const jsonStr = buildAuditPackJson(makeMockVaultState());
+    const parsed = JSON.parse(jsonStr);
+    expect(parsed.schema).toBe("vellum.audit_pack.v2");
+    expect(parsed.oracles.xlm.conservativeMicro).toBe(12_000_000);
+    expect(parsed.oracles.usdc.conservativeMicro).toBe(100_000_000);
+  });
+});
+
+describe("explorer links and recoveryKit payload", () => {
+  it("resolves account, contract, and muxed W... links accurately", () => {
+    expect(explorerContractUrl("GA6XWW72F")).toBe("https://stellar.expert/explorer/testnet/account/GA6XWW72F");
+    expect(explorerContractUrl("CBRG226YSXKWM4GQTW3AOMHFVQSC6WUDQS5UDZ5K42MDUIO5PXRGWC73")).toContain("/contract/CBRG");
+    expect(explorerContractUrl("WAUHMHW2Y2VKRONHXCESLQ7VW26T425CQSLOZQNHJ2YSKQSN3XIFOAAAAAAAAAAAMX4ZA")).toMatch(
+      /^https:\/\/stellar\.expert\/explorer\/testnet\/contract\/CAUHM/,
+    );
+    expect(explorerTxUrl("abc123")).toBe("https://stellar.expert/explorer/testnet/tx/abc123");
+  });
+
+  it("strips private secrets on showcase recovery bundles while retaining sandbox secrets", () => {
+    const sc = buildRecoveryPayloadObject({
+      vault: makeMockVaultState({ isShowcase: true }),
+      factoryId: "CFAC",
+      networkPassphrase: "Test SDF Network ; September 2015",
+      cfoPqPublicKeyHex: "11".repeat(32),
+      sandboxTestnetPqSecretHex: "99".repeat(32),
+    });
+    expect(sc.sandboxTestnetPqSecretHex).toBeNull();
+    expect(canonicalRecoveryPayload(sc)).toBe(canonicalRecoveryPayload({ ...sc }));
+
+    const sb = buildRecoveryPayloadObject({
+      vault: makeMockVaultState({ isShowcase: false }),
+      factoryId: "CFAC",
+      networkPassphrase: "Test SDF Network ; September 2015",
+      cfoPqPublicKeyHex: "11".repeat(32),
+      sandboxTestnetPqSecretHex: "99".repeat(32),
+    });
+    expect(sb.sandboxTestnetPqSecretHex).toBe("99".repeat(32));
+  });
+});

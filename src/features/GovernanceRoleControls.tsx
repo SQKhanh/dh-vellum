@@ -2,7 +2,11 @@
 
 import { useState } from "react";
 import type { VaultState } from "@/domain/types";
-import { checkWebAuthnSupport, enrollHardwarePasskey } from "@/services/sandboxClient";
+import {
+  checkWebAuthnSupport,
+  enrollHardwarePasskey,
+  generateAndVerifyRecoveryBundle,
+} from "@/services/sandboxClient";
 import type { SandboxSignerSet, submitGovernAction } from "@/services/txBuilder";
 import { StatusLabel } from "./shared/StatusHelpers";
 
@@ -26,6 +30,7 @@ export function GovernanceRoleControls({
   const [proposerAddr, setProposerAddr] = useState("");
   const [auditorAddr, setAuditorAddr] = useState("");
   const [enrolling, setEnrolling] = useState(false);
+  const [drillMsg, setDrillMsg] = useState<string | null>(null);
 
   const webAuthnReady = checkWebAuthnSupport();
   const hardwareActive = Boolean(
@@ -76,6 +81,26 @@ export function GovernanceRoleControls({
       auditor: trimmed,
     });
     if (ok) setAuditorAddr("");
+  };
+
+  const handleDownloadAndVerifyRecovery = async () => {
+    try {
+      const { bundleJson, verification } = await generateAndVerifyRecoveryBundle(vault, signers);
+      const blob = new Blob([bundleJson], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `vellum-recovery-${vault.vaultId.slice(0, 8)}.json`;
+      link.click();
+      URL.revokeObjectURL(url);
+      setDrillMsg(
+        verification.ok
+          ? verification.reason
+          : `Verification flagged: ${verification.reason}`,
+      );
+    } catch (e) {
+      onError(e instanceof Error ? e.message : "Recovery bundle generation failed");
+    }
   };
 
   return (
@@ -154,6 +179,29 @@ export function GovernanceRoleControls({
           </label>
         </div>
       </details>
+
+      <div className="subtle-panel space-y-2 p-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="font-semibold">Offline ML-DSA-65 Recovery Kit</div>
+            <div style={{ color: "var(--ink-muted)" }}>
+              Download emergency recovery bundle and verify FIPS 204 key digest locally
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleDownloadAndVerifyRecovery()}
+            className="btn-secondary min-h-[44px] px-3 text-xs font-medium"
+          >
+            Export &amp; Verify Recovery Kit
+          </button>
+        </div>
+        {drillMsg && (
+          <div style={{ color: "var(--state-ok)" }}>
+            Offline Self-Check: {drillMsg}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

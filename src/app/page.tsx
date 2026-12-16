@@ -6,6 +6,7 @@ import { shortenAddr } from "@/domain/policyMath";
 import type { RoleKind, VaultState } from "@/domain/types";
 import { CommandHeader, type NavSection } from "@/features/CommandHeader";
 import { GovernancePanel } from "@/features/GovernancePanel";
+import { OnboardingWalkthrough } from "@/features/OnboardingWalkthrough";
 import { OverviewPanel } from "@/features/OverviewPanel";
 import { SubAccountsPanel } from "@/features/SubAccountsPanel";
 import { TransfersPanel } from "@/features/TransfersPanel";
@@ -32,6 +33,20 @@ export default function HomePage() {
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string; txHash?: string } | null>(
     null,
   );
+  const [tourOpen, setTourOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (typeof window !== "undefined" && !window.localStorage.getItem("vellum:tour:dismissed:v1")) {
+      setTourOpen(true);
+    }
+  }, []);
+
+  const dismissTour = () => {
+    setTourOpen(false);
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem("vellum:tour:dismissed:v1", "1");
+    }
+  };
 
   const refreshVault = useCallback(async (targetId: string) => {
     setLoading(true);
@@ -99,8 +114,8 @@ export default function HomePage() {
   };
 
   const handleTxSuccess = async (label: string, txHash: string) => {
-    setNotice({ kind: "ok", text: label, txHash });
     await refreshVault(vaultId);
+    setNotice({ kind: "ok", text: label, txHash });
   };
 
   const handleConnectFreighter = async () => {
@@ -137,9 +152,15 @@ export default function HomePage() {
         refreshing={loading}
         freighterAddr={freighterAddr}
         onConnectFreighter={handleConnectFreighter}
+        onReplayTour={() => setTourOpen((v) => !v)}
       />
 
       <main className="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-6">
+        <OnboardingWalkthrough
+          open={tourOpen}
+          onSkip={dismissTour}
+          onNavigate={setActiveTab}
+        />
         {notice && (
           <div
             className="surface-panel flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm"

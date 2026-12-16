@@ -1,14 +1,21 @@
 import { Keypair } from "@stellar/stellar-sdk";
 import {
+  bytesToHex,
   generateMlDsa65Bundle,
   generatePasskeyP256,
   hexToBytes,
   sha256Bytes,
 } from "@/adapters/crypto";
-import { bytesToHex } from "@/adapters/crypto";
 import { connectFreighter } from "@/adapters/freighter";
+import { finalizeRecoveryBundle, verifyRecoveryBundleLocal } from "@/adapters/recoveryVerifier";
+import { submitHorizonUsdcTrustlines } from "@/adapters/stellarRpc";
 import { isWebAuthnAvailable, registerWebAuthnPasskey } from "@/adapters/webauthn";
+import { addressSha256Bytes } from "@/adapters/xdrCodecV4";
+import deployment from "@/config/testnet-deployment.json";
 import type { InvoiceMetadata } from "@/domain/auditExport";
+import { buildRecoveryPayloadObject, type OfflineRecoveryBundleV1 } from "@/domain/recoveryKit";
+import type { VaultState } from "@/domain/types";
+import { TESTNET_PASSPHRASE } from "@/adapters/constants";
 import type { SandboxSignerSet } from "./txBuilder";
 
 const INVOICE_PREFIX = "vellum:invoice:v1:";
@@ -64,6 +71,7 @@ export async function launchIsolatedSandboxVault(): Promise<{
     generateMlDsa65Bundle(),
     generatePasskeyP256(),
   ]);
+  const cosignerKp = Keypair.random();
   const proposerKp = Keypair.random();
   const delegate1Kp = Keypair.random();
   const delegate2Kp = Keypair.random();
@@ -83,6 +91,7 @@ export async function launchIsolatedSandboxVault(): Promise<{
       delegate2PublicKey: delegate2Kp.publicKey(),
       auditorPublicKey: auditorKp.publicKey(),
       depositorPublicKey: depositorKp.publicKey(),
+      cosignerPublicKey: cosignerKp.publicKey(),
       vendor1PublicKey: vendor1Kp.publicKey(),
       vendor2PublicKey: vendor2Kp.publicKey(),
     }),
@@ -93,10 +102,13 @@ export async function launchIsolatedSandboxVault(): Promise<{
     vaultId?: string;
     txHash?: string;
     seedTxHashes?: string[];
+    usdcSeeded?: boolean;
   };
   if (!res.ok || !data.ok || !data.vaultId || !data.txHash) {
     throw new Error(data.error || "Sandbox vault deployment failed");
   }
+
+  await submitHorizonUsdcTrustlines(depositorKp, [vendor1Kp, vendor2Kp, depositorKp]);
 
   const signers: SandboxSignerSet = {
     vaultId: data.vaultId,
@@ -106,6 +118,10 @@ export async function launchIsolatedSandboxVault(): Promise<{
       pkHashHex: cfoPq.pkHashHex,
     },
     cfoPasskey,
+    cosigner: {
+      publicKey: cosignerKp.publicKey(),
+      secret: cosignerKp.secret(),
+    },
     proposer: {
       publicKey: proposerKp.publicKey(),
       secret: proposerKp.secret(),
@@ -127,6 +143,7 @@ export async function launchIsolatedSandboxVault(): Promise<{
       { label: "Anthropic Compute Vendor", publicKey: vendor1Kp.publicKey() },
       { label: "Cloud Ops Settlement", publicKey: vendor2Kp.publicKey() },
     ],
+    usdcSeeded: Boolean(data.usdcSeeded),
   };
   saveSandboxSigners(signers);
   return {
@@ -183,3 +200,31 @@ export async function enrollHardwarePasskey(accountLabel: string): Promise<{
     credentialIdB64Url: res.credentialIdB64Url,
   };
 }
+
+export async function sha256Utf8Hex(text: string): Promise<string> {
+  return bytesToHex(await sha256Bytes(new TextEncoder().encode(text)));
+}
+
+export async function generateAndVerifyRecoveryBundle(
+  vault: VaultState,
+  signers: SandboxSignerSet | null,
+): Promise<{
+  bundle: OfflineRecoveryBundleV1;
+  bundleJson: string;
+  verification: Awaited<ReturnType<typeof verifyRecoveryBundleLocal>>;
+}> {
+  const payload = buildRecoveryPayloadObject({
+    vault,
+    factoryId: deployment.factoryId,
+    networkPassphrase: TESTNET_PASSPHRASE,
+    cfoPqPublicKeyHex: signers?.cfoPq.publicKeyHex ?? null,
+    sandboxTestnetPqSecretHex: signers?.cfoPq.secretKeyHex ?? null,
+  });
+  const bundle = await finalizeRecoveryBundle(payload);
+  const bundleJson = JSON.stringify(bundle, null, 2);
+  const verification = await verifyRecoveryBundleLocal(bundleJson);
+  return { bundle, bundleJson, verification };
+}
+
+export { addressSha256Bytes, finalizeRecoveryBundle, hexToBytes, verifyRecoveryBundleLocal };
+export type { OfflineRecoveryBundleV1 };

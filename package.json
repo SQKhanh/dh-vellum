@@ -9,7 +9,9 @@
     "lint": "eslint src",
     "check:arch": "eslint src && depcruise src --config .dependency-cruiser.cjs && node scripts/check_rust_loc.mjs",
     "test": "vitest run",
-    "testnet:bootstrap": "node scripts/testnet_bootstrap.mjs"
+    "testnet:bootstrap": "node scripts/testnet_bootstrap.mjs",
+    "agent:pay": "node scripts/agent_pay.mjs",
+    "verify:recovery": "node scripts/verify_recovery.mjs"
   },
   "dependencies": {
     "@fontsource/dm-sans": "^5.3.1",

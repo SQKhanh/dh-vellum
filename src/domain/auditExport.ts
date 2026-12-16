@@ -22,7 +22,7 @@ export function canonicalInvoiceString(meta: InvoiceMetadata): string {
 }
 
 function escapeCsvCell(raw: string | number | boolean | null): string {
-  const s = raw === null ? "" : String(raw);
+  const s = raw === null ? "Not Applicable" : String(raw);
   const trimmed = s.replace(/^\s+/, "");
   const dangerous = /^[=+\-@\t\r]/.test(s) || /^[=+\-@]/.test(trimmed);
   const safe = dangerous ? `'${s}` : s;
@@ -36,12 +36,12 @@ export function buildAuditPackCsv(vault: VaultState): string {
       "Id",
       "LaneId",
       "Asset",
-      "DepartmentOrCounterparty",
+      "CounterpartyOrLabel",
       "AmountTokens",
-      "BalanceUsd",
+      "ValuedUsd",
       "DailySpentUsd",
       "StatusOrReason",
-      "MuxedAddressOrMetadataHash",
+      "MuxedOrDigest",
       "TimestampUnix",
     ].join(","),
   ];
@@ -58,7 +58,7 @@ export function buildAuditPackCsv(vault: VaultState): string {
         "SUB_ACCOUNT_LANE",
         lane.laneId,
         lane.laneId,
-        "XLM/USDC",
+        "XLM+USDC",
         lane.label,
         `${formatTokens(lane.xlmBalanceStroops)} XLM | ${formatTokens(lane.usdcBalanceStroops)} USDC`,
         xlmPrice > 0n || usdcPrice > 0n ? formatUsdCents(laneUsdCents) : "Oracle Unavailable",
@@ -82,8 +82,8 @@ export function buildAuditPackCsv(vault: VaultState): string {
         prop.to,
         formatTokens(prop.amountStroops),
         formatUsdCents(prop.usdCentsAtProposal),
-        "",
-        `${prop.status}${prop.approvalKind ? ` (${prop.approvalKind})` : ""}`,
+        "Not Applicable",
+        `${prop.status} (${prop.approvalWeight}/${vault.config.quorumThreshold}${prop.approvalKind ? ` ${prop.approvalKind}` : ""})`,
         prop.metadataHashHex,
         prop.createdTs,
       ]
@@ -92,17 +92,40 @@ export function buildAuditPackCsv(vault: VaultState): string {
     );
   }
 
+  for (const batch of vault.batches) {
+    rows.push(
+      [
+        "BATCH_PROPOSAL",
+        batch.id,
+        `${batch.items.length} lanes`,
+        "MIXED",
+        `${batch.items.length} recipients`,
+        `${batch.items.length} items`,
+        formatUsdCents(batch.totalUsdCents),
+        "Not Applicable",
+        `${batch.status} (${batch.approvalWeight}/${vault.config.quorumThreshold}${batch.approvalKind ? ` ${batch.approvalKind}` : ""})`,
+        batch.manifestHashHex,
+        batch.createdTs,
+      ]
+        .map(escapeCsvCell)
+        .join(","),
+    );
+  }
+
   for (const inc of vault.incidents) {
+    const isUsdc = inc.assetAddress === vault.config.usdcSac;
+    const price = isUsdc ? usdcPrice : xlmPrice;
+    const incUsd = price > 0n ? formatUsdCents(stroopsToUsdCentsCeil(BigInt(inc.amountStroops || "0"), price)) : "Oracle Unavailable";
     rows.push(
       [
         "INCIDENT",
         inc.id,
         inc.laneId,
-        inc.assetAddress === vault.config.usdcSac ? "USDC" : "XLM",
+        isUsdc ? "USDC" : "XLM",
         inc.to,
         formatTokens(inc.amountStroops),
-        "",
-        "",
+        incUsd,
+        "Not Applicable",
         `${inc.reasonLabel} (#${inc.reasonCode})`,
         inc.actor,
         inc.ts,
@@ -118,27 +141,25 @@ export function buildAuditPackCsv(vault: VaultState): string {
 export function buildAuditPackJson(vault: VaultState): string {
   return JSON.stringify(
     {
-      exportedAt: new Date().toISOString(),
-      network: "stellar:testnet",
-      protocolVersion: vault.ledger.protocolVersion,
+      schema: "vellum.audit_pack.v2",
+      exportedAtIso: new Date().toISOString(),
+      network: "Stellar Testnet (Protocol 30)",
       vaultId: vault.vaultId,
-      ledgerSequence: vault.ledger.sequence,
-      ledgerCloseTimeMs: vault.ledger.closeTimeMs,
-      config: vault.config,
-      oracleSnapshot: {
+      ledger: vault.ledger,
+      quorumThreshold: vault.config.quorumThreshold,
+      requireWebauthnUv: vault.config.requireWebauthnUv,
+      cfoSigners: vault.cfoSigners,
+      oracles: {
         xlm: vault.xlmOracle,
         usdc: vault.usdcOracle,
-      },
-      solvencyCheck: {
-        totalAllocatedXlmStroops: vault.totalAllocXlmStroops,
-        totalAllocatedUsdcStroops: vault.totalAllocUsdcStroops,
-        unallocatedXlmStroops: vault.unallocatedXlmStroops,
-        unallocatedUsdcStroops: vault.unallocatedUsdcStroops,
+        chainlink: vault.chainlinkRefs,
       },
       lanes: vault.lanes,
       proposals: vault.proposals,
+      batches: vault.batches,
       incidents: vault.incidents,
       recentEvents: vault.recentEvents,
+      seedTxHashes: vault.seedTxHashes,
     },
     null,
     2,

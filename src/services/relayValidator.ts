@@ -21,6 +21,10 @@ const ALLOWED_VAULT_FNS = new Set([
   "propose_transfer",
   "approve_proposal",
   "execute_proposal",
+  "create_batch_proposal",
+  "approve_batch_proposal",
+  "execute_batch_proposal",
+  "rebalance_lanes",
   "govern",
   "bump_ttl",
 ]);

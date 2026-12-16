@@ -70,9 +70,10 @@ async function fetchNativeXlmBalance(publicKey: string): Promise<number> {
 
 export async function activateTestnetAccounts(
   entries: Array<{ destination: string; startingBalance: string }>,
+  existingSponsor?: Keypair,
 ): Promise<void> {
   const server = getRpcServer();
-  const sponsor = await getSandboxSponsor(1800);
+  const sponsor = existingSponsor ?? (await getSandboxSponsor(1800));
   const acct = await server.getAccount(sponsor.publicKey());
   const builder = new TransactionBuilder(acct, {
     fee: "100000",

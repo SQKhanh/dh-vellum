@@ -1,6 +1,6 @@
 # Operations Runbook — `Vellum`
 
-> One-command local startup (`port 3003`), live Stellar Testnet bootstrap, stateless indexing rules, and clean shutdown.
+> One-command local startup (`port 3003`), live Stellar Testnet V4 bootstrap, CLI Agent & Offline PQ Recovery tools, and clean shutdown.
 
 ---
 
@@ -11,7 +11,7 @@
 
 ---
 
-## 2. Build, Lint & Test Soroban Contracts
+## 2. Build, Lint & Test Soroban V4 Contracts
 
 ```powershell
 cd contracts/vellum-vault
@@ -25,14 +25,20 @@ cargo clippy --all-targets -- -D warnings
 stellar contract build
 ```
 
----
-
-## 3. Bootstrap Live Stellar Testnet Deployment (`0$` Mainnet Cost)
+Or synchronize both builds and WASM test fixtures in one step:
 
 ```powershell
-# Uploads VellumVault WASM, deploys VaultFactory, deploys Reference Showcase Vault,
-# seeds real W... deposit, fast-path spend, proposal + Timelock + ML-DSA-65 approval + execute,
-# and writes public IDs/TXs to src/config/testnet-deployment.json (0 secrets committed!).
+node scripts/build_contracts.mjs
+```
+
+---
+
+## 3. Bootstrap Live Stellar Testnet V4 Deployment (`$0` Mainnet Cost)
+
+```powershell
+# Swaps XLM -> 100 Circle Testnet USDC via SDEX, uploads VellumVault V4 WASM,
+# deploys VaultFactory & Showcase VellumVault, seeds multi-asset deposits, rebalance,
+# weighted M-of-N approvals (WebAuthn + Hardware Cosigner), and Atomic Batch Payroll #0.
 npm run testnet:bootstrap
 ```
 
@@ -45,19 +51,34 @@ npm install; npm run dev
 ```
 
 - Opens on **`http://localhost:3003`**.
-- Immediately displays the live **Reference Showcase Vault** from Stellar Testnet (`soroban-testnet.stellar.org`).
-- Clicking **`Launch Isolated Sandbox Vault`** calls `VaultFactory` to deploy a personal Testnet vault (`?vault=C...`) with fresh browser-generated **ML-DSA-65**, **Passkey P-256**, **Proposer**, and **Operational Delegate** keys — zero Freighter install required (and Freighter supported optionally).
-- On Vercel (`https://dh-vellum.vercel.app`), sandbox transaction sponsoring uses `TESTNET_SANDBOX_SECRET` env var if configured, or dynamically funds an ephemeral Friendbot Testnet account if absent (`0` secrets in Git).
+- Immediately displays the live **Reference Showcase Vault (`CBRG22...WC73`)** from Stellar Testnet (`soroban-testnet.stellar.org`) with interactive Cashflow / Asset Mix / Oracle Corridor charts and non-blocking 4-step Guided Tour.
+- Clicking **`Launch Isolated Sandbox Vault`** calls `VaultFactory` to deploy a personal V4 Testnet vault (`?vault=C...`), swaps SDEX XLM for **Circle Testnet USDC** on sponsor, sets vendor USDC trustlines, funds lanes in **XLM + USDC**, and creates browser-local **ML-DSA-65**, **Passkey P-256**, **Hardware Cosigner**, **Proposer**, and **Operational Delegate** keys.
 
 ---
 
-## 5. Verification Gates
+## 5. Headless CLI & Offline Recovery Verification
 
 ```powershell
+# Inspect Lane #103 policy and generate HTTP 402 / x402 settlement header (read-only dry-run):
+npm run agent:pay -- --dry-run
+
+# Broadcast a live fast transfer from Lane #103 (AI Compute):
+npm run agent:pay -- --vault <VAULT_ID> --lane 103 --asset USDC --to <VENDOR_G> --amount 1.50 --secret <DELEGATE_S>
+
+# Verify an exported Offline ML-DSA-65 Recovery Kit bundle with ZERO network calls:
+npm run verify:recovery -- --self-test
+npm run verify:recovery -- --bundle path/to/vellum-recovery-bundle.json
+```
+
+---
+
+## 6. Verification Gates & Clean Shutdown
+
+```powershell
+npx tsc --noEmit     # Strict TypeScript check
 npm run check:arch   # ESLint <= 300 LOC, dependency-cruiser DAG + 0 cycles, Rust <= 300 LOC
-npm test             # TypeScript unit tests + contract verification
-npm run build        # Next.js production build
-node scripts/build_contracts.mjs
+npm test             # 165 TypeScript Vitest tests across domain, codecs, analytics & services
+npm run build        # Next.js production build (0 errors, 0 ESLint warnings)
 ```
 
 Before closing any session, verify port `3003` has `0` active listeners:

@@ -1,197 +1,154 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildAuditPackCsv,
-  canonicalInvoiceString,
-} from "./auditExport";
-import { explorerContractUrl } from "./links";
-import {
+  VELLUM_ERROR_LABELS,
+  errorLabel,
   evaluatePreFlight,
   formatContractErrorMessage,
+  formatTokens,
+  formatUsdCents,
+  isValidPositiveDecimal,
   parsePositiveUsd,
+  shortenAddr,
   stroopsToUsdCentsCeil,
   tokensToStroops,
 } from "./policyMath";
-import type { SubAccountLane, VaultState } from "./types";
+import { makeMockLane } from "./testFixtures";
 
-const sampleLane: SubAccountLane = {
-  laneId: 101,
-  label: "AI Compute",
-  muxedAddress: "WAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABQAAAA",
-  delegate: "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
-  singleTxCapUsdCents: 1000,
-  dailyCapUsdCents: 2500,
-  dailySpentUsdCents: 500,
-  dailyTxCount: 1,
-  maxTxPerDay: 5,
-  expiresAtLedger: 9999999,
-  autoTrip: true,
-  frozen: false,
-  xlmBalanceStroops: "5000000000",
-  usdcBalanceStroops: "0",
-  allowedRecipients: ["GBALLOW111"],
-};
+const ALLOWED = "GBUVJQSK6Q32KYNIFZLQEADUHTQKB3GWBAWMDDJPIKJN2O2OVWWALL3O";
+const UNKNOWN = "GDQR2CIUGCA7G3VLO3B67ZILC5WWX6JKMUGLTQ3HLFAKI3RTUMTQQKFB";
 
-describe("policyMath", () => {
-  it("rounds USD cents UP and rejects malformed decimal amounts", () => {
-    expect(stroopsToUsdCentsCeil(1n, 12_000_000n)).toBe(1);
-    expect(stroopsToUsdCentsCeil(tokensToStroops("50"), 12_000_000n)).toBe(600);
-    expect(tokensToStroops("-5")).toBe(0n);
-    expect(tokensToStroops("NaN")).toBe(0n);
-    expect(tokensToStroops("Infinity")).toBe(0n);
-    expect(tokensToStroops("0x100")).toBe(0n);
-    expect(tokensToStroops("1.12345678")).toBe(0n);
+describe("policyMath numeric invariants", () => {
+  it.each([
+    [1n, 12_000_000n, 1],
+    [10_000_000n, 12_000_000n, 12],
+    [500_000_000n, 12_000_000n, 600],
+    [1_000_000_000n, 100_000_000n, 10_000],
+    [0n, 12_000_000n, 0],
+    [-5n, 12_000_000n, 0],
+    [100n, 0n, 0],
+  ] as const)("stroopsToUsdCentsCeil(%s, %s) === %s", (s, p, expected) => {
+    expect(stroopsToUsdCentsCeil(s, p)).toBe(expected);
   });
 
-  it("routes fast-path vs CFO Passkey vs CFO ML-DSA-65 accurately", () => {
-    const fast = evaluatePreFlight({
-      lane: sampleLane,
-      amountStroops: tokensToStroops("50"),
-      assetBalanceStroops: tokensToStroops("500"),
-      recipient: "GBALLOW111",
-      oraclePriceMicro: 12_000_000,
-      pqOnlyUsdCents: 10_000,
-      timelockSecs: 45,
-      globalFrozen: false,
-    });
-    expect(fast.route).toBe("FAST_PATH");
-
-    const passkeyRoute = evaluatePreFlight({
-      lane: sampleLane,
-      amountStroops: tokensToStroops("200"), // $24 > $10 single cap, <= $100 PQ threshold
-      assetBalanceStroops: tokensToStroops("500"),
-      recipient: "GBALLOW111",
-      oraclePriceMicro: 12_000_000,
-      pqOnlyUsdCents: 10_000,
-      timelockSecs: 45,
-      globalFrozen: false,
-    });
-    expect(passkeyRoute.route).toBe("CFO_PASSKEY_TIMELOCK");
-
-    const pqRoute = evaluatePreFlight({
-      lane: sampleLane,
-      amountStroops: tokensToStroops("1000"), // $120 > $100 PQ threshold
-      assetBalanceStroops: tokensToStroops("1500"),
-      recipient: "GBALLOW111",
-      oraclePriceMicro: 12_000_000,
-      pqOnlyUsdCents: 10_000,
-      timelockSecs: 45,
-      globalFrozen: false,
-    });
-    expect(pqRoute.route).toBe("CFO_PQ_TIMELOCK");
+  it.each([
+    ["1", 10_000_000n],
+    ["25.5", 255_000_000n],
+    ["0.0000001", 1n],
+    ["-5", 0n],
+    ["NaN", 0n],
+    ["Infinity", 0n],
+    ["0x100", 0n],
+    ["1.12345678", 0n],
+    ["", 0n],
+  ] as const)("tokensToStroops(%j) parses safely to %s", (input, expected) => {
+    expect(tokensToStroops(input)).toBe(expected);
   });
 
-  it("prevents CSV formula injection and serializes canonical metadata", () => {
-    const meta = canonicalInvoiceString({
-      invoiceRef: "INV-01",
-      department: "Engineering",
-      vendor: "Anthropic API",
-      asset: "XLM",
-      amount: "50",
-      memo: "Credits",
-    });
-    expect(meta).toContain('"invoiceRef":"INV-01"');
+  it.each([
+    ["0.0000001", true],
+    ["12500.5", true],
+    ["0", false],
+    ["-1", false],
+    ["1.12345678", false],
+  ] as const)("isValidPositiveDecimal(%j) === %s", (val, ok) => {
+    expect(isValidPositiveDecimal(val)).toBe(ok);
+  });
 
-    const fakeVault = {
-      vaultId: "C123",
-      isShowcase: true,
-      config: {
-        cfoPqPkHashHex: "ab",
-        cfoPasskeyPkHex: null,
-        proposer: "GP",
-        auditor: "GA",
-        xlmSac: "CX",
-        usdcSac: "CU",
-        timelockSecs: 45,
-        pqOnlyUsdCents: 10000,
-        globalFrozen: false,
-      },
-      oracleCfg: {
-        reflector: "CR",
-        redstone: "CS",
-        maxReflectorAgeSecs: 1800,
-        maxRedstoneAgeSecs: 3600,
-        maxDeviationBps: 200,
-        minUsdcMicro: 98500000,
-        maxUsdcMicro: 101500000,
-        strictDualOracle: false,
-      },
-      govNonce: 0,
-      lastTtlBumpLedger: 1,
-      totalAllocXlmStroops: "0",
-      totalAllocUsdcStroops: "0",
-      unallocatedXlmStroops: "0",
-      unallocatedUsdcStroops: "0",
-      lanes: [{ ...sampleLane, label: " =CMD()" }],
-      proposals: [],
-      incidents: [],
-      xlmOracle: {
-        asset: "XLM",
-        reflectorMicro: 12000000,
-        reflectorTs: 1,
-        redstoneMicro: 12000000,
-        redstoneTs: 1,
-        spreadBps: 0,
-        conservativeMicro: 12000000,
-        mode: "DUAL_OK",
-        errorCode: null,
-      },
-      usdcOracle: {
-        asset: "USDC",
-        reflectorMicro: 100000000,
-        reflectorTs: 1,
-        redstoneMicro: 100000000,
-        redstoneTs: 1,
-        spreadBps: 0,
-        conservativeMicro: 100000000,
-        mode: "DUAL_OK",
-        errorCode: null,
-      },
-      chainlinkRefs: [],
-      ledger: {
-        sequence: 100,
-        closeTimeSec: 100,
-        closeTimeMs: "100000",
-        protocolVersion: 30,
-        oldestLedger: 1,
-      },
-      ttlEntries: [],
-      recentEvents: [],
-      seedTxHashes: {},
-    } satisfies VaultState;
+  it.each([
+    ["25.50", 25.5],
+    ["0.01", 0.01],
+    ["Infinity", null],
+    ["0x100", null],
+    ["-5", null],
+    ["0", null],
+  ] as const)("parsePositiveUsd(%j) === %s", (val, expected) => {
+    expect(parsePositiveUsd(val)).toBe(expected);
+  });
 
-    const csv = buildAuditPackCsv(fakeVault);
-    expect(csv).toContain("BalanceUsd,DailySpentUsd");
-    expect(csv).toContain("$60.00");
-    expect(csv).toContain("$5.00");
-    expect(csv).toContain("\"' =CMD()\"");
-    expect(explorerContractUrl("GA6XWW72F")).toBe("https://stellar.expert/explorer/testnet/account/GA6XWW72F");
-    expect(explorerContractUrl("WAUHMHW2Y2VKRONHXCESLQ7VW26T425CQSLOZQNHJ2YSKQSN3XIFOAAAAAAAAAAAMX4ZA")).toMatch(
-      /^https:\/\/stellar\.expert\/explorer\/testnet\/contract\/CAUHM/,
+  it("formats token amounts, USD cents, and shortened addresses cleanly", () => {
+    expect(formatTokens("123450000")).toBe("12.35");
+    expect(formatTokens("-10000000")).toBe("-1.00");
+    expect(formatTokens("500000000", 0)).toBe("50");
+    expect(formatUsdCents(12505)).toBe("$125.05");
+    expect(shortenAddr(ALLOWED, 4, 4)).toBe("GBUV...LL3O");
+    expect(shortenAddr("SHORT", 4, 4)).toBe("SHORT");
+    expect(errorLabel(999)).toBe("Contract error #999");
+    expect(formatContractErrorMessage("Network timeout")).toBe("Network timeout");
+  });
+});
+
+describe("contract error code translation matrix", () => {
+  it.each(Object.entries(VELLUM_ERROR_LABELS))(
+    "maps contract error #%s cleanly for raw and scrubbed RPC messages",
+    (codeStr, label) => {
+      const code = Number(codeStr);
+      expect(errorLabel(code)).toBe(label);
+      expect(formatContractErrorMessage(`HostError: Error(Contract, #${code})`)).toBe(label);
+      expect(formatContractErrorMessage(`Contract rejected execution (#${code})`)).toBe(label);
+    },
+  );
+});
+
+describe("evaluatePreFlight firewall routing matrix", () => {
+  const baseLane = makeMockLane();
+  const base = {
+    lane: baseLane,
+    amountStroops: tokensToStroops("50"),
+    assetBalanceStroops: tokensToStroops("500"),
+    recipient: ALLOWED,
+    oraclePriceMicro: 12_000_000,
+    pqOnlyUsdCents: 10_000,
+    timelockSecs: 45,
+    globalFrozen: false,
+  };
+
+  it("routes compliant allowlisted fast transfers immediately", () => {
+    const res = evaluatePreFlight(base);
+    expect(res.route).toBe("FAST_PATH");
+    expect(res.usdCents).toBe(600);
+    expect(res.blockReason).toBeNull();
+  });
+
+  it("escalates single-tx cap breach (below PQ cap) to CFO_PASSKEY_TIMELOCK", () => {
+    expect(evaluatePreFlight({ ...base, amountStroops: tokensToStroops("200") }).route).toBe(
+      "CFO_PASSKEY_TIMELOCK",
     );
   });
 
-  it("translates both raw and scrubbed contract errors, validates USD inputs, and blocks stale oracle", () => {
-    expect(formatContractErrorMessage("HostError: Error(Contract, #31)")).toContain("Cooling period");
-    expect(formatContractErrorMessage("Contract rejected execution (#31)")).toContain("Cooling period");
-    expect(formatContractErrorMessage("Contract rejected execution (#34)")).toContain("Role conflict");
+  it("escalates transfers above pqOnlyUsdCents to CFO_PQ_TIMELOCK", () => {
+    expect(
+      evaluatePreFlight({
+        ...base,
+        amountStroops: tokensToStroops("1000"),
+        assetBalanceStroops: tokensToStroops("1500"),
+      }).route,
+    ).toBe("CFO_PQ_TIMELOCK");
+  });
 
-    expect(parsePositiveUsd("25.50")).toBe(25.5);
-    expect(parsePositiveUsd("Infinity")).toBeNull();
-    expect(parsePositiveUsd("0x100")).toBeNull();
-    expect(parsePositiveUsd("-5")).toBeNull();
-    expect(parsePositiveUsd("0")).toBeNull();
-
-    const stale = evaluatePreFlight({
-      lane: sampleLane,
+  it("escalates daily USD cap breaches cleanly", () => {
+    const res = evaluatePreFlight({
+      ...base,
+      lane: makeMockLane({ dailySpentUsdCents: 2400 }),
       amountStroops: tokensToStroops("50"),
-      assetBalanceStroops: tokensToStroops("500"),
-      recipient: "GBALLOW111",
-      oraclePriceMicro: 0,
-      pqOnlyUsdCents: 10_000,
-      timelockSecs: 45,
-      globalFrozen: false,
     });
-    expect(stale.route).toBe("BLOCKED");
-    expect(stale.blockReason).toContain("oracle price unavailable");
+    expect(res.route).toBe("CFO_PASSKEY_TIMELOCK");
+    expect(res.blockReason).toContain("automated lane bounds");
+  });
+
+  it("escalates unallowlisted recipients and daily velocity exhaustion", () => {
+    expect(evaluatePreFlight({ ...base, recipient: UNKNOWN }).route).toBe("CFO_PASSKEY_TIMELOCK");
+    expect(
+      evaluatePreFlight({ ...base, lane: makeMockLane({ dailyTxCount: 5, maxTxPerDay: 5 }) }).route,
+    ).toBe("CFO_PASSKEY_TIMELOCK");
+  });
+
+  it.each([
+    ["stale oracle", { ...base, oraclePriceMicro: 0 }],
+    ["global frozen", { ...base, globalFrozen: true }],
+    ["lane frozen", { ...base, lane: makeMockLane({ frozen: true }) }],
+    ["zero amount", { ...base, amountStroops: 0n }],
+    ["insufficient balance", { ...base, amountStroops: tokensToStroops("600") }],
+  ] as const)("blocks transfer when condition=%s", (_label, overrides) => {
+    expect(evaluatePreFlight(overrides).route).toBe("BLOCKED");
   });
 });

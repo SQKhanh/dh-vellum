@@ -26,12 +26,89 @@ export interface SandboxSignerSet {
   cfoPq: { publicKeyHex: string; secretKeyHex: string; pkHashHex: string };
   cfoPasskey: { publicKeyHex: string; privateKeyJwk: JsonWebKey };
   cfoWebAuthn?: { publicKeyHex: string; credentialIdB64Url: string };
+  cosigner?: { publicKey: string; secret: string };
   proposer: { publicKey: string; secret: string };
   delegate1: { publicKey: string; secret: string };
   delegate2: { publicKey: string; secret: string };
   auditor: { publicKey: string };
   depositor: { publicKey: string; secret: string };
   vendors: Array<{ label: string; publicKey: string }>;
+  usdcSeeded?: boolean;
+}
+
+export type ApprovalAuthMode = "ml_dsa_65" | "secp256r1" | "webauthn" | "address";
+
+export interface ApprovalAuthParams {
+  preimage: Uint8Array;
+  authMode: ApprovalAuthMode;
+  cfoPq: { publicKeyHex: string; secretKeyHex: string };
+  cfoPasskey: { publicKeyHex: string; privateKeyJwk: JsonWebKey };
+  cfoWebAuthn?: { publicKeyHex: string; credentialIdB64Url: string };
+  cosigner?: { publicKey: string; secret: string };
+  freighterAddr?: string | null;
+}
+
+export async function buildApprovalAuthScVal(params: ApprovalAuthParams): Promise<{
+  scVal: xdr.ScVal;
+  signers: Keypair[];
+  freighterAddr?: string | null;
+}> {
+  if (params.authMode === "ml_dsa_65") {
+    const digest = await sha256Bytes(params.preimage);
+    const sig = signMlDsa65Digest(digest, params.cfoPq.secretKeyHex);
+    return {
+      scVal: xdr.ScVal.scvVec([
+        xdr.ScVal.scvSymbol("MlDsa65"),
+        xdr.ScVal.scvBytes(hexToBytes(params.cfoPq.publicKeyHex)),
+        xdr.ScVal.scvBytes(sig),
+      ]),
+      signers: [],
+    };
+  }
+  if (params.authMode === "webauthn") {
+    if (!params.cfoWebAuthn) {
+      throw new Error("Hardware WebAuthn passkey not enrolled on this sandbox");
+    }
+    const challenge32 = await sha256Bytes(params.preimage);
+    const wa = await signWithWebAuthnPasskey(params.cfoWebAuthn.credentialIdB64Url, challenge32);
+    return {
+      scVal: xdr.ScVal.scvVec([
+        xdr.ScVal.scvSymbol("WebAuthn"),
+        xdr.ScVal.scvBytes(hexToBytes(params.cfoWebAuthn.publicKeyHex)),
+        xdr.ScVal.scvBytes(wa.authenticatorData),
+        xdr.ScVal.scvBytes(wa.clientDataJson),
+        xdr.ScVal.scvBytes(wa.signature64),
+      ]),
+      signers: [],
+    };
+  }
+  if (params.authMode === "address") {
+    const addr = params.freighterAddr || params.cosigner?.publicKey;
+    if (!addr) {
+      throw new Error("No Hardware / Freighter cosigner key available");
+    }
+    const signers =
+      !params.freighterAddr && params.cosigner?.secret
+        ? [Keypair.fromSecret(params.cosigner.secret)]
+        : [];
+    return {
+      scVal: xdr.ScVal.scvVec([
+        xdr.ScVal.scvSymbol("AddressSigner"),
+        new Address(addr).toScVal(),
+      ]),
+      signers,
+      freighterAddr: params.freighterAddr,
+    };
+  }
+  const sig = await signPasskeyP256Preimage(params.preimage, params.cfoPasskey.privateKeyJwk);
+  return {
+    scVal: xdr.ScVal.scvVec([
+      xdr.ScVal.scvSymbol("Secp256r1"),
+      xdr.ScVal.scvBytes(hexToBytes(params.cfoPasskey.publicKeyHex)),
+      xdr.ScVal.scvBytes(sig),
+    ]),
+    signers: [],
+  };
 }
 
 export async function submitDepositToLane(params: {
@@ -112,10 +189,12 @@ export async function submitApproveProposal(params: {
   vaultId: string;
   proposalId: number;
   currentLedger: number;
-  authMode: "ml_dsa_65" | "secp256r1" | "webauthn";
+  authMode: ApprovalAuthMode;
   cfoPq: { publicKeyHex: string; secretKeyHex: string };
-  cfoPasskey: { privateKeyJwk: JsonWebKey };
+  cfoPasskey: { publicKeyHex: string; privateKeyJwk: JsonWebKey };
   cfoWebAuthn?: { publicKeyHex: string; credentialIdB64Url: string };
+  cosigner?: { publicKey: string; secret: string };
+  freighterAddr?: string | null;
 }): Promise<TxResult> {
   const expiryLedger = params.currentLedger + 120;
   const preimage = await buildApprovalPreimage(
@@ -123,41 +202,14 @@ export async function submitApproveProposal(params: {
     params.proposalId,
     expiryLedger,
   );
-  let cfoAuthScVal: xdr.ScVal;
-  if (params.authMode === "ml_dsa_65") {
-    const digest = await sha256Bytes(preimage);
-    const sig = signMlDsa65Digest(digest, params.cfoPq.secretKeyHex);
-    cfoAuthScVal = xdr.ScVal.scvVec([
-      xdr.ScVal.scvSymbol("MlDsa65"),
-      xdr.ScVal.scvBytes(hexToBytes(params.cfoPq.publicKeyHex)),
-      xdr.ScVal.scvBytes(sig),
-    ]);
-  } else if (params.authMode === "webauthn") {
-    if (!params.cfoWebAuthn) {
-      throw new Error("Hardware WebAuthn passkey not enrolled on this sandbox");
-    }
-    const challenge32 = await sha256Bytes(preimage);
-    const wa = await signWithWebAuthnPasskey(params.cfoWebAuthn.credentialIdB64Url, challenge32);
-    cfoAuthScVal = xdr.ScVal.scvVec([
-      xdr.ScVal.scvSymbol("WebAuthn"),
-      xdr.ScVal.scvBytes(wa.authenticatorData),
-      xdr.ScVal.scvBytes(wa.clientDataJson),
-      xdr.ScVal.scvBytes(wa.signature64),
-    ]);
-  } else {
-    const sig = await signPasskeyP256Preimage(preimage, params.cfoPasskey.privateKeyJwk);
-    cfoAuthScVal = xdr.ScVal.scvVec([
-      xdr.ScVal.scvSymbol("Secp256r1"),
-      xdr.ScVal.scvBytes(sig),
-    ]);
-  }
+  const built = await buildApprovalAuthScVal({ ...params, preimage });
   const op = new Contract(params.vaultId).call(
     "approve_proposal",
     nativeToScVal(BigInt(params.proposalId), { type: "u64" }),
     nativeToScVal(expiryLedger, { type: "u32" }),
-    cfoAuthScVal,
+    built.scVal,
   );
-  return prepareAndRelay(op, []);
+  return prepareAndRelay(op, built.signers, built.freighterAddr);
 }
 
 export async function submitExecuteProposal(
@@ -202,11 +254,17 @@ export async function submitBumpTtl(
   vaultId: string,
   laneIds: number[],
   proposalIds: number[],
+  batchIds: number[] = [],
+  incidentIds: number[] = [],
 ): Promise<TxResult> {
+  const toU64Vec = (ids: number[]) =>
+    xdr.ScVal.scvVec(ids.map((id) => nativeToScVal(BigInt(id), { type: "u64" })));
   const op = new Contract(vaultId).call(
     "bump_ttl",
-    xdr.ScVal.scvVec(laneIds.map((id) => nativeToScVal(BigInt(id), { type: "u64" }))),
-    xdr.ScVal.scvVec(proposalIds.map((id) => nativeToScVal(BigInt(id), { type: "u64" }))),
+    toU64Vec(laneIds),
+    toU64Vec(proposalIds),
+    toU64Vec(batchIds),
+    toU64Vec(incidentIds),
   );
   return prepareAndRelay(op, []);
 }

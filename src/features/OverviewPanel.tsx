@@ -8,6 +8,7 @@ import {
 import type { VaultState } from "@/domain/types";
 import type { NavSection } from "./CommandHeader";
 import { OverviewLaneList } from "./OverviewLaneList";
+import { TreasuryAnalyticsPanel } from "./TreasuryAnalyticsPanel";
 import { AddressLink, StatusLabel, formatUtcMillis } from "./shared/StatusHelpers";
 
 export function OverviewPanel({
@@ -22,9 +23,13 @@ export function OverviewPanel({
   const totalTreasuryUsd =
     stroopsToUsdCentsCeil(BigInt(vault.totalAllocXlmStroops), xlmPriceMicro) +
     stroopsToUsdCentsCeil(BigInt(vault.totalAllocUsdcStroops), usdcPriceMicro);
-  const pendingCount = vault.proposals.filter(
+  const pendingSingle = vault.proposals.filter(
     (p) => p.status === "Pending" || p.status === "Approved",
   ).length;
+  const pendingBatches = vault.batches.filter(
+    (b) => b.status === "Pending" || b.status === "Approved",
+  ).length;
+  const pendingCount = pendingSingle + pendingBatches;
   const hasUnalloc =
     BigInt(vault.unallocatedXlmStroops) > 0n || BigInt(vault.unallocatedUsdcStroops) > 0n;
   const minTtlDays = vault.ttlEntries.reduce(
@@ -139,7 +144,8 @@ export function OverviewPanel({
                 <div className="text-xs">
                   <div className="font-semibold">Unallocated Deposit Detected</div>
                   <div className="num-tabular" style={{ color: "var(--ink-secondary)" }}>
-                    {formatTokens(vault.unallocatedXlmStroops)} XLM awaits CFO reconciliation
+                    {formatTokens(vault.unallocatedXlmStroops)} XLM /{" "}
+                    {formatTokens(vault.unallocatedUsdcStroops)} USDC awaits CFO reconciliation
                   </div>
                 </div>
                 <button
@@ -152,7 +158,25 @@ export function OverviewPanel({
               </div>
             )}
 
-            {vault.proposals.slice(0, 3).map((p) => (
+            {vault.batches.slice(0, 2).map((b) => (
+              <div key={`b-${b.id}`} className="subtle-panel flex items-center justify-between gap-3 p-3">
+                <div>
+                  <div className="text-xs font-semibold">
+                    Atomic Batch #{b.id} ({b.items.length} payouts)
+                  </div>
+                  <div className="mt-0.5 text-xs num-tabular" style={{ color: "var(--ink-secondary)" }}>
+                    {formatUsdCents(b.totalUsdCents)} | Weight {b.approvalWeight}/
+                    {vault.config.quorumThreshold}
+                  </div>
+                </div>
+                <StatusLabel
+                  tone={b.status === "Executed" ? "ok" : b.status === "Approved" ? "warn" : "neutral"}
+                  text={b.status}
+                />
+              </div>
+            ))}
+
+            {vault.proposals.slice(0, 2).map((p) => (
               <div key={p.id} className="subtle-panel flex items-center justify-between gap-3 p-3">
                 <div>
                   <div className="text-xs font-semibold">
@@ -198,6 +222,8 @@ export function OverviewPanel({
           </div>
         </section>
       </div>
+
+      <TreasuryAnalyticsPanel vault={vault} />
     </div>
   );
 }

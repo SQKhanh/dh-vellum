@@ -31,17 +31,29 @@ const GOV_ACTION_NAMES: Record<number, string> = {
   13: "Reconcile Deposit",
   14: "Cancel Proposal",
   15: "Upgrade WASM",
+  16: "Rebalance Lanes",
+  17: "Upsert CFO Signer",
+  18: "Remove CFO Signer",
+  19: "Update Quorum Threshold",
+  20: "Update WebAuthn Policy",
+  21: "Cancel Batch Proposal",
 };
 
 const EVENT_DISPLAY_NAMES: Record<string, string> = {
   lane_created: "Lane Created",
   muxed_deposit: "Muxed Deposit",
+  lanes_rebalanced: "Lane Rebalance",
   fast_transfer_executed: "Policy Transfer",
   incident_logged: "Policy Guard Alert",
   proposal_created: "Proposal Queued",
   proposal_approved: "Proposal Approved",
   proposal_executed: "Proposal Settled",
   proposal_cancelled: "Proposal Cancelled",
+  batch_proposal_created: "Batch Queued",
+  batch_proposal_approved: "Batch Approved",
+  batch_item_settled: "Batch Settled",
+  batch_proposal_executed: "Batch Completed",
+  batch_proposal_cancelled: "Batch Cancelled",
   gov_executed: "Governance Action",
 };
 
@@ -139,24 +151,40 @@ export function decodeVaultEvent(
     "proposal_executed",
     "proposal_cancelled",
     "incident_logged",
+    "batch_item_settled",
   ]);
-  const oneTopicLaneEvents = new Set(["lane_created", "muxed_deposit", "fast_transfer_executed"]);
+  const oneTopicLaneEvents = new Set([
+    "lane_created",
+    "muxed_deposit",
+    "fast_transfer_executed",
+    "lanes_rebalanced",
+  ]);
   const laneId = twoTopicLaneEvents.has(rawKind)
     ? topic2
     : oneTopicLaneEvents.has(rawKind)
       ? topic1
       : null;
+  const secondaryLaneId = rawKind === "lanes_rebalanced" ? topic2 : null;
 
-  const assetAddr = typeof topics[2] === "string" ? topics[2] : valMap?.asset ? String(valMap.asset) : null;
+  const assetAddr =
+    typeof topics[2] === "string" ? topics[2] : valMap?.asset ? String(valMap.asset) : null;
   const assetCode = assetAddr === usdcSac ? "USDC" : assetAddr === xlmSac ? "XLM" : null;
   const amt = valMap?.amount !== undefined ? String(valMap.amount) : null;
+  const usdCents =
+    valMap?.usd_cents !== undefined
+      ? toNum(valMap.usd_cents)
+      : valMap?.total_usd_cents !== undefined
+        ? toNum(valMap.total_usd_cents)
+        : null;
   const muxedAddress = laneId !== null ? encodeMuxedContractAddress(vaultId, laneId) : null;
 
   let detail = kind;
   if (rawKind === "muxed_deposit" && amt) {
     detail = `Deposited ${formatTokens(amt)} ${assetCode ?? "XLM"}`;
+  } else if (rawKind === "lanes_rebalanced" && amt) {
+    detail = `Rebalanced ${formatTokens(amt)} ${assetCode ?? "XLM"} (#${topic1 ?? 0} -> #${topic2 ?? 0})`;
   } else if (rawKind === "fast_transfer_executed" && amt) {
-    const usd = valMap?.usd_cents ? ` (${formatUsdCents(toNum(valMap.usd_cents))})` : "";
+    const usd = usdCents ? ` (${formatUsdCents(usdCents)})` : "";
     detail = `Settled ${formatTokens(amt)} ${assetCode ?? "XLM"}${usd}`;
   } else if (rawKind === "incident_logged") {
     const code = toNum(valMap?.reason_code);
@@ -164,14 +192,23 @@ export function decodeVaultEvent(
     detail = `Incident #${topic1 ?? 0}: ${errorLabel(code)}${tripped}`;
   } else if (rawKind === "proposal_created" && amt) {
     detail = `Proposal #${topic1 ?? 0}: ${formatTokens(amt)} ${assetCode ?? "XLM"}`;
-  } else if (rawKind === "proposal_approved") {
+  } else if (rawKind === "proposal_approved" || rawKind === "batch_proposal_approved") {
     const ak = toNum(valMap?.auth_kind);
-    const authLbl = ak === 1 ? "ML-DSA-65" : ak === 3 ? "WebAuthn P-256" : "Sandbox P-256";
-    detail = `Proposal #${topic1 ?? 0} approved (${authLbl})`;
+    const authLbl = ak === 1 ? "ML-DSA-65" : ak === 3 ? "WebAuthn P-256" : ak === 4 ? "Hardware Cosigner" : "Sandbox P-256";
+    const prefix = rawKind.startsWith("batch") ? "Batch" : "Proposal";
+    detail = `${prefix} #${topic1 ?? 0} signed (${authLbl}, w=${toNum(valMap?.approval_weight)})`;
   } else if (rawKind === "proposal_executed" && amt) {
     detail = `Proposal #${topic1 ?? 0} settled: ${formatTokens(amt)} ${assetCode ?? "XLM"}`;
   } else if (rawKind === "proposal_cancelled") {
     detail = `Proposal #${topic1 ?? 0} cancelled`;
+  } else if (rawKind === "batch_proposal_created") {
+    detail = `Batch #${topic1 ?? 0} queued (${toNum(valMap?.item_count)} rows, ${formatUsdCents(toNum(valMap?.total_usd_cents))})`;
+  } else if (rawKind === "batch_item_settled" && amt) {
+    detail = `Batch #${topic1 ?? 0} row: ${formatTokens(amt)} ${assetCode ?? "XLM"}`;
+  } else if (rawKind === "batch_proposal_executed") {
+    detail = `Batch #${topic1 ?? 0} settled (${toNum(valMap?.item_count)} rows)`;
+  } else if (rawKind === "batch_proposal_cancelled") {
+    detail = `Batch #${topic1 ?? 0} cancelled`;
   } else if (rawKind === "gov_executed") {
     const label = GOV_ACTION_NAMES[toNum(valMap?.action_code)] ?? "Policy Update";
     detail = `Nonce #${topic1 ?? 0}: ${label}`;
@@ -185,9 +222,11 @@ export function decodeVaultEvent(
     txHash: ev.txHash,
     kind,
     laneId,
+    secondaryLaneId,
     muxedAddress,
     assetCode,
     amountStroops: amt,
+    usdCents,
     detail,
   };
 }

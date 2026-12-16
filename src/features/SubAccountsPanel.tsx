@@ -13,7 +13,9 @@ import {
   submitGovernAction,
   type SandboxSignerSet,
 } from "@/services/txBuilder";
+import { RebalanceLanesCard } from "./RebalanceLanesCard";
 import { SubAccountCards } from "./SubAccountCards";
+import { VendorDirectoryCard } from "./VendorDirectoryCard";
 import { CopyPill } from "./shared/StatusHelpers";
 
 export function SubAccountsPanel({
@@ -270,6 +272,16 @@ export function SubAccountsPanel({
         onRemoveVendor={(id, addr) => runGovAction(`rem-${id}`, `Removed vendor from Lane #${id}`, { type: "SetAllowedRecipient", laneId: id, addr, allowed: false })}
         onRotateDelegate={(id, delegate) => runGovAction(`del-${id}`, `Rotated operational delegate for Lane #${id}`, { type: "RotateDelegate", laneId: id, delegate })}
       />
+
+      <RebalanceLanesCard
+        vault={vault}
+        canGov={canGov}
+        signers={signers}
+        onTxSuccess={onTxSuccess}
+        onError={onError}
+      />
+
+      <VendorDirectoryCard vault={vault} />
     </div>
   );
 }

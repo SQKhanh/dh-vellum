@@ -1,10 +1,19 @@
 export type AssetCode = "XLM" | "USDC";
 export type RoleKind = "proposer" | "delegate" | "cfo" | "auditor";
 export type OracleMode = "DUAL_OK" | "RESILIENT_HAIRCUT" | "UNAVAILABLE";
+export type ApprovalKindLabel =
+  | "ML-DSA-65"
+  | "WebAuthn P-256"
+  | "Sandbox P-256"
+  | "Hardware Cosigner";
+export type VendorCategory = "Cloud" | "Payroll" | "Security" | "AI API" | "Treasury";
 
 export interface VaultConfigView {
   cfoPqPkHashHex: string;
   cfoPasskeyPkHex: string | null;
+  webauthnRpIdHashHex: string | null;
+  requireWebauthnUv: boolean;
+  quorumThreshold: number;
   proposer: string;
   auditor: string;
   xlmSac: string;
@@ -44,6 +53,15 @@ export interface ChainlinkFeedView {
   timestamp: number;
 }
 
+export interface CfoSignerView {
+  signerHashHex: string;
+  kind: "ML-DSA-65" | "P-256 / WebAuthn" | "Hardware Address";
+  kindCode: 1 | 2 | 3;
+  weight: number;
+  active: boolean;
+  addr: string | null;
+}
+
 export interface SubAccountLane {
   laneId: number;
   label: string;
@@ -78,7 +96,32 @@ export interface ProposalItem {
   executableAfterTs: number;
   expiresAtTs: number;
   status: ProposalStatus;
-  approvalKind: "ML-DSA-65" | "WebAuthn P-256" | "Sandbox P-256" | null;
+  approvalWeight: number;
+  pqApproved: boolean;
+  approvalKind: ApprovalKindLabel | null;
+}
+
+export interface BatchItemView {
+  laneId: number;
+  assetCode: AssetCode;
+  assetAddress: string;
+  to: string;
+  amountStroops: string;
+}
+
+export interface BatchProposalItem {
+  id: number;
+  proposer: string;
+  items: BatchItemView[];
+  manifestHashHex: string;
+  totalUsdCents: number;
+  createdTs: number;
+  executableAfterTs: number;
+  expiresAtTs: number;
+  status: ProposalStatus;
+  approvalWeight: number;
+  pqApproved: boolean;
+  approvalKind: ApprovalKindLabel | null;
 }
 
 export interface IncidentItem {
@@ -115,9 +158,11 @@ export interface LedgerEventItem {
   txHash: string;
   kind: string;
   laneId: number | null;
+  secondaryLaneId?: number | null;
   muxedAddress: string | null;
   assetCode: AssetCode | null;
   amountStroops: string | null;
+  usdCents?: number | null;
   detail: string;
 }
 
@@ -141,8 +186,10 @@ export interface VaultState {
   totalAllocUsdcStroops: string;
   unallocatedXlmStroops: string;
   unallocatedUsdcStroops: string;
+  cfoSigners: CfoSignerView[];
   lanes: SubAccountLane[];
   proposals: ProposalItem[];
+  batches: BatchProposalItem[];
   incidents: IncidentItem[];
   xlmOracle: OracleSnapshotView;
   usdcOracle: OracleSnapshotView;

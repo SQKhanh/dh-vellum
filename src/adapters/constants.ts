@@ -9,6 +9,8 @@ export const XLM_SAC_TESTNET =
   "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
 export const USDC_SAC_TESTNET =
   "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA";
+export const USDC_ISSUER_TESTNET =
+  "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
 
 export const REFLECTOR_CEX_TESTNET =
   "CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63";
@@ -35,6 +37,7 @@ export const CHAINLINK_FEED_IDS: ReadonlyArray<{ pair: string; dataIdHex: string
 export const VELLUM_AUTH_CONTEXT = "vellum:v1";
 export const VELLUM_GOV_DOMAIN = "vellum:gov:v1";
 export const VELLUM_APPROVE_DOMAIN = "vellum:approve:v1";
+export const VELLUM_BATCH_APPROVE_DOMAIN = "vellum:batch_approve:v1";
 
 export function explorerContractUrl(contractId: string): string {
   return `https://stellar.expert/explorer/testnet/contract/${contractId}`;

@@ -5,6 +5,7 @@ import {
   VELLUM_GOV_DOMAIN,
 } from "./constants";
 import { sha256Bytes } from "./crypto";
+import { v4GovActionToScVal, type GovActionV4 } from "./xdrCodecV4";
 
 export interface OracleCfgInput {
   reflector: string;
@@ -96,7 +97,8 @@ export function govActionToScVal(
     | { type: "RotateCfoPqHash"; hash: Uint8Array }
     | { type: "SetCfoPasskey"; pk: Uint8Array | null }
     | { type: "ReconcileDeposit"; laneId: number; asset: string; amount: bigint }
-    | { type: "CancelProposal"; proposalId: number },
+    | { type: "CancelProposal"; proposalId: number }
+    | GovActionV4,
 ): xdr.ScVal {
   switch (kind.type) {
     case "CreateLane":
@@ -177,6 +179,8 @@ export function govActionToScVal(
         xdr.ScVal.scvSymbol("CancelProposal"),
         nativeToScVal(BigInt(kind.proposalId), { type: "u64" }),
       ]);
+    default:
+      return v4GovActionToScVal(kind);
   }
 }
 

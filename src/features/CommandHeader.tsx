@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { BookOpen, Moon, Plus, RefreshCw, Shield, Sun, Wallet } from "lucide-react";
+import { BookOpen, HelpCircle, Moon, Plus, RefreshCw, Shield, Sun, Wallet } from "lucide-react";
 import type { RoleKind } from "@/domain/types";
 import { shortenAddr } from "@/domain/policyMath";
 import { useTheme } from "./shared/ThemeProvider";
@@ -22,6 +22,7 @@ interface HeaderProps {
   refreshing: boolean;
   freighterAddr: string | null;
   onConnectFreighter: () => void;
+  onReplayTour: () => void;
 }
 
 const TABS: Array<{ id: NavSection; label: string }> = [
@@ -119,6 +120,16 @@ export function CommandHeader(props: HeaderProps) {
               <BookOpen className="h-3.5 w-3.5" />
               Methodology
             </Link>
+
+            <button
+              type="button"
+              onClick={props.onReplayTour}
+              className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 text-xs font-medium"
+              title="Show 4-step walkthrough guide"
+            >
+              <HelpCircle className="h-3.5 w-3.5" />
+              Tour
+            </button>
 
             <button
               type="button"
