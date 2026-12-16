@@ -11,6 +11,7 @@ import {
 } from "@/domain/policyMath";
 import type { NetworkId } from "@/domain/storageAdapter";
 import type { VaultState } from "@/domain/types";
+import { ColdApprovalImportBox } from "@/features/ColdApprovalImportBox";
 import { QuorumActionBar, QuorumProgressBadges } from "@/features/shared/QuorumActionBar";
 import { StatusLabel, timelockStatusView } from "@/features/shared/StatusHelpers";
 import { connectFreighterWallet, loadSandboxSigners } from "@/services/sandboxClient";
@@ -218,6 +219,18 @@ function ApprovePortalInner() {
                     onCancel={() => signers && void runAction("cancel", () => submitGovernAction({ vaultId: vault.vaultId, nonce: vault.govNonce, currentLedger: vault.ledger.sequence, action: { type: "CancelProposal", proposalId: disb.id }, cfoPq: signers.cfoPq }), `Cancelled #${disb.id}`)}
                   />
                 </div>
+                {disb.status === "Pending" && (
+                  <ColdApprovalImportBox
+                    vault={vault} disb={disb} network={network} busy={busy}
+                    onBusyChange={setBusy}
+                    onError={(t) => setMsg({ text: t, tone: "error" })}
+                    onRelayed={async (h, label) => {
+                      setTxHash(h);
+                      setMsg({ text: `${label} (TX ${h.slice(0, 10)}...)`, tone: "ok" });
+                      await loadLive();
+                    }}
+                  />
+                )}
               </div>
             )
           )}

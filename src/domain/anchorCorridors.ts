@@ -82,6 +82,24 @@ export const STELLAR_ANCHOR_CORRIDORS: readonly StellarAnchorCorridor[] = [
   },
 ];
 
+export function parseBoundedAnchorUsdCents(rawUsdText: string): number {
+  const n = Number(rawUsdText);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.min(100_000_000_00, Math.round(Math.min(n, 100_000_000) * 100));
+}
+
+export function formatAnchorAssetAmount(
+  principalUsdCents: number,
+  settlementAsset: Extract<FxAssetCode, "USDC" | "EURC">,
+  usdPerEur: number | null = null,
+): string {
+  const safeUsd = Number.isFinite(principalUsdCents) ? Math.max(0, Math.min(100_000_000_00, Math.round(principalUsdCents))) : 0;
+  if (settlementAsset === "EURC" && usdPerEur && Number.isFinite(usdPerEur) && usdPerEur > 0) {
+    return (safeUsd / 100 / usdPerEur).toFixed(2);
+  }
+  return (safeUsd / 100).toFixed(2);
+}
+
 export function computeAnchorOffRampComparison(params: {
   corridorId: string;
   principalUsdCents: number;

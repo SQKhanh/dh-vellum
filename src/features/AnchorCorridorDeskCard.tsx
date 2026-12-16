@@ -2,7 +2,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, Globe2, Send } from "lucide-react";
-import { computeAnchorOffRampComparison, STELLAR_ANCHOR_CORRIDORS } from "@/domain/anchorCorridors";
+import {
+  computeAnchorOffRampComparison, formatAnchorAssetAmount, parseBoundedAnchorUsdCents, STELLAR_ANCHOR_CORRIDORS,
+} from "@/domain/anchorCorridors";
 import { formatUsdCents } from "@/domain/policyMath";
 import type { AssetCode, FxAssetCode } from "@/domain/types";
 import { loadLiveEurRate } from "@/services/stellarFxService";
@@ -28,15 +30,13 @@ export function AnchorCorridorDeskCard({
     return () => { cancelled = true; };
   }, []);
 
-  const parsedUsd = Number(amountUsd);
-  const usdCents = Number.isFinite(parsedUsd) && parsedUsd > 0 ? Math.round(parsedUsd * 100) : 0;
+  const usdCents = parseBoundedAnchorUsdCents(amountUsd);
   const cmp = useMemo(
     () => computeAnchorOffRampComparison({ corridorId, principalUsdCents: usdCents, payoutsPerYear }),
     [corridorId, usdCents, payoutsPerYear],
   );
-  const assetAmtStr = cmp.corridor.settlementAsset === "EURC" && eurRate?.usdPerEur
-    ? (usdCents / 100 / eurRate.usdPerEur).toFixed(2)
-    : (usdCents / 100).toFixed(2);
+  const assetAmtStr = formatAnchorAssetAmount(cmp.principalUsdCents, cmp.corridor.settlementAsset, eurRate?.usdPerEur ?? null);
+  const clampedUsdStr = (cmp.principalUsdCents / 100).toFixed(2);
 
   return (
     <Panel
@@ -112,7 +112,7 @@ export function AnchorCorridorDeskCard({
               </button>
               <button
                 type="button"
-                onClick={() => onStagePayout("USDC", (usdCents / 100).toFixed(2))}
+                onClick={() => onStagePayout("USDC", clampedUsdStr)}
                 className="btn-primary inline-flex min-h-[44px] items-center gap-1.5 px-3 font-medium"
               >
                 <Send className="h-3.5 w-3.5" /><span>Stage USDC Payout</span>

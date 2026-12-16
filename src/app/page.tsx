@@ -21,6 +21,7 @@ import { OverviewPanel } from "@/features/OverviewPanel";
 import { PanelErrorBoundary } from "@/features/shared/PanelErrorBoundary";
 import { NetworkProvider } from "@/features/shared/StatusHelpers";
 import { useTheme } from "@/features/shared/ThemeProvider";
+import { useLiveLedgerPulse } from "@/features/shared/useLiveLedgerPulse";
 import { ShortcutsHelpModal } from "@/features/ShortcutsHelpModal";
 import { SubAccountsPanel } from "@/features/SubAccountsPanel";
 import { TransfersPanel } from "@/features/TransfersPanel";
@@ -54,6 +55,7 @@ export default function HomePage() {
   const [refreshing, setRefreshing] = useState(false);
   const [showBanner, setShowBanner] = useState(true);
   const [tourOpen, setTourOpen] = useState(false);
+  const [livePulse, setLivePulse] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -101,6 +103,7 @@ export default function HomePage() {
   }, [vaultId, network, notify]);
 
   useEffect(() => { void refresh(vaultId, network, false); }, [vaultId, network, refresh]);
+  useLiveLedgerPulse({ enabled: livePulse && Boolean(vault), vaultId, network, currentLedgerSeq: vault?.ledger.sequence ?? 0, onActivity: () => refresh(vaultId, network, true) });
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -210,11 +213,11 @@ export default function HomePage() {
         <NetworkProvider network={network}>
           <CommandHeader
             vault={vault} network={network} showcaseId={deployment.showcaseVaultId} sandboxId={sandboxId} isSandboxMode={!vault.isShowcase}
-            activeTab={activeTab} activeRole={activeRole} freighterAddr={freighterAddr} deploying={deploying} refreshing={refreshing} tourOpen={tourOpen}
+            activeTab={activeTab} activeRole={activeRole} freighterAddr={freighterAddr} deploying={deploying} refreshing={refreshing} tourOpen={tourOpen} livePulse={livePulse}
             onSelectTab={setActiveTab} onSelectRole={setActiveRole} onSwitchVault={(id) => { defaultVaultRegistry().setActiveVaultId(id); setVaultId(id); }}
             onDeploySandbox={() => void deployAndActivate()}
             onConnectFreighter={() => void connectFreighterWallet().then((a) => { setFreighterAddr(a); notify(`Connected Freighter ${a.slice(0, 6)}...`, "ok"); }).catch((e) => notify(e instanceof Error ? e.message : "Freighter unavailable", "error"))}
-            onRefresh={() => void refresh(vault.vaultId, network, true)} onToggleTour={() => setTourOpen((v) => !v)} onOpenCommandPalette={() => setPaletteOpen(true)}
+            onRefresh={() => void refresh(vault.vaultId, network, true)} onToggleTour={() => setTourOpen((v) => !v)} onToggleLivePulse={() => setLivePulse((v) => !v)} onOpenCommandPalette={() => setPaletteOpen(true)}
           />
           <VaultSwitcherBar
             entities={entities} activeVaultId={vaultId} network={network} vaultCacheByKey={vaultCacheByKey}
@@ -234,7 +237,7 @@ export default function HomePage() {
             }}
             onOpenWizard={() => setWizardOpen(true)}
           />
-          {tourOpen && <OnboardingWalkthrough isSandboxMode={!vault.isShowcase} readOnlyInspect={readOnlyInspect} onDeploySandbox={() => void deployAndActivate()} onOpenTab={setActiveTab} onClose={() => setTourOpen(false)} />}
+          {tourOpen && <OnboardingWalkthrough vaultId={vault.vaultId} network={network} sampleDisbId={vault.disbursements[0]?.id ?? 0} isSandboxMode={!vault.isShowcase} readOnlyInspect={readOnlyInspect} onDeploySandbox={() => void deployAndActivate()} onOpenTab={setActiveTab} onClose={() => setTourOpen(false)} />}
 
           {activeTab === "overview" && (
             <PanelErrorBoundary panelName="Overview">

@@ -1,5 +1,6 @@
+import type { RecurringTemplate } from "./apPayroll";
 import { spotOracleMicro, stroopsToUsdCentsCeil } from "./policyMath";
-import type { RunwaySnapshot } from "./runwayEngine";
+import { deriveRunwaySnapshot, type RunwaySnapshot } from "./runwayEngine";
 import { createBrowserStorageAdapter, safeJsonParse, type StorageAdapter } from "./storageAdapter";
 import type { VaultState } from "./types";
 
@@ -100,3 +101,48 @@ export const formatEurCents = (eurCents: number): string => {
   const abs = (Math.abs(safe) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return `${safe < 0 ? "-" : ""}€${abs}`;
 };
+
+export interface BoardScenarioSummary {
+  id: "base" | "winter" | "scale_rwa";
+  label: string;
+  assumptions: string;
+  navUsdCents: number;
+  dailyBurnUsdCents: number;
+  runwayDays: number | null;
+  zeroCashDateIso: string | null;
+  annualYieldUsdCents: number;
+}
+
+/** 3-Scenario Side-by-Side Boardroom Stress Matrix (Base vs Crypto Winter -50% vs Scale-Up +100% & BENJI). */
+export function deriveThreeScenarioMatrix(
+  vault: VaultState,
+  rwaPrefs: RwaSweepInput,
+  recurringTemplates: RecurringTemplate[] = [],
+  eurPerUsd: number | null = null,
+): BoardScenarioSummary[] {
+  const base = deriveRunwaySnapshot(vault, { xlmShockPct: 0, usdcPriceUsd: 1, burnMultiplierPct: 100 }, recurringTemplates);
+  const winter = deriveRunwaySnapshot(vault, { xlmShockPct: -50, usdcPriceUsd: 0.99, burnMultiplierPct: 100 }, recurringTemplates);
+  const scale = deriveRunwaySnapshot(vault, { xlmShockPct: 0, usdcPriceUsd: 1, burnMultiplierPct: 200 }, recurringTemplates);
+  const rwa = computeRwaYieldPlan(vault, scale, rwaPrefs, eurPerUsd);
+  const scaleExtra = rwa.extraRunwayDays ?? 0;
+
+  return [
+    {
+      id: "base", label: "Current Base", assumptions: "Spot Oracle · 100% Burn",
+      navUsdCents: base.shockedNavUsdCents, dailyBurnUsdCents: base.stressedBurnUsdCents,
+      runwayDays: base.stressedRunwayDays, zeroCashDateIso: base.zeroCashDateIso, annualYieldUsdCents: 0,
+    },
+    {
+      id: "winter", label: "Crypto Winter (-50% XLM)", assumptions: "-50% XLM · $0.99 USDC",
+      navUsdCents: winter.shockedNavUsdCents, dailyBurnUsdCents: winter.stressedBurnUsdCents,
+      runwayDays: winter.stressedRunwayDays, zeroCashDateIso: winter.zeroCashDateIso, annualYieldUsdCents: 0,
+    },
+    {
+      id: "scale_rwa", label: "Scale-Up (+100% Burn) + RWA", assumptions: `200% Burn · ${rwa.targetAsset} ${rwa.referenceApyPct}%`,
+      navUsdCents: scale.shockedNavUsdCents + Math.round(rwa.projectedAnnualYieldUsdCents / 2),
+      dailyBurnUsdCents: scale.stressedBurnUsdCents,
+      runwayDays: scale.stressedRunwayDays !== null ? scale.stressedRunwayDays + scaleExtra : null,
+      zeroCashDateIso: scale.zeroCashDateIso, annualYieldUsdCents: rwa.projectedAnnualYieldUsdCents,
+    },
+  ];
+}

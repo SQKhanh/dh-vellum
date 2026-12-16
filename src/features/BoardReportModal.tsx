@@ -8,11 +8,13 @@ import { buildConsolidatedGroupReport } from "@/domain/multiEntityReport";
 import { formatTokens, formatUsdCents, shortenAddr, spotOracleMicro, stroopsToUsdCentsCeil } from "@/domain/policyMath";
 import type { ReconciliationSummary } from "@/domain/reconcileAndErp";
 import { deriveRunwaySnapshot } from "@/domain/runwayEngine";
-import { computeRwaYieldPlan, formatEurCents, loadRwaSweepPrefs } from "@/domain/rwaYieldLab";
+import { computeRwaYieldPlan, deriveThreeScenarioMatrix, formatEurCents, loadRwaSweepPrefs } from "@/domain/rwaYieldLab";
 import type { SavedVaultEntity } from "@/domain/storageAdapter";
 import type { VaultState } from "@/domain/types";
+import { AP_STORE_UPDATED_EVENT, defaultApStore } from "@/services/apStoreService";
 import { loadLiveEurRate } from "@/services/stellarFxService";
 import { useVaultNetwork } from "./shared/StatusHelpers";
+import { ThreeScenarioMatrixTable } from "./shared/ThreeScenarioMatrixTable";
 
 export function BoardReportModal({
   open, vault, recon, apBills = [], allEntities, onClose,
@@ -36,9 +38,20 @@ export function BoardReportModal({
     () => computeDepartmentBudgets(vault, loadDepartmentBudgets(vault.vaultId), apBills),
     [vault, apBills],
   );
+  const [templates, setTemplates] = useState(() => defaultApStore().listRecurringTemplates(vault));
+  useEffect(() => {
+    const sync = () => setTemplates(defaultApStore().listRecurringTemplates(vault));
+    sync();
+    window.addEventListener(AP_STORE_UPDATED_EVENT, sync);
+    return () => window.removeEventListener(AP_STORE_UPDATED_EVENT, sync);
+  }, [vault]);
   const rwaPlan = useMemo(
     () => computeRwaYieldPlan(vault, deriveRunwaySnapshot(vault), loadRwaSweepPrefs(), eurPerUsd),
     [vault, eurPerUsd],
+  );
+  const stressMatrix = useMemo(
+    () => deriveThreeScenarioMatrix(vault, loadRwaSweepPrefs(), templates, eurPerUsd),
+    [vault, templates, eurPerUsd],
   );
   const group = useMemo(
     () => buildConsolidatedGroupReport(allEntities ?? [{ entity: { vaultId: vault.vaultId, name: "Active Treasury", network, preset: "enterprise", pinned: true, addedAtIso: "" }, vault }], eurPerUsd, network),
@@ -127,6 +140,8 @@ export function BoardReportModal({
             </tbody>
           </table>
         </div>
+
+        <ThreeScenarioMatrixTable scenarios={stressMatrix} />
 
         <div className="subtle-panel p-3.5 space-y-1.5">
           <div className="font-semibold inline-flex items-center gap-1.5"><ShieldCheck className="h-4 w-4" style={{ color: "var(--accent-ok)" }} /> RWA Idle-Cash &amp; Cryptographic Custody Attestation</div>

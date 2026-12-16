@@ -32,10 +32,12 @@ async function runMode(isProd) {
     await page.locator("svg[aria-label='Cashflow Inflow and Outflow SVG']").waitFor();
     await page.locator("svg[aria-label='XLM Cross-Oracle Spread Gauge SVG']").waitFor();
     await page.locator("svg[aria-label='Circle USDC Peg Corridor SVG']").waitFor();
-    await page.locator("svg[aria-label='Runway Fan Chart SVG']").waitFor();
     await page.locator("button:has-text('XLM Asset Mix')").click();
     await page.locator("text=XLM Asset Mix Source Trace").waitFor();
     await page.locator("button:has-text('Close Trace')").click();
+    await page.locator("div[aria-label='Overview Deep Analytics'] button:has-text('Runway & Stress Lab')").click();
+    await page.locator("svg[aria-label='Runway Fan Chart SVG']").waitFor();
+    await page.locator("text=3-Scenario Side-by-Side Boardroom Stress Matrix").waitFor();
     await page.locator("svg[aria-label='Runway Fan Chart SVG']").click();
     await page.locator("text=Glass-Box Cashflow Source Provenance").waitFor();
     await page.locator("button[aria-label='Close traceability drawer']").click();
@@ -43,11 +45,16 @@ async function runMode(isProd) {
     const traceHeader = await page.locator("text=Glass-Box Cashflow Source Provenance").textContent();
     assert.ok(!traceHeader?.includes("(0 Tx)"), `Showcase events window empty: ${traceHeader}`);
     await page.locator("button[aria-label='Close traceability drawer']").click();
+    await page.locator("div[aria-label='Overview Deep Analytics'] button:has-text('RWA Yield Lab (BENJI / USDY)')").click();
     await page.locator("select[aria-label='RWA Treasury Scale Scenario']").selectOption("250k");
     await page.locator("text=Sweepable $").waitFor();
     await page.locator("select[aria-label='RWA Treasury Scale Scenario']").selectOption("live");
+    await page.locator("div[aria-label='Overview Deep Analytics'] button:has-text('Cashflow & Vendors')").click();
+    await page.locator("button:has-text('Live Pulse')").click();
+    await page.locator("button:has-text('Live Pulse ON')").waitFor();
+    await page.locator("button:has-text('Live Pulse ON')").click();
     await page.locator("button:has-text('? Tour')").click();
-    await page.locator("text=Guided Evaluator Tour").waitFor();
+    await page.locator("text=Guided Evaluator Tour (1/4)").waitFor();
     await page.locator("button:has-text('? Tour')").click();
     await auditLayout(page, "Desktop-Light");
     if (isProd) await page.screenshot({ path: path.join(IMG_DIR, "overview-light.png"), fullPage: true });
@@ -86,6 +93,9 @@ async function runMode(isProd) {
     await page.locator("button[aria-label='Toggle Light or Dark theme']").click();
 
     await page.locator("nav[aria-label='Workspace Tabs'] button:has-text('Sub-Accounts')").click();
+    await page.locator("button:has-text('Bank Statement')").first().click();
+    await page.locator("text=Department Bank Statement — #").waitFor();
+    await page.locator("button[aria-label='Close department bank statement']").click();
     await page.locator("text=Rich Vendor Profiles & Spend Intelligence").waitFor();
     await page.locator("text=Department Budgets vs Actuals").waitFor();
     await page.locator("button:has-text('Save Budgets')").click();
@@ -146,6 +156,7 @@ async function runMode(isProd) {
     await Promise.all([page.waitForEvent("download"), page.locator("button:has-text('QuickBooks Online CSV')").click()]);
     await Promise.all([page.waitForEvent("download"), page.locator("button:has-text('Export .vellum.json')").click()]);
     await page.locator("button:has-text('Open Executive Board Pack')").click();
+    await page.locator("text=3-Scenario Side-by-Side Boardroom Stress Matrix").waitFor();
     await page.locator("button:has-text('Group (')").click();
     await page.locator("text=Group Balance Summary").waitFor();
     await page.locator("button:has-text('Single Entity')").click();
@@ -154,6 +165,7 @@ async function runMode(isProd) {
 
     await page.locator("nav[aria-label='Workspace Tabs'] button:has-text('Overview')").click();
     await page.locator("text=Due <= 48h").waitFor();
+    await page.locator("div[aria-label='Overview Deep Analytics'] button:has-text('RWA Yield Lab (BENJI / USDY)')").click();
     await page.locator("text=Stellar RWA Idle-Cash Sweep").waitFor();
 
     await page.setViewportSize({ width: 390, height: 844 });
@@ -210,6 +222,7 @@ async function runMode(isProd) {
     const auditOverlay = async (open, label, closeSel) => { await open(); await auditLayout(page, label); await page.locator(closeSel).click(); };
     await auditOverlay(() => page.locator("button[aria-label='Open Command Palette']").click(), "Mobile-390x844-CommandPalette", "button[aria-label='Close command palette']");
     await auditOverlay(() => page.locator("button:has-text('New Org Vault')").click(), "Mobile-390x844-OrgWizard", "button[aria-label='Close wizard']");
+    await page.locator("div[aria-label='Overview Deep Analytics'] button:has-text('Runway & Stress Lab')").click();
     await auditOverlay(() => page.locator("button:has-text('Trace (')").click(), "Mobile-390x844-Provenance", "button[aria-label='Close traceability drawer']");
     await auditOverlay(async () => { await page.keyboard.press("?"); await page.locator("text=Keyboard Navigation").waitFor(); }, "Mobile-390x844-Shortcuts", "button[aria-label='Close shortcuts']");
 

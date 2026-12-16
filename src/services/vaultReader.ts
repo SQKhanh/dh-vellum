@@ -1,6 +1,8 @@
 import { Address, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { bytesToHex, encodeMuxedContractAddress } from "@/adapters/crypto";
-import { fetchEventsClamped, fetchLedgerEntriesChunked, getLedgerTelemetry } from "@/adapters/stellarRpc";
+import {
+  fetchEventsClamped, fetchLedgerEntriesChunked, getLedgerTelemetry, probeVaultLedgerPulse,
+} from "@/adapters/stellarRpc";
 import { buildContractKey, buildInstanceKey, decodeInstanceMap, decodeLedgerEntry } from "@/adapters/xdrCodec";
 import deployment from "@/config/testnet-deployment.json";
 import { errorLabel } from "@/domain/policyMath";
@@ -236,4 +238,12 @@ export async function loadVaultState(vaultId: string, opts?: { forceRefresh?: bo
   });
   inFlightLoads.set(cacheKey, p);
   return p;
+}
+
+export async function checkVaultPulse(
+  vaultId: string,
+  sinceLedger: number,
+  network: "testnet" | "mainnet" = "testnet",
+): Promise<{ latestLedger: number; hasNewEvents: boolean }> {
+  return probeVaultLedgerPulse(vaultId, sinceLedger, network);
 }

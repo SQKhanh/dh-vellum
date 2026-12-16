@@ -1,9 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { Lock, Pencil, Trash2, Unlock } from "lucide-react";
+import { FileSpreadsheet, Lock, Pencil, Trash2, Unlock } from "lucide-react";
 import { formatTokens, formatUsdCents, shortenAddr } from "@/domain/policyMath";
 import type { VaultState } from "@/domain/types";
+import { LaneStatementDrawer } from "./LaneStatementDrawer";
 import { QrCodeBox } from "./shared/QrCodeBox";
 import { AddressLink, CopyPill, Panel, StatusLabel } from "./shared/StatusHelpers";
 
@@ -16,6 +17,7 @@ export function SubAccountCards({
   onUpdatePolicy: (p: { laneId: number; label: string; delegate: string; singleTxCapUsdCents: number; dailyCapUsdCents: number; maxTxPerDay: number; expiresAtLedger: number; autoTrip: boolean; frozen: boolean }) => void;
 }) {
   const [newRecips, setNewRecips] = useState<Record<number, string>>({});
+  const [stmtLaneId, setStmtLaneId] = useState<number | null>(null);
   const [editId, setEditId] = useState<number | null>(null);
   const [singleUsd, setSingleUsd] = useState("");
   const [dailyUsd, setDailyUsd] = useState("");
@@ -41,6 +43,9 @@ export function SubAccountCards({
                   <div style={{ color: "var(--ink-muted)" }}>Expiry #{lane.expiresAtLedger.toLocaleString()}</div>
                   <div className="flex flex-wrap gap-1.5 pt-1">
                     <CopyPill label="Muxed W..." value={lane.muxedAddress} />
+                    <button type="button" onClick={() => setStmtLaneId((c) => (c === lane.laneId ? null : lane.laneId))} className="btn-secondary inline-flex min-h-[44px] items-center gap-1 px-2.5 text-xs font-medium">
+                      <FileSpreadsheet className="h-3.5 w-3.5" /><span>Bank Statement</span>
+                    </button>
                     <button type="button" disabled={!canCfoWrite || busy !== null} onClick={() => onToggleFreeze(lane.laneId, !lane.frozen)} className="btn-secondary inline-flex min-h-[44px] items-center gap-1 px-2.5 text-xs font-medium disabled:opacity-45">
                       {lane.frozen ? <Unlock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}<span>{lane.frozen ? "Unfreeze" : "Freeze"}</span>
                     </button>
@@ -126,6 +131,10 @@ export function SubAccountCards({
           );
         })}
       </div>
+
+      {stmtLaneId !== null && (
+        <LaneStatementDrawer vault={vault} laneId={stmtLaneId} onClose={() => setStmtLaneId(null)} />
+      )}
 
       {vault.incidents.length > 0 && (
         <Panel title="On-Chain Security Incidents" subtitle="Non-fatal violations logged immutably; compromised lanes auto-freeze.">

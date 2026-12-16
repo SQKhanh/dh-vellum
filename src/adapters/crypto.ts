@@ -34,6 +34,12 @@ export function signMlDsa65Digest(digest32: Uint8Array, secretKeyHex: string): U
   return Uint8Array.from(ml_dsa65.sign(digest32, hexToBytes(secretKeyHex), { context: AUTH_CTX_BYTES }));
 }
 
+export function verifyMlDsa65Digest(digest32: Uint8Array, publicKeyHex: string, signatureHex: string): boolean {
+  try {
+    return ml_dsa65.verify(hexToBytes(signatureHex), digest32, hexToBytes(publicKeyHex), { context: AUTH_CTX_BYTES });
+  } catch { return false; }
+}
+
 export async function generatePasskeyP256(): Promise<{ publicKeyHex: string; privateKeyJwk: JsonWebKey }> {
   const kp = await globalThis.crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
   const rawPub = new Uint8Array(await globalThis.crypto.subtle.exportKey("raw", kp.publicKey));

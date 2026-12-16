@@ -110,8 +110,10 @@ export async function buildGovDigest(vaultId: string, nonce: number, expiryLedge
   return sha256Bytes(concat([new TextEncoder().encode(VELLUM_GOV_DOMAIN), netId, new Address(vaultId).toScVal().toXDR(), be64(nonce), be32(expiryLedger), actionScVal.toXDR()]));
 }
 
-export async function buildApprovalPreimage(vaultId: string, id: number, expiryLedger: number): Promise<Uint8Array> {
-  const netId = await sha256Bytes(new TextEncoder().encode(TESTNET_PASSPHRASE));
+export async function buildApprovalPreimage(
+  vaultId: string, id: number, expiryLedger: number, passphrase = TESTNET_PASSPHRASE,
+): Promise<Uint8Array> {
+  const netId = await sha256Bytes(new TextEncoder().encode(passphrase));
   return concat([new TextEncoder().encode(VELLUM_APPROVE_DOMAIN), netId, new Address(vaultId).toScVal().toXDR(), be64(id), be32(expiryLedger)]);
 }
 

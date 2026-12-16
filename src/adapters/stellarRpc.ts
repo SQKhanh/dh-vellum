@@ -114,3 +114,28 @@ export async function submitHorizonUsdcTrustlines(feePayer: Keypair, targets: Ke
     return sub.ok;
   } catch { return false; }
 }
+
+/** Lightweight visibility-gated ledger pulse probe (1 tiny RPC call; checks events only if ledger moved). */
+export async function probeVaultLedgerPulse(
+  vaultId: string,
+  sinceLedger: number,
+  network: "testnet" | "mainnet" = "testnet",
+): Promise<{ latestLedger: number; hasNewEvents: boolean }> {
+  const server = getRpcServer(network);
+  const latest = await server.getLatestLedger();
+  const seq = Number(latest.sequence);
+  if (!Number.isFinite(seq) || seq <= sinceLedger) {
+    return { latestLedger: Number.isFinite(seq) ? seq : sinceLedger, hasNewEvents: false };
+  }
+  try {
+    const evRes = await server.getEvents({
+      startLedger: sinceLedger + 1,
+      endLedger: seq,
+      filters: [{ type: "contract", contractIds: [vaultId] }],
+      limit: 1,
+    });
+    return { latestLedger: seq, hasNewEvents: (evRes.events?.length ?? 0) > 0 };
+  } catch {
+    return { latestLedger: seq, hasNewEvents: false };
+  }
+}

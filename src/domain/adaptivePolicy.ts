@@ -207,12 +207,17 @@ export function evaluateAdaptivePolicies(
       : null;
     if (!action) {
       const donor = [...vault.lanes]
-        .filter((l) => !l.frozen && l.laneId !== needy.laneId && (BigInt(l.usdcBalanceStroops) > 1_000_000n || BigInt(l.xlmBalanceStroops) > 10_000_000n))
-        .sort((a, b) => Number(BigInt(b.xlmBalanceStroops) - BigInt(a.xlmBalanceStroops)))[0];
+        .filter((l) => !l.frozen && l.laneId !== needy.laneId && (BigInt(l.usdcBalanceStroops) / 4n > 0n || BigInt(l.xlmBalanceStroops) / 4n > 0n) && (BigInt(l.usdcBalanceStroops) > 1_000_000n || BigInt(l.xlmBalanceStroops) > 10_000_000n))
+        .sort((a, b) => Number(BigInt(b.usdcBalanceStroops) + BigInt(b.xlmBalanceStroops) - (BigInt(a.usdcBalanceStroops) + BigInt(a.xlmBalanceStroops))))[0];
       if (donor) {
-        const useUsdc = BigInt(donor.usdcBalanceStroops) >= 10_000_000n;
-        const bal = BigInt(useUsdc ? donor.usdcBalanceStroops : donor.xlmBalanceStroops);
-        action = { type: "RebalanceLanes", fromLane: donor.laneId, toLane: needy.laneId, asset: useUsdc ? vault.config.usdcSac : vault.config.xlmSac, amount: bal / 4n };
+        const uBal = BigInt(donor.usdcBalanceStroops);
+        const xBal = BigInt(donor.xlmBalanceStroops);
+        const pickUsdc = uBal / 4n > 0n && (uBal >= 10_000_000n || xBal <= 10_000_000n);
+        const assetBal = pickUsdc ? uBal : xBal;
+        const stepAmt = assetBal / 4n;
+        if (stepAmt > 0n) {
+          action = { type: "RebalanceLanes", fromLane: donor.laneId, toLane: needy.laneId, asset: pickUsdc ? vault.config.usdcSac : vault.config.xlmSac, amount: stepAmt };
+        }
       }
     }
     rules.push({

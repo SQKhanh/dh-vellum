@@ -51,6 +51,7 @@ npm run agent:pay -- --dry-run --x402-url http://localhost:3003/api/x402/compute
 
 # Verify Offline ML-DSA-65 Recovery Kit & generate signed emergency govern XDR (0-network):
 npm run verify:recovery -- --self-test --build-emergency-xdr --action UnfreezeLane --lane 103
+npm run verify:recovery -- --self-test --sign-disbursement --disb-id 2 --expiry-ledger 6500000 --json
 npm run verify:recovery -- --bundle path/to/vellum-recovery-bundle.json --build-emergency-xdr --action GlobalFreeze
 ```
 
@@ -61,7 +62,7 @@ npm run verify:recovery -- --bundle path/to/vellum-recovery-bundle.json --build-
 ```powershell
 npx tsc --noEmit                      # Strict TypeScript check (0 errors)
 npm run check:arch                    # ESLint <= 300 LOC, depcruise (0 cycles), Rust <= 300 LOC
-npm test                              # 28 Vitest suites, 261 tests (fast-check + Waves 1-8 + RT9-13 + H10-12)
+npm test                              # 31 Vitest suites, 269 tests (fast-check + Waves 1-9 + RT9-14 + H10-13)
 npx vitest bench src/domain/hotpaths.bench.ts --run
 npm run test:e2e                      # Official Dual-Mode (DEV + PROD) Playwright + Live Testnet E2E
 npm run build                         # Next.js 16.5.2 production build (0 errors, 0 warnings)

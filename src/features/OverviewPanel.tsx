@@ -24,6 +24,10 @@ export function OverviewPanel({
   onOpenTab: (t: AppTab) => void; onStageRebalance: (s: DeficitRebalanceSuggestion) => void;
 }) {
   const [eurPerUsd, setEurPerUsd] = useState<number | null>(null);
+  const [subView, setSubView] = useState<"cashflow" | "runway" | "rwa">("cashflow");
+  useEffect(() => {
+    if (externalMacro) setSubView("runway");
+  }, [externalMacro]);
   useEffect(() => {
     void loadLiveEurRate().then((r) => { if (r) setEurPerUsd(r.eurPerUsd); }).catch(() => {});
   }, []);
@@ -83,56 +87,85 @@ export function OverviewPanel({
 
       <OverviewLaneList vault={vault} onOpenTab={onOpenTab} />
 
-      <PanelErrorBoundary panelName="Runway & Macro Lab">
-        <RunwayLabCard vault={vault} externalMacro={externalMacro} onStageRebalance={onStageRebalance} />
-      </PanelErrorBoundary>
-
-      <PanelErrorBoundary panelName="Stellar RWA Yield Lab">
-        <RwaYieldLabCard vault={vault} runway={runwaySnap} />
-      </PanelErrorBoundary>
-
-      <div className="grid gap-5 lg:grid-cols-2">
-        <Panel
-          title="Atomic Multi-Asset Payroll Proof"
-          subtitle="All-or-nothing Soroban settlement debiting multiple departments in 1 TX."
-          right={<button type="button" onClick={() => onOpenTab("transfers")} className="btn-secondary min-h-[44px] px-3 text-xs font-medium">Open Disbursements</button>}
-        >
-          {sampleBatch ? (
-            <div className="subtle-panel p-4 space-y-2 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-sm font-semibold">Atomic Batch #{sampleBatch.id} ({sampleBatch.items.length} Payouts)</span>
-                <StatusLabel tone={sampleBatch.status === "Executed" ? "ok" : "warn"} text={sampleBatch.status} />
-              </div>
-              <div style={{ color: "var(--ink-secondary)" }}>
-                Total Value: <strong className="num-tabular">{formatUsdCents(sampleBatch.totalUsdCents)}</strong> · Auth: {sampleBatch.approvalKind ?? "Pending"}
-              </div>
-            </div>
-          ) : (
-            <div className="subtle-panel p-4 text-xs" style={{ color: "var(--ink-muted)" }}>Create a multi-row payroll batch on the Transfers tab to verify atomic settlement.</div>
-          )}
-        </Panel>
-
-        <Panel
-          title="Policy Guard Alerts (Non-Fatal CAP-84)"
-          subtitle="Blocked delegate attempts record immutable incidents & auto-freeze compromised lanes."
-          right={<button type="button" onClick={() => onOpenTab("governance")} className="btn-secondary min-h-[44px] px-3 text-xs font-medium">Inspect Audit Log</button>}
-        >
-          {vault.incidents.length === 0 ? (
-            <div className="subtle-panel p-4 text-xs" style={{ color: "var(--ink-muted)" }}>Zero policy violations recorded on this vault.</div>
-          ) : (
-            <div className="space-y-2">
-              {vault.incidents.slice(-2).reverse().map((inc) => (
-                <div key={inc.id} className="subtle-panel p-3 flex items-center justify-between gap-2 text-xs">
-                  <span><strong>Incident #{inc.id}</strong> (Lane #{inc.laneId}): {inc.reasonLabel}</span>
-                  <StatusLabel tone="warn" text="Policy Guard" />
-                </div>
-              ))}
-            </div>
-          )}
-        </Panel>
+      <div className="flex flex-wrap items-center justify-between gap-2 surface-panel px-4 py-2.5 text-xs">
+        <span className="font-semibold" style={{ color: "var(--ink-secondary)" }}>Deep Analytics &amp; Forecasting Modules</span>
+        <div role="group" aria-label="Overview Deep Analytics" className="flex flex-wrap gap-1.5">
+          {([
+            { id: "cashflow" as const, label: "Cashflow & Vendors" },
+            { id: "runway" as const, label: "Runway & Stress Lab" },
+            { id: "rwa" as const, label: "RWA Yield Lab (BENJI / USDY)" },
+          ]).map((v) => (
+            <button
+              key={v.id}
+              type="button"
+              aria-pressed={subView === v.id}
+              onClick={() => setSubView(v.id)}
+              className={`min-h-[44px] rounded-md px-3 font-medium ${subView === v.id ? "btn-primary" : "btn-secondary"}`}
+            >
+              {v.label}
+            </button>
+          ))}
+        </div>
       </div>
 
-      <TreasuryAnalyticsPanel vault={vault} />
+      {subView === "runway" && (
+        <PanelErrorBoundary panelName="Runway & Macro Lab">
+          <RunwayLabCard vault={vault} externalMacro={externalMacro} onStageRebalance={onStageRebalance} />
+        </PanelErrorBoundary>
+      )}
+
+      {subView === "rwa" && (
+        <PanelErrorBoundary panelName="Stellar RWA Yield Lab">
+          <RwaYieldLabCard vault={vault} runway={runwaySnap} />
+        </PanelErrorBoundary>
+      )}
+
+      {subView === "cashflow" && (
+        <>
+          <div className="grid gap-5 lg:grid-cols-2">
+            <Panel
+              title="Atomic Multi-Asset Payroll Proof"
+              subtitle="All-or-nothing Soroban settlement debiting multiple departments in 1 TX."
+              right={<button type="button" onClick={() => onOpenTab("transfers")} className="btn-secondary min-h-[44px] px-3 text-xs font-medium">Open Disbursements</button>}
+            >
+              {sampleBatch ? (
+                <div className="subtle-panel p-4 space-y-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-sm font-semibold">Atomic Batch #{sampleBatch.id} ({sampleBatch.items.length} Payouts)</span>
+                    <StatusLabel tone={sampleBatch.status === "Executed" ? "ok" : "warn"} text={sampleBatch.status} />
+                  </div>
+                  <div style={{ color: "var(--ink-secondary)" }}>
+                    Total Value: <strong className="num-tabular">{formatUsdCents(sampleBatch.totalUsdCents)}</strong> · Auth: {sampleBatch.approvalKind ?? "Pending"}
+                  </div>
+                </div>
+              ) : (
+                <div className="subtle-panel p-4 text-xs" style={{ color: "var(--ink-muted)" }}>Create a multi-row payroll batch on the Transfers tab to verify atomic settlement.</div>
+              )}
+            </Panel>
+
+            <Panel
+              title="Policy Guard Alerts (Non-Fatal CAP-84)"
+              subtitle="Blocked delegate attempts record immutable incidents & auto-freeze compromised lanes."
+              right={<button type="button" onClick={() => onOpenTab("governance")} className="btn-secondary min-h-[44px] px-3 text-xs font-medium">Inspect Audit Log</button>}
+            >
+              {vault.incidents.length === 0 ? (
+                <div className="subtle-panel p-4 text-xs" style={{ color: "var(--ink-muted)" }}>Zero policy violations recorded on this vault.</div>
+              ) : (
+                <div className="space-y-2">
+                  {vault.incidents.slice(-2).reverse().map((inc) => (
+                    <div key={inc.id} className="subtle-panel p-3 flex items-center justify-between gap-2 text-xs">
+                      <span><strong>Incident #{inc.id}</strong> (Lane #{inc.laneId}): {inc.reasonLabel}</span>
+                      <StatusLabel tone="warn" text="Policy Guard" />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Panel>
+          </div>
+
+          <TreasuryAnalyticsPanel vault={vault} />
+        </>
+      )}
     </div>
   );
 }

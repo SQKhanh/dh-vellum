@@ -6,9 +6,11 @@ import type { RecurringTemplate } from "@/domain/apPayroll";
 import { explorerTxUrl } from "@/domain/links";
 import { formatUsdCents } from "@/domain/policyMath";
 import { deriveRunwaySnapshot, type DeficitRebalanceSuggestion, type MacroStressInput } from "@/domain/runwayEngine";
+import { deriveThreeScenarioMatrix, loadRwaSweepPrefs } from "@/domain/rwaYieldLab";
 import type { VaultState } from "@/domain/types";
 import { AP_STORE_UPDATED_EVENT, defaultApStore } from "@/services/apStoreService";
 import { Panel, StatusLabel, useVaultNetwork } from "./shared/StatusHelpers";
+import { ThreeScenarioMatrixTable } from "./shared/ThreeScenarioMatrixTable";
 
 export function RunwayLabCard({
   vault, externalMacro, onStageRebalance,
@@ -32,6 +34,7 @@ export function RunwayLabCard({
 
   const activeMacro = externalMacro ?? macro;
   const snap = useMemo(() => deriveRunwaySnapshot(vault, activeMacro, templates), [vault, activeMacro, templates]);
+  const scenarios = useMemo(() => deriveThreeScenarioMatrix(vault, loadRwaSweepPrefs(), templates), [vault, templates]);
   const maxUsd = Math.max(100, ...snap.fanSeries.flatMap((p) => [p.baseUsdCents, p.stressUsdCents]));
 
   const poly = (pick: (p: typeof snap.fanSeries[number]) => number) =>
@@ -138,6 +141,8 @@ export function RunwayLabCard({
           </button>
         </div>
       )}
+
+      <ThreeScenarioMatrixTable scenarios={scenarios} />
 
       {drawerOpen && (() => {
         const pt = tracedDay !== null ? snap.fanSeries.find((p) => p.day === tracedDay) : null;

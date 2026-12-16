@@ -1,42 +1,75 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
+import { ExternalLink } from "lucide-react";
+import { approvePortalPath } from "@/domain/links";
+import type { NetworkId } from "@/domain/storageAdapter";
 import type { AppTab } from "./CommandHeader";
 import { Panel, StatusLabel } from "./shared/StatusHelpers";
 
-const STEPS = [
-  { title: "1. Inspect Seeded Showcase Proofs", desc: "Review live CAP-84 W... lanes, Reflector + RedStone + Chainlink oracles, Policy Guard alerts, and ML-DSA-65 recovery proofs.", tab: "governance" as AppTab, cta: "Open Governance & Audits" },
-  { title: "2. Deploy Isolated Testnet Vault", desc: "Deploys an isolated sandbox in 2 L1 blocks via VaultFactory + fresh ephemeral ML-DSA-65, P-256, Proposer, and Delegate keys.", tab: "overview" as AppTab, cta: "Launch Isolated Sandbox" },
-  { title: "3. Execute Quorum, Timelock & x402", desc: "Switch to Proposer/CFO to approve 45s timelocked multi-lane batches, or switch to Department Delegate for Fast Path & x402.", tab: "transfers" as AppTab, cta: "Open Transfers & x402" },
-];
-
 export function OnboardingWalkthrough({
-  isSandboxMode, readOnlyInspect = false, onDeploySandbox, onOpenTab, onClose,
+  vaultId, network = "testnet", sampleDisbId = 0, isSandboxMode, readOnlyInspect = false, onDeploySandbox, onOpenTab, onClose,
 }: {
+  vaultId?: string; network?: NetworkId; sampleDisbId?: number;
   isSandboxMode: boolean; readOnlyInspect?: boolean; onDeploySandbox: () => void; onOpenTab: (t: AppTab) => void; onClose: () => void;
 }) {
   const [stepIdx, setStepIdx] = useState(0);
-  const step = STEPS[stepIdx] ?? STEPS[0];
+  const steps = [
+    {
+      title: "1. CAP-84 W... Department Lanes & Bank Statements",
+      desc: "Each department owns a segregated CAP-84 muxed sub-account with live spending caps, allowlists, and downloadable chronological bank statements.",
+      tab: "subaccounts" as AppTab, cta: "Open Sub-Accounts & Statements",
+      portalHref: null as string | null, portalLabel: "",
+    },
+    {
+      title: "2. Proactive Fraud Shield & Clear-Sign Payroll",
+      desc: "Detect address poisoning, duplicates, or spend spikes before signing, simulate Before -> After state diffs, or deploy a 2-block Testnet Sandbox.",
+      tab: "transfers" as AppTab, cta: isSandboxMode ? "Open Transfers & Fraud Shield" : "Launch Isolated Sandbox",
+      portalHref: null as string | null, portalLabel: "",
+    },
+    {
+      title: "3. Cross-Device Multi-Sig & Cold ML-DSA-65 (/approve)",
+      desc: "Share /approve links across browsers for Freighter hardware co-signing, permissionless timelock settlement, or air-gapped ML-DSA-65 JSON relay.",
+      tab: "transfers" as AppTab, cta: "Inspect Approval Queue",
+      portalHref: vaultId ? approvePortalPath(vaultId, sampleDisbId, network) : null, portalLabel: "Open /approve Portal",
+    },
+    {
+      title: "4. Live INV-1 Solvency Proof (/verify) & TAP Governance",
+      desc: "Audit VaultFactory provenance, WASM SHA-256, 0-stroop XLM/USDC conservation equations on /verify, and Adaptive Policy Rules in Governance.",
+      tab: "governance" as AppTab, cta: "Open Governance & Matrix",
+      portalHref: vaultId ? `/verify?vault=${encodeURIComponent(vaultId)}&net=${network}` : null, portalLabel: "Open Live /verify Proof",
+    },
+  ];
+  const step = steps[stepIdx] ?? steps[0];
 
   return (
     <Panel
-      title={`Guided Evaluator Tour (${stepIdx + 1}/${STEPS.length})`}
+      title={`Guided Evaluator Tour (${stepIdx + 1}/${steps.length})`}
       subtitle={step.title}
       right={<StatusLabel tone={isSandboxMode ? "ok" : "neutral"} text={readOnlyInspect ? "Mainnet Inspect" : isSandboxMode ? "Sandbox Active" : "Showcase Mode"} />}
     >
       <p className="text-xs" style={{ color: "var(--ink-secondary)" }}>{step.desc}</p>
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <button
-          type="button"
-          disabled={stepIdx === 1 && readOnlyInspect}
-          onClick={() => (stepIdx === 1 ? onDeploySandbox() : onOpenTab(step.tab))}
-          className="btn-primary min-h-[44px] px-3.5 font-medium disabled:opacity-45"
-        >
-          {stepIdx === 1 && readOnlyInspect ? "Switch to Testnet to Deploy Sandbox" : step.cta}
-        </button>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={stepIdx === 1 && !isSandboxMode && readOnlyInspect}
+            onClick={() => (stepIdx === 1 && !isSandboxMode ? onDeploySandbox() : onOpenTab(step.tab))}
+            className="btn-primary min-h-[44px] px-3.5 font-medium disabled:opacity-45"
+          >
+            {stepIdx === 1 && !isSandboxMode && readOnlyInspect ? "Switch to Testnet to Deploy Sandbox" : step.cta}
+          </button>
+          {step.portalHref && (
+            <Link href={step.portalHref} className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 font-medium">
+              <span>{step.portalLabel}</span><ExternalLink className="h-3.5 w-3.5" />
+            </Link>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {stepIdx > 0 && <button type="button" onClick={() => setStepIdx((i) => Math.max(0, i - 1))} className="btn-secondary min-h-[44px] px-3 font-medium">Back</button>}
           <button type="button" onClick={onClose} className="btn-secondary min-h-[44px] px-3 font-medium">Skip</button>
-          {stepIdx < STEPS.length - 1 ? (
+          {stepIdx < steps.length - 1 ? (
             <button type="button" onClick={() => setStepIdx((i) => i + 1)} className="btn-secondary min-h-[44px] px-3 font-medium">Next</button>
           ) : (
             <button type="button" onClick={onClose} className="btn-primary min-h-[44px] px-3 font-medium">Done</button>
