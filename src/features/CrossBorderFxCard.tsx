@@ -116,9 +116,14 @@ export function CrossBorderFxCard({
 
           {quoteData && (
             <div className="surface-panel p-3 space-y-1.5">
-              <div className="flex justify-between font-semibold num-tabular">
+              <div className="flex flex-wrap items-center justify-between gap-2 font-semibold num-tabular">
                 <span>Est. Receive: {quoteData.quote.receiveAmount} {quoteData.quote.toAsset}</span>
-                <span>Slippage: {quoteData.quote.slippageBps} bps ({quoteData.quote.hopCount} hop)</span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span>Slippage: {quoteData.quote.slippageBps} bps ({quoteData.quote.hopCount} hop)</span>
+                  {(quoteData.quote.oraclePremiumPct ?? 0) > 20 && (
+                    <StatusLabel tone="warn" text={`Testnet Thin Orderbook (+${quoteData.quote.oraclePremiumPct}% vs Oracle)`} />
+                  )}
+                </div>
               </div>
               <div className="flex flex-wrap justify-between gap-2 num-tabular" style={{ color: "var(--accent-ok)" }}>
                 <span>SWIFT Cost: {formatUsdCents(quoteData.comparison.swiftFeeUsdCents)}</span>

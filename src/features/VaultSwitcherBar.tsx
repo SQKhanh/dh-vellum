@@ -60,7 +60,7 @@ export function VaultSwitcherBar({
           </select>
 
           {activeEntity && !activeEntity.isShowcase && (
-            <button type="button" onClick={() => onRemoveVault(activeEntity.vaultId)} aria-label="Remove saved vault" className="btn-secondary inline-flex min-h-[44px] w-[44px] items-center justify-center">
+            <button type="button" onClick={() => onRemoveVault(activeEntity.vaultId)} aria-label="Remove saved vault" className="btn-secondary shrink-0 inline-flex min-h-[44px] min-w-[44px] items-center justify-center">
               <Trash2 className="h-3.5 w-3.5" />
             </button>
           )}

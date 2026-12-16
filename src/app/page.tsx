@@ -168,10 +168,10 @@ export default function HomePage() {
   return (
     <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 space-y-4">
       {showBanner && (!vault || vault.isShowcase) && (
-        <div className="surface-panel p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-2.5">
+        <div className="surface-panel p-4 flex items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <Info className="h-4 w-4 shrink-0" style={{ color: "var(--accent-primary)" }} />
-            <div style={{ color: "var(--ink-secondary)" }}>
+            <div className="min-w-0" style={{ color: "var(--ink-secondary)" }}>
               <strong>Live Stellar Testnet (Protocol 30):</strong> Showcase Vault holds read-only seeded proofs. Click <strong>Launch Isolated Sandbox Vault</strong> to deploy an ephemeral 2-block sandbox with interactive ML-DSA-65, Passkey, and x402 actions.
             </div>
           </div>

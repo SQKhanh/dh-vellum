@@ -9,6 +9,7 @@ export interface SdexQuoteResult {
   effectiveRate: number;
   oracleMidRate: number;
   slippageBps: number;
+  oraclePremiumPct?: number;
   hopCount: number;
   sourcePathCount: number;
   network: "testnet" | "mainnet";

@@ -36,7 +36,7 @@ export function RunwayLabCard({
       subtitle="Interactive asset shock simulator computed strictly from live ledger outflows and dual-oracle floors."
       right={
         <div className="flex flex-wrap items-center gap-2">
-          {snap.depegTriggered && <StatusLabel tone="danger" text="Alert #18 USDC Depeg" />}
+          {snap.depegTriggered && <StatusLabel tone="danger" text="USDC Depeg Guard" />}
           {snap.pqEscalationCount > 0 && <StatusLabel tone="warn" text={`${snap.pqEscalationCount} PQ Escalation(s)`} />}
           <button type="button" onClick={() => setDrawerOpen((v) => !v)} className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 text-xs font-medium">
             <Activity className="h-3.5 w-3.5" /><span>Trace ({snap.sourceEvents.length} Txs)</span>
@@ -118,7 +118,7 @@ export function RunwayLabCard({
         <div className="subtle-panel p-3.5 space-y-2 text-xs">
           <div className="flex items-center justify-between font-semibold">
             <span>Glass-Box Cashflow Source Provenance ({snap.sourceEvents.length} On-Chain Settlement(s))</span>
-            <button type="button" onClick={() => setDrawerOpen(false)} aria-label="Close traceability drawer" className="btn-secondary inline-flex min-h-[44px] items-center gap-1 px-2.5">
+            <button type="button" onClick={() => setDrawerOpen(false)} aria-label="Close traceability drawer" className="btn-secondary shrink-0 inline-flex min-h-[44px] min-w-[44px] items-center gap-1 px-2.5">
               <X className="h-3.5 w-3.5" /><span>Close</span>
             </button>
           </div>

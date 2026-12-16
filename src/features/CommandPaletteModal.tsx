@@ -51,9 +51,9 @@ export function CommandPaletteModal({
             }}
             placeholder='Try "runway", "xlm -30%", "pay 25 usdc", "pending", "ttl"...'
             aria-label="Command palette query"
-            className="w-full min-h-[44px] bg-transparent outline-none text-sm"
+            className="min-w-0 flex-1 min-h-[44px] bg-transparent outline-none text-sm"
           />
-          <button type="button" onClick={onClose} aria-label="Close command palette" className="btn-secondary inline-flex min-h-[44px] w-[44px] items-center justify-center">
+          <button type="button" onClick={onClose} aria-label="Close command palette" className="btn-secondary shrink-0 inline-flex min-h-[44px] min-w-[44px] items-center justify-center">
             <X className="h-4 w-4" />
           </button>
         </div>

@@ -63,8 +63,8 @@ async function auditLayout(page, label) {
   const r = await page.evaluate(() => {
     const overflow = document.documentElement.scrollWidth > window.innerWidth + 1;
     const small = [...document.querySelectorAll("button, a")]
-      .filter((el) => { const rect = el.getBoundingClientRect(); return rect.width > 0 && rect.height > 0 && rect.height < 43.5; })
-      .map((el) => ({ tag: el.tagName, text: (el.textContent || "").trim().slice(0, 30), h: Math.round(el.getBoundingClientRect().height) }));
+      .filter((el) => { const rect = el.getBoundingClientRect(); return rect.width > 0 && rect.height > 0 && (rect.width < 43.5 || rect.height < 43.5); })
+      .map((el) => { const r = el.getBoundingClientRect(); return { tag: el.tagName, text: (el.textContent || "").trim().slice(0, 30), w: Math.round(r.width), h: Math.round(r.height) }; });
     return { overflow, innerWidth: window.innerWidth, scrollWidth: document.documentElement.scrollWidth, small };
   });
   assert.ok(!r.overflow, `${label} horizontal overflow: ${r.scrollWidth} > ${r.innerWidth}`);
@@ -123,6 +123,9 @@ async function runMode(isProd) {
     await page.locator("button:has-text('Trace (')").click();
     await page.locator("text=Glass-Box Cashflow Source Provenance").waitFor();
     await page.locator("button[aria-label='Close traceability drawer']").click();
+    await page.locator("button:has-text('? Tour')").click();
+    await page.locator("text=Guided Evaluator Tour").waitFor();
+    await page.locator("button:has-text('? Tour')").click();
     await auditLayout(page, "Desktop-Light");
     if (isProd) await page.screenshot({ path: path.join(IMG_DIR, "overview-light.png"), fullPage: true });
 
@@ -140,6 +143,13 @@ async function runMode(isProd) {
     await page.locator("button:has-text('Next Step')").click();
     await page.locator("text=Lane #101 Label").waitFor();
     await page.locator("button[aria-label='Close wizard']").click();
+    await page.locator("button:has-text('Trace (')").click();
+    await auditLayout(page, "Mobile-390x844-Provenance");
+    await page.locator("button[aria-label='Close traceability drawer']").click();
+    await page.keyboard.press("?");
+    await page.locator("text=Keyboard Navigation").waitFor();
+    await auditLayout(page, "Mobile-390x844-Shortcuts");
+    await page.locator("button[aria-label='Close shortcuts']").click();
     await page.locator("button[aria-label='Open Command Palette']").click();
     await page.locator("input[aria-label='Command palette query']").fill("xlm -30%");
     await page.locator("text=Macro Stress XLM -30%").waitFor();
@@ -191,6 +201,7 @@ async function runMode(isProd) {
     await page.locator("button:has-text('Stitch Full Horizon History')").click();
     await page.locator("button:has-text('Open Executive Board Pack')").click();
     await page.locator("text=Vellum Executive Board").waitFor();
+    await auditLayout(page, "Desktop-BoardReport");
     await page.locator("button[aria-label='Close board report']").click();
 
     await page.setViewportSize({ width: 390, height: 844 });
@@ -198,6 +209,11 @@ async function runMode(isProd) {
       await page.locator(`nav[aria-label='Workspace Tabs'] button:has-text('${tab}')`).click();
       await auditLayout(page, `Mobile-390x844-${tab}`);
       if (isProd && tab === "Overview") await page.screenshot({ path: path.join(IMG_DIR, "mobile-overview.png"), fullPage: true });
+      if (tab === "Close & Billing") {
+        await page.locator("button:has-text('Open Executive Board Pack')").click();
+        await auditLayout(page, "Mobile-390x844-BoardReport");
+        await page.locator("button[aria-label='Close board report']").click();
+      }
     }
     if (payHref) {
       await page.goto(`${BASE_URL}${payHref}`, { waitUntil: "networkidle" });
@@ -216,12 +232,11 @@ async function runMode(isProd) {
     }
     await page.goto(BASE_URL, { waitUntil: "networkidle" });
     await page.locator("text=Vellum Treasury OS").waitFor();
-    await page.locator("button[aria-label='Open Command Palette']").click();
-    await auditLayout(page, "Mobile-390x844-CommandPalette");
-    await page.locator("button[aria-label='Close command palette']").click();
-    await page.locator("button:has-text('New Org Vault')").click();
-    await auditLayout(page, "Mobile-390x844-OrgWizard");
-    await page.locator("button[aria-label='Close wizard']").click();
+    const auditOverlay = async (open, label, closeSel) => { await open(); await auditLayout(page, label); await page.locator(closeSel).click(); };
+    await auditOverlay(() => page.locator("button[aria-label='Open Command Palette']").click(), "Mobile-390x844-CommandPalette", "button[aria-label='Close command palette']");
+    await auditOverlay(() => page.locator("button:has-text('New Org Vault')").click(), "Mobile-390x844-OrgWizard", "button[aria-label='Close wizard']");
+    await auditOverlay(() => page.locator("button:has-text('Trace (')").click(), "Mobile-390x844-Provenance", "button[aria-label='Close traceability drawer']");
+    await auditOverlay(async () => { await page.keyboard.press("?"); await page.locator("text=Keyboard Navigation").waitFor(); }, "Mobile-390x844-Shortcuts", "button[aria-label='Close shortcuts']");
 
     const navPromise = page.waitForURL("**/methodology");
     await page.locator("a:has-text('Methodology')").click();

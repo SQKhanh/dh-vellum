@@ -84,7 +84,7 @@ export function BatchPayrollCard({
               <input value={row.to} onChange={(e) => update(i, { to: e.target.value.trim() })} list={`batch-allow-${row.laneId}`} aria-label={`Row ${i + 1} Recipient`} className="field-input code-addr min-h-[44px] min-w-0 px-2.5 sm:col-span-4" placeholder="Allowlisted G..." />
               <datalist id={`batch-allow-${row.laneId}`}>{allow.map((a) => <option key={a} value={a} />)}</datalist>
               <input value={row.amountStr} onChange={(e) => update(i, { amountStr: e.target.value })} aria-label={`Row ${i + 1} Amount`} className="field-input num-tabular min-h-[44px] min-w-0 px-2 sm:col-span-2" />
-              <button type="button" disabled={rows.length <= 2} onClick={() => onChangeRows(rows.filter((_, idx) => idx !== i))} aria-label={`Remove row ${i + 1}`} className="btn-secondary inline-flex min-h-[44px] items-center justify-center sm:col-span-1 disabled:opacity-40">
+              <button type="button" disabled={rows.length <= 2} onClick={() => onChangeRows(rows.filter((_, idx) => idx !== i))} aria-label={`Remove row ${i + 1}`} className="btn-secondary inline-flex min-h-[44px] min-w-[44px] items-center justify-center sm:col-span-1 disabled:opacity-40">
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
             </div>

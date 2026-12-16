@@ -60,11 +60,11 @@ export function OrgSetupModal({
     <div role="dialog" aria-modal="true" aria-label="Organization Treasury Setup Wizard" className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4">
       <div className="surface-panel w-full max-w-2xl max-h-[90vh] overflow-y-auto p-5 space-y-4 text-xs">
         <div className="flex items-center justify-between gap-2 border-b pb-3" style={{ borderColor: "var(--border-hairline)" }}>
-          <div>
+          <div className="min-w-0">
             <h2 className="text-xl font-bold">Deploy Isolated Organization Treasury (Step {step} / 3)</h2>
             <p style={{ color: "var(--ink-secondary)" }}>2-Block atomic Soroban Factory deployment on Testnet with isolated governance keys.</p>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close wizard" className="btn-secondary inline-flex min-h-[44px] w-[44px] items-center justify-center">
+          <button type="button" onClick={onClose} aria-label="Close wizard" className="btn-secondary shrink-0 inline-flex min-h-[44px] min-w-[44px] items-center justify-center">
             <X className="h-4 w-4" />
           </button>
         </div>

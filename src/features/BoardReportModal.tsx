@@ -20,17 +20,17 @@ export function BoardReportModal({
     <div role="dialog" aria-modal="true" aria-label="Executive Board & Auditor Pack" className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 print:static print:bg-white print:p-0">
       <div className="surface-panel w-full max-w-4xl max-h-[90vh] overflow-y-auto p-6 space-y-5 text-xs print:max-h-none print:border-none">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3" style={{ borderColor: "var(--border-hairline)" }}>
-          <div>
+          <div className="min-w-0">
             <h2 className="text-xl font-bold">Vellum Executive Board &amp; Month-End Close Pack</h2>
             <p style={{ color: "var(--ink-secondary)" }}>
-              Vault <span className="code-addr">{vault.vaultId}</span> · Ledger #{vault.ledger.sequence.toLocaleString()} · Protocol {vault.ledger.protocolVersion}
+              Vault <span className="code-addr break-all">{vault.vaultId}</span> · Ledger #{vault.ledger.sequence.toLocaleString()} · Protocol {vault.ledger.protocolVersion}
             </p>
           </div>
           <div className="flex gap-2 print:hidden">
             <button type="button" onClick={() => window.print()} className="btn-primary inline-flex min-h-[44px] items-center gap-1.5 px-3.5 font-medium">
               <Printer className="h-4 w-4" /><span>Print / Save Board PDF</span>
             </button>
-            <button type="button" onClick={onClose} aria-label="Close board report" className="btn-secondary inline-flex min-h-[44px] w-[44px] items-center justify-center">
+            <button type="button" onClick={onClose} aria-label="Close board report" className="btn-secondary shrink-0 inline-flex min-h-[44px] min-w-[44px] items-center justify-center">
               <X className="h-4 w-4" />
             </button>
           </div>
@@ -73,8 +73,8 @@ export function BoardReportModal({
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2 pt-2">
-          <div className="subtle-panel p-3"><div style={{ color: "var(--ink-muted)" }}>CFO Governance Sign-Off</div><div className="mt-4 border-t pt-1" style={{ borderColor: "var(--border-hairline)" }}>Signature / FIPS-204 Root Digest</div></div>
-          <div className="subtle-panel p-3"><div style={{ color: "var(--ink-muted)" }}>Treasury Auditor Attestation</div><div className="mt-4 border-t pt-1 code-addr" style={{ borderColor: "var(--border-hairline)" }}>{vault.config.auditor}</div></div>
+          <div className="subtle-panel min-w-0 p-3"><div style={{ color: "var(--ink-muted)" }}>CFO Governance Sign-Off</div><div className="mt-4 border-t pt-1" style={{ borderColor: "var(--border-hairline)" }}>Signature / FIPS-204 Root Digest</div></div>
+          <div className="subtle-panel min-w-0 p-3"><div style={{ color: "var(--ink-muted)" }}>Treasury Auditor Attestation</div><div className="mt-4 border-t pt-1 code-addr break-all min-w-0" style={{ borderColor: "var(--border-hairline)" }}>{vault.config.auditor}</div></div>
         </div>
       </div>
     </div>

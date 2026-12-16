@@ -20,7 +20,7 @@ export function ShortcutsHelpModal({ open, onClose }: { open: boolean; onClose: 
       <div className="surface-panel w-full max-w-md p-5 space-y-3 text-xs" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between border-b pb-2.5" style={{ borderColor: "var(--border-hairline)" }}>
           <span className="inline-flex items-center gap-2 text-base font-bold"><Keyboard className="h-4 w-4" /> Keyboard Navigation</span>
-          <button type="button" onClick={onClose} aria-label="Close shortcuts" className="btn-secondary inline-flex min-h-[44px] w-[44px] items-center justify-center">
+          <button type="button" onClick={onClose} aria-label="Close shortcuts" className="btn-secondary shrink-0 inline-flex min-h-[44px] min-w-[44px] items-center justify-center">
             <X className="h-4 w-4" />
           </button>
         </div>

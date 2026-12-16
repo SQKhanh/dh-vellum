@@ -74,7 +74,7 @@ export function TreasuryAnalyticsPanel({ vault }: { vault: VaultState }) {
         </div>
 
         <div className="subtle-panel p-3 space-y-2">
-          <div className="flex justify-between font-medium"><span>USDC Peg Corridor</span><StatusLabel tone={depegged ? "danger" : "ok"} text={depegged ? "Alert #18" : "In Band"} /></div>
+          <div className="flex justify-between font-medium"><span>USDC Peg Corridor</span><StatusLabel tone={depegged ? "danger" : "ok"} text={depegged ? "USDC Depeg Guard" : "In Band"} /></div>
           <svg viewBox="0 0 220 56" className="w-full h-14" role="img" aria-label="Circle USDC Peg Corridor SVG">
             <rect x="6" y="18" width="208" height="10" rx="3" fill={depegged ? "var(--accent-danger)" : "var(--accent-soft)"} />
             <rect x={Math.max(8, Math.min(206, Math.round(4 + 2.08 * pegPct)))} y="14" width="6" height="18" rx="1" fill={depegged ? "var(--accent-danger)" : "var(--accent-ok)"} />

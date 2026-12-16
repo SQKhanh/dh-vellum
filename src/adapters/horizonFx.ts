@@ -91,6 +91,9 @@ export async function fetchHorizonSdexQuote(params: {
   const slippageBps = params.oracleMidRate > 0
     ? Math.max(0, Math.round(((params.oracleMidRate - effectiveRate) / params.oracleMidRate) * 10_000))
     : 15;
+  const oraclePremiumPct = network === "testnet" && params.oracleMidRate > 0 && effectiveRate > params.oracleMidRate * 1.2
+    ? Math.round(((effectiveRate - params.oracleMidRate) / params.oracleMidRate) * 100)
+    : 0;
 
   return {
     fromAsset: params.fromAsset,
@@ -100,6 +103,7 @@ export async function fetchHorizonSdexQuote(params: {
     effectiveRate,
     oracleMidRate: params.oracleMidRate,
     slippageBps,
+    ...(oraclePremiumPct > 0 ? { oraclePremiumPct } : {}),
     hopCount: best.path?.length ?? 0,
     sourcePathCount: recs.length,
     network,

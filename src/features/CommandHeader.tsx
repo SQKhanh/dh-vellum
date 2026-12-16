@@ -59,7 +59,18 @@ export function CommandHeader({
           <button type="button" onClick={onOpenCommandPalette} className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 text-xs font-semibold" style={{ borderColor: "var(--border-strong)" }} aria-label="Open Command Palette">
             <Search className="h-3.5 w-3.5" /><span>⌘K</span>
           </button>
-          <button type="button" onClick={onToggleTour} className={`inline-flex min-h-[44px] items-center gap-1 px-3 text-xs font-semibold ${tourOpen ? "btn-primary" : "btn-secondary"}`} style={tourOpen ? undefined : { borderColor: "var(--border-strong)" }}>
+          <button
+            type="button"
+            onClick={onToggleTour}
+            aria-pressed={tourOpen}
+            className={`inline-flex min-h-[44px] items-center gap-1 px-3 text-xs font-semibold border ${tourOpen ? "btn-primary" : "btn-secondary"}`}
+            style={{
+              transition: "none",
+              ...(tourOpen
+                ? { backgroundColor: "var(--accent)", color: "var(--accent-fg)", borderColor: "var(--accent)" }
+                : { backgroundColor: "var(--bg-surface)", color: "var(--ink-primary)", borderColor: "var(--border-strong)" }),
+            }}
+          >
             <HelpCircle className="h-4 w-4" /><span>? Tour</span>
           </button>
           <Link href="/methodology" className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 text-xs font-medium">
@@ -76,10 +87,10 @@ export function CommandHeader({
               {isSandboxMode ? "View Showcase Vault" : "Switch to Sandbox"}
             </button>
           )}
-          <button type="button" onClick={onRefresh} disabled={refreshing} aria-label="Refresh vault state" className="btn-secondary inline-flex min-h-[44px] w-[44px] items-center justify-center">
+          <button type="button" onClick={onRefresh} disabled={refreshing} aria-label="Refresh vault state" className="btn-secondary shrink-0 inline-flex min-h-[44px] min-w-[44px] items-center justify-center">
             <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
           </button>
-          <button type="button" onClick={toggleTheme} aria-label="Toggle Light or Dark theme" className="btn-secondary inline-flex min-h-[44px] w-[44px] items-center justify-center">
+          <button type="button" onClick={toggleTheme} aria-label="Toggle Light or Dark theme" className="btn-secondary shrink-0 inline-flex min-h-[44px] min-w-[44px] items-center justify-center">
             {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
         </div>

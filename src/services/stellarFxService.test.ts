@@ -39,7 +39,21 @@ describe("stellarFxService Horizon readiness & SDEX quote", () => {
       xlmUsdPrice: 0.232, usdcUsdPrice: 1.0, network: "testnet",
     });
     expect(res.quote.receiveAmount).toBe("23.0800");
+    expect(res.quote.oraclePremiumPct).toBeUndefined();
     expect(res.comparison.swiftFeeUsdCents).toBeGreaterThan(3500);
     expect(res.comparison.savingsUsdCents).toBeGreaterThan(3400);
+  });
+
+  it("flags Testnet thin orderbook premium when SDEX rate exceeds Oracle by >20%", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      _embedded: { records: [{ destination_amount: "230.8000000", path: [] }] },
+    }), { status: 200 })));
+
+    const res = await quoteSdexWithSwiftComparison({
+      fromAsset: "XLM", toAsset: "USDC", sendAmount: "100",
+      xlmUsdPrice: 0.114, usdcUsdPrice: 1.0, network: "testnet",
+    });
+    expect(res.quote.slippageBps).toBe(0);
+    expect(res.quote.oraclePremiumPct).toBeGreaterThan(20);
   });
 });
