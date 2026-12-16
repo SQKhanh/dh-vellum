@@ -7,10 +7,11 @@ import {
   nativeToScVal,
   xdr,
 } from "@stellar/stellar-sdk";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { TESTNET_PASSPHRASE, XLM_SAC_TESTNET } from "@/adapters/constants";
 import deployment from "@/config/testnet-deployment.json";
 import { assertSafeRelayTransaction } from "./relayValidator";
+import { processRelayPayload } from "./serverSponsor";
 
 const SPONSOR = Keypair.random();
 const ATTACKER = Keypair.random();
@@ -130,5 +131,25 @@ describe("relayValidator ([C-1] anti-XDR smuggling firewall)", () => {
     await expect(assertSafeRelayTransaction(upgTx, SPONSOR.publicKey())).rejects.toThrow(
       /Upgrade/i,
     );
+  });
+
+  it("validates mode, malformed XDR, FeeBump, and SAC smuggling BEFORE calling Friendbot/getSandboxSponsor ([MEDIUM-2])", async () => {
+    const prevEnv = process.env.TESTNET_SANDBOX_SECRET;
+    delete process.env.TESTNET_SANDBOX_SECRET;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("NETWORK_SHOULD_NOT_BE_CALLED"));
+    try {
+      await expect(processRelayPayload({ mode: "bogus" as "prepare" })).rejects.toMatchObject({ status: 400 });
+      await expect(processRelayPayload({ mode: "prepare", opXdrBase64: "not-valid-xdr!!!" })).rejects.toMatchObject({ status: 400 });
+      await expect(processRelayPayload({ mode: "submit", txXdrBase64: "not-valid-xdr!!!" })).rejects.toMatchObject({ status: 400 });
+
+      const sacTx = wrapTx(new Contract(XLM_SAC_TESTNET).call("transfer", new Address(SPONSOR.publicKey()).toScVal(), new Address(ATTACKER.publicKey()).toScVal(), nativeToScVal(10n, { type: "i128" })));
+      await expect(processRelayPayload({ mode: "submit", txXdrBase64: sacTx.toXDR() })).rejects.toMatchObject({ status: 403 });
+
+      const friendbotCalls = fetchSpy.mock.calls.filter(([u]) => String(u).includes("friendbot") || String(u).includes("horizon"));
+      expect(friendbotCalls).toHaveLength(0);
+    } finally {
+      fetchSpy.mockRestore();
+      if (prevEnv !== undefined) process.env.TESTNET_SANDBOX_SECRET = prevEnv;
+    }
   });
 });

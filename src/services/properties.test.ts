@@ -22,7 +22,7 @@ import { HttpGuardError, enforceRateLimit, extractTrustedClientIp } from "./rate
 import { assertSafeRelayTransaction } from "./relayValidator";
 import { clearVaultCache, loadVaultState } from "./vaultReader";
 import * as xdrCodec from "@/adapters/xdrCodec";
-import { processX402ComputeRequest } from "./x402Verifier";
+import { openPrepaidChannelLocal, processX402ComputeRequest, verifyX402VoucherSync } from "./x402Verifier";
 
 const SPONSOR = Keypair.random();
 
@@ -236,10 +236,53 @@ describe("Services & Security Property-Based Verification (fast-check)", () => {
       expect(warm.cfoSigners).toHaveLength(18);
       expect(spyBatch.mock.calls.length).toBe(callsAfterCold);
       expect(warmMs).toBeLessThan(1.0);
+
+      // [LOW-3] forceRefresh: true MUST bypass inFlightLoads even when a stale load is mid-flight
+      clearVaultCache(deployment.showcaseVaultId);
+      let releaseFirst!: () => void;
+      const firstGate = new Promise<void>((r) => { releaseFirst = r; });
+      let loadIdx = 0;
+      spyBatch.mockImplementation(async (keys) => {
+        if (++loadIdx === 1) await firstGate;
+        return keys.map((k, i) => ({ key: k, val: { idx: i }, liveUntilLedgerSeq: 650_000 }) as unknown as rpc.Api.LedgerEntryResult);
+      });
+      spyLedger.mockResolvedValueOnce({ sequence: 5000, closeTimeSec: 1_700_000_000, closeTimeMs: "1700000000000", oldestLedger: 4000, protocolVersion: 30 })
+        .mockResolvedValueOnce({ sequence: 5005, closeTimeSec: 1_700_000_025, closeTimeMs: "1700000025000", oldestLedger: 4000, protocolVersion: 30 });
+      const pStale = loadVaultState(deployment.showcaseVaultId);
+      const pFresh = loadVaultState(deployment.showcaseVaultId, { forceRefresh: true });
+      const freshState = await pFresh;
+      releaseFirst();
+      await pStale;
+      expect(freshState.ledger.sequence).toBe(5005);
+      expect((await loadVaultState(deployment.showcaseVaultId)).ledger.sequence).toBe(5005);
     } finally {
       spyBatch.mockRestore(); spyInst.mockRestore(); spyDec.mockRestore();
       spySim.mockRestore(); spyLedger.mockRestore(); spyEvents.mockRestore();
       clearVaultCache(deployment.showcaseVaultId);
     }
+  });
+
+  it("verifyX402VoucherSync upholds BigInt decimal hygiene ([MEDIUM-1]) & per-call cost floor ([HIGH-2]) across fast-check fuzz", () => {
+    const kp = Keypair.random();
+    const ch = openPrepaidChannelLocal({ vaultId: deployment.showcaseVaultId, assetCode: "XLM", agentPublicKey: kp.publicKey(), fundedStroops: 50_000_000n, fundingTxHash: "a".repeat(64) });
+    const sig = "0".repeat(128);
+    fc.assert(
+      fc.property(
+        fc.oneof(fc.constant("0x10"), fc.constant("-5"), fc.constant("not-a-bigint"), fc.string({ minLength: 1, maxLength: 12 }).filter((s) => !/^[1-9]\d*$/.test(s))),
+        fc.bigInt({ min: 1n, max: 999_999n }),
+        (badStr, subFloorDelta) => {
+          expect(() => verifyX402VoucherSync({ channelId: ch.channelId, vaultId: deployment.showcaseVaultId, laneId: 103, cumulativeAmountStroops: badStr, nonce: 1, expiryUnixMs: Date.now() + 5000, signatureHex: sig })).toThrow(HttpGuardError);
+          expect(() => verifyX402VoucherSync({ channelId: ch.channelId, vaultId: deployment.showcaseVaultId, laneId: 103, cumulativeAmountStroops: "1000000", nonce: 1, expiryUnixMs: Number.NaN, signatureHex: sig })).toThrow(HttpGuardError);
+          try {
+            verifyX402VoucherSync({ channelId: ch.channelId, vaultId: deployment.showcaseVaultId, laneId: 103, cumulativeAmountStroops: subFloorDelta.toString(), nonce: 1, expiryUnixMs: Date.now() + 5000, signatureHex: sig });
+            throw new Error("Expected sub-floor voucher rejection");
+          } catch (e) {
+            expect(e).toBeInstanceOf(HttpGuardError);
+            expect((e as HttpGuardError).status).toBe(402);
+          }
+        },
+      ),
+      { numRuns: 500 },
+    );
   });
 });

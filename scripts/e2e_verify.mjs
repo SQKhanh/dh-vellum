@@ -123,10 +123,13 @@ async function runMode(isProd) {
     await page.locator("text=HTTP 402 | X-PAYMENT-402:").waitFor({ timeout: 15_000 });
     if (isProd) await page.screenshot({ path: path.join(IMG_DIR, "transfers-queue.png"), fullPage: true });
 
-    await page.locator("nav[aria-label='Workspace Tabs'] button:has-text('Overview')").click();
     await page.setViewportSize({ width: 390, height: 844 });
-    await auditLayout(page, "Mobile-390x844");
-    if (isProd) await page.screenshot({ path: path.join(IMG_DIR, "mobile-overview.png"), fullPage: true });
+    for (const tab of ["Overview", "Transfers", "Sub-Accounts", "Governance"]) {
+      await page.locator(`nav[aria-label='Workspace Tabs'] button:has-text('${tab}')`).click();
+      await auditLayout(page, `Mobile-390x844-${tab}`);
+      if (isProd && tab === "Overview") await page.screenshot({ path: path.join(IMG_DIR, "mobile-overview.png"), fullPage: true });
+    }
+    await page.locator("nav[aria-label='Workspace Tabs'] button:has-text('Overview')").click();
     await page.setViewportSize({ width: 1440, height: 900 });
 
     const navPromise = page.waitForURL("**/methodology");

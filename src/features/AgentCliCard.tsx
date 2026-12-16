@@ -48,13 +48,13 @@ export function AgentCliCard({ vault }: { vault: VaultState }) {
 
       {challenge && (
         <div className="grid gap-3 md:grid-cols-2 text-xs">
-          <div className="subtle-panel p-3 space-y-1">
+          <div className="subtle-panel min-w-0 p-3 space-y-1">
             <div className="font-semibold flex items-center gap-1.5"><Terminal className="h-3.5 w-3.5" /><span>CLI Dry-Run / Live Settlement</span></div>
-            <pre className="code-addr overflow-x-auto whitespace-pre-wrap pt-1" style={{ color: "var(--ink-secondary)" }}>{cli}</pre>
+            <pre className="code-addr overflow-x-auto whitespace-pre-wrap break-all pt-1" style={{ color: "var(--ink-secondary)" }}>{cli}</pre>
           </div>
-          <div className="subtle-panel p-3 space-y-1">
+          <div className="subtle-panel min-w-0 p-3 space-y-1">
             <div className="font-semibold">402 Server Challenge Quote</div>
-            <pre className="code-addr overflow-x-auto whitespace-pre-wrap pt-1" style={{ color: "var(--ink-secondary)" }}>{JSON.stringify(challenge, null, 2)}</pre>
+            <pre className="code-addr overflow-x-auto whitespace-pre-wrap break-all pt-1" style={{ color: "var(--ink-secondary)" }}>{JSON.stringify(challenge, null, 2)}</pre>
           </div>
         </div>
       )}

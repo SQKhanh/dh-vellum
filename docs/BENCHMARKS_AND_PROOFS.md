@@ -8,19 +8,19 @@
 
 Measured across non-test `.ts`, `.tsx`, `.rs`, `.mjs` production source files:
 
-| Area | `V6.1` Files | `V6.1` Prod LOC | `V7` Files | `V7` Raw Lines | `V7` Non-Blank LOC | Reduction |
+| Area | `V6.1` Files | `V6.1` Prod LOC | `V7.1` Files | `V7.1` Raw Lines | `V7.1` Non-Blank LOC | Reduction |
 |---|---:|---:|---:|---:|---:|---:|
 | `contracts/` (`vellum-vault` + `vault-factory`) | 18 | 3,157 | 14 | 1,990 | **1,818** | **-42.4%** |
-| `src/features/` | 27 | 4,565 | 25 | 1,894 | **1,748** | **-61.7%** |
-| `src/services/` | 13 | 2,309 | 11 | 1,189 | **1,089** | **-52.8%** |
+| `src/features/` | 27 | 4,565 | 25 | 1,908 | **1,761** | **-61.4%** |
+| `src/services/` | 13 | 2,309 | 11 | 1,230 | **1,126** | **-51.2%** |
 | `src/domain/` | 9 | 1,493 | 8 | 786 | **717** | **-52.0%** |
-| `scripts/` (CLI & Deploy tooling) | 5 | 1,063 | 6 | 585 | **532** | **-50.0%** |
+| `scripts/` (CLI & Deploy tooling) | 5 | 1,063 | 6 | 596 | **543** | **-48.9%** |
 | `src/adapters/` | 8 | 1,038 | 7 | 464 | **411** | **-60.4%** |
 | `src/app/` | 7 | 559 | 7 | 375 | **349** | **-37.6%** |
 | `src/proxy.ts` (`other`) | 8 | 202 | 1 | 40 | **35** | **-82.7%** |
-| **Total Non-Test Production Code** | **95** | **14,386** | **79** | **7,323** | **6,699** | **-53.4% (`-7,687` LOC)** |
+| **Total Non-Test Production Code** | **95** | **14,386** | **79** | **7,389** | **6,760** | **-53.0% (`-7,626` LOC)** |
 
-*Zero unit/property/regression tests were removed or weakened; test suite grew from `22` Rust + `190` TS tests (`V6.1`) to `35` Rust (`1,000`-case `proptest`s) + `202` TS (`fast-check`) tests (`V7`).*
+*Zero unit/property/regression tests were removed or weakened; test suite grew from `22` Rust + `190` TS tests (`V6.1`) to `35` Rust (`1,000`-case `proptest`s) + `204` TS (`fast-check`) tests (`V7.1`).*
 
 ---
 
@@ -56,25 +56,25 @@ Measured via `cargo test bench_soroban_hot_path_budgets -- --nocapture`:
 
 Measured directly against live Testnet V5 Showcase (`CBOY247RDDV4IFO4JY6SW2KDEN5UQKUYSVYG46XMO2Z5EKVV2XL74THF`):
 
-| Hot Path | `V6.1 BEFORE` Metric | `V7 AFTER` Measured | Observed Speedup |
+| Hot Path | `V6.1 BEFORE` Metric | `V7.1 AFTER` Measured | Observed Speedup |
 |---|---|---|---|
-| **`x402` Metered Call Settlement** (`POST /api/x402/compute`) | **~5,000 ms** (`1` L1 TX per call) | **`0.358 ms` p50** (`0.559 ms` p95, `50` calls = `18.96 ms`, native OpenSSL Ed25519 Prepaid Voucher Channel) | **`13,966×` faster** |
-| **`loadVaultState()` Warm Refresh** (`2.5s` Ledger SWR Cache) | **1,371.2 ms** (`36` RPCs uncached) | **`0.0096 ms`** (`0` RPCs) | **`142,833×` faster** |
-| **`loadVaultState()` Cold Refresh** (`getLedgerEntries` 3-hop) | **11,338.9 ms** (**36 RPCs**, `32 simulateTransaction`, `613.4 KB`) | **`2,691.9 ms`** (**9 RPCs**: `3 getLedgerEntries`, `3 simulateTransaction`, `1 getEvents`, `getHealth`, `getLatestLedger`, `554.7 KB`) | **`4.21×` faster** (**-75%** RPCs, **-90.6%** simulations) |
-| **Isolated Sandbox Deploy** (`POST /api/testnet/deploy-sandbox`) | **~53 s** (`7–8` L1 blocks) | **`11.76 s` PROD** / `14.26 s` DEV (`2` L1 blocks: Classic Multi-Op + `create_and_fund_vault`) | **`4.51×` faster** |
-| **`buildErpAccountingCsv` (3 lanes)** (`vitest bench`) | `0.4679 ms` (`2,137 ops/s`) | **`0.1105 ms`** (**`9,049 ops/s`**) | **`4.23×` faster** |
-| **`evaluateBatchPreFlight` (10 rows)** (`vitest bench`) | `0.0314 ms` (`31,871 ops/s`) | **`0.0206 ms`** (**`48,527 ops/s`**) | **`+52%` faster** |
-| **`evaluatePreFlight` (single)** (`vitest bench`) | `0.0004 ms` (`2,623,051 ops/s`) | **`0.0004 ms`** (**`2,340,854 ops/s`**) | Sub-microsecond (`0.4 µs`) |
-| **`parsePolicyManifestJson` (3 lanes)** (`vitest bench`) | `0.0114 ms` (`87,901 ops/s`) | **`0.0114 ms`** (**`87,676 ops/s`**) | Par (`~88k ops/s`) |
+| **`x402` Metered Call Settlement** (`POST /api/x402/compute`) | **~5,000 ms** (`1` L1 TX per call) | **`0.413 ms` p50** (`0.633 ms` p95, `50` calls = `22.298 ms`, native Ed25519 Prepaid Voucher Channel w/ cost floor) | **`12,107×` faster** |
+| **`loadVaultState()` Warm Refresh** (`2.5s` Ledger SWR Cache) | **1,371.2 ms** (`36` RPCs uncached) | **`0.0099 ms`** (`0` RPCs) | **`138,505×` faster** |
+| **`loadVaultState()` Cold Refresh** (`getLedgerEntries` 3-hop) | **11,338.9 ms** (**36 RPCs**, `32 simulateTransaction`, `613.4 KB`) | **`2,456.4 ms`** (**9 RPCs**: `3 getLedgerEntries`, `3 simulateTransaction`, `1 getEvents`, `getHealth`, `getLatestLedger`, **`396.0 KB`**) | **`4.62×` faster** (**-75%** RPCs, **-90.6%** simulations) |
+| **Isolated Sandbox Deploy** (`POST /api/testnet/deploy-sandbox`) | **~53 s** (`7–8` L1 blocks) | **`14.24 s` DEV / `14.26 s` PROD** *(fastest observed PROD `11.76 s`)* (`2` L1 blocks) | **`~3.7–4.5×` faster** |
+| **`buildErpAccountingCsv` (3 lanes)** (`vitest bench`) | `0.4679 ms` (`2,137 ops/s`) | **`0.0975 ms`** (**`10,260 ops/s`**) | **`4.80×` faster** |
+| **`evaluateBatchPreFlight` (10 rows)** (`vitest bench`) | `0.0314 ms` (`31,871 ops/s`) | **`0.0178 ms`** (**`56,251 ops/s`**) | **`1.76×` faster** |
+| **`evaluatePreFlight` (single)** (`vitest bench`) | `0.0004 ms` (`2,623,051 ops/s`) | **`0.0004 ms`** (**`2,431,589 ops/s`**) | Sub-microsecond (`0.4 µs`) |
+| **`parsePolicyManifestJson` (3 lanes)** (`vitest bench`) | `0.0114 ms` (`87,901 ops/s`) | **`0.0113 ms`** (**`88,780 ops/s`**) | Par (`~89k ops/s`) |
 
 ---
 
-## 5. End-to-End & Security Verification Gates (`V7 AFTER`)
+## 5. End-to-End & Security Verification Gates (`V7.1 AFTER`)
 
 | Gate | Command | Result |
 |---|---|---|
-| TypeScript & Layer Firewall | `npx tsc --noEmit && npm run check:arch` | **0 TS errors**, **0 ESLint errors/warnings**, **0 depcruise violations** (`94` modules, `350` deps), **`29/29` Rust files `<= 300` LOC** |
-| TypeScript Unit & Property Suite | `npm test` | **13 files, 202/202 passed** (incl. `fast-check` + `<0.5ms` `x402` Prepaid Voucher replay/overspend/expiry tests) |
+| TypeScript & Layer Firewall | `npx tsc --noEmit && npm run check:arch` | **0 TS errors**, **0 ESLint errors/warnings**, **0 depcruise violations** (`94` modules, `351` deps), **`29/29` Rust files `<= 300` LOC** |
+| TypeScript Unit & Property Suite | `npm test` | **13 files, 204/204 passed** (incl. `fast-check` + Red-Team #6 guards + `<0.5ms` `x402` Prepaid Voucher replay/floor/BigInt/close tests) |
 | Dependency Security | `npm audit --omit=dev` | **0 vulnerabilities** |
 | CLI Agent & Offline Recovery | `npm run agent:pay -- --dry-run` & `npm run verify:recovery -- --self-test --build-emergency-xdr --action UnfreezeLane --lane 103` | Live `LaneCfg #103` verified via `getLedgerEntries`; offline FIPS 204 `ML-DSA-65` recovery XDR verified |
-| Dual-Mode Playwright E2E | `npm run test:e2e` (`DEV` + `PROD` on port `3003`) | **DEV + PROD 100% pass**, `0` console/page errors, WCAG `>= 44px` tap targets, `0` horizontal overflow at `390×844`, Dynamic Nonce CSP verified, live Testnet batch+quorum+fast-path confirmed |
+| Dual-Mode Playwright E2E | `npm run test:e2e` (`DEV` + `PROD` on port `3003`) | **DEV + PROD 100% pass**, `0` console/page errors, WCAG `>= 44px` tap targets, `0` horizontal overflow across **all 4 tabs at `390×844`**, Dynamic Nonce CSP verified, live Testnet batch+quorum+fast-path confirmed |

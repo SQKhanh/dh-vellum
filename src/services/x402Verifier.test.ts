@@ -17,7 +17,10 @@ import deployment from "@/config/testnet-deployment.json";
 import { makeMockVaultState } from "@/domain/testFixtures";
 import { HttpGuardError } from "./rateLimiter";
 import { generateAndVerifyRecoveryBundle } from "./sandboxClient";
-import { formatVoucherMessage, processX402ComputeRequest } from "./x402Verifier";
+import {
+  formatCloseChannelMessage, formatOpenChannelMessage, formatOpenChannelMetaHex,
+  formatVoucherMessage, processX402ComputeRequest,
+} from "./x402Verifier";
 
 const GATEWAY_MERCHANT = deployment.showcaseLanes[2].recipients[0];
 
@@ -59,79 +62,37 @@ function buildFastPayEnvelope(params: {
   return builder.setTimeout(30).build().toEnvelope();
 }
 
-describe("x402Verifier live HTTP 402 payment gateway ([MINOR-6] + Red-Team #5)", () => {
+const mockRpc = (ledger: number, env: xdr.TransactionEnvelope, seq = 5000) =>
+  vi.spyOn(stellarRpc, "getRpcServer").mockReturnValue({
+    getTransaction: vi.fn().mockResolvedValue({ status: rpc.Api.GetTransactionStatus.SUCCESS, ledger, envelopeXdr: env }),
+    getLatestLedger: vi.fn().mockResolvedValue({ sequence: seq }),
+  } as unknown as rpc.Server);
+
+describe("x402Verifier live HTTP 402 payment gateway ([MINOR-6] + Red-Team #5 & #6)", () => {
   it("issues a server-pinned HTTP 402 challenge header and JSON terms", async () => {
     const res = await processX402ComputeRequest({}, null);
     expect(res.status).toBe(402);
-    expect(res.headerValue).toBe(
-      `stellar:testnet/${deployment.showcaseVaultId}/lane:103/XLM:2.0`,
-    );
+    expect(res.headerValue).toBe(`stellar:testnet/${deployment.showcaseVaultId}/lane:103/XLM:2.0`);
     expect(res.payload.recipient).toBe(GATEWAY_MERCHANT);
     expect(res.payload.amountStroops).toBe("20000000");
   });
 
-  it("rejects unauthorized non-contract vaultId, malformed txHash, recipient override, and non-103 lanes", async () => {
-    await expect(
-      processX402ComputeRequest({ vaultId: "CINVALIDVAULTID" }, null),
-    ).rejects.toMatchObject({ status: 403 } satisfies Partial<HttpGuardError>);
-
-    await expect(
-      processX402ComputeRequest({ txHash: "not-a-valid-hash" }, null),
-    ).rejects.toMatchObject({ status: 400 } satisfies Partial<HttpGuardError>);
-
-    await expect(
-      processX402ComputeRequest({ recipient: Keypair.random().publicKey() }, null),
-    ).rejects.toMatchObject({ status: 403 } satisfies Partial<HttpGuardError>);
-
-    await expect(
-      processX402ComputeRequest({ laneId: 101 }, null),
-    ).rejects.toMatchObject({ status: 403 } satisfies Partial<HttpGuardError>);
+  it("rejects unauthorized vaultId, malformed txHash, recipient override, and non-103 lanes", async () => {
+    await expect(processX402ComputeRequest({ vaultId: "CINVALIDVAULTID" }, null)).rejects.toMatchObject({ status: 403 });
+    await expect(processX402ComputeRequest({ txHash: "not-a-valid-hash" }, null)).rejects.toMatchObject({ status: 400 });
+    await expect(processX402ComputeRequest({ recipient: Keypair.random().publicKey() }, null)).rejects.toMatchObject({ status: 403 });
+    await expect(processX402ComputeRequest({ laneId: 101 }, null)).rejects.toMatchObject({ status: 403 });
   });
 
-  it("enforces paidTo == server merchant, lane == 103, 1 operation, and 720-ledger freshness ([HIGH-1])", async () => {
-    const spy = vi.spyOn(stellarRpc, "getRpcServer");
-    try {
-      spy.mockReturnValue({
-        getTransaction: vi.fn().mockResolvedValue({
-          status: rpc.Api.GetTransactionStatus.SUCCESS,
-          ledger: 4999,
-          envelopeXdr: buildFastPayEnvelope({ to: Keypair.random().publicKey() }),
-        }),
-        getLatestLedger: vi.fn().mockResolvedValue({ sequence: 5000 }),
-      } as unknown as rpc.Server);
-      await expect(processX402ComputeRequest({}, "1".repeat(64))).rejects.toMatchObject({ status: 402 });
-
-      spy.mockReturnValue({
-        getTransaction: vi.fn().mockResolvedValue({
-          status: rpc.Api.GetTransactionStatus.SUCCESS,
-          ledger: 4999,
-          envelopeXdr: buildFastPayEnvelope({ laneId: 101n }),
-        }),
-        getLatestLedger: vi.fn().mockResolvedValue({ sequence: 5000 }),
-      } as unknown as rpc.Server);
-      await expect(processX402ComputeRequest({}, "2".repeat(64))).rejects.toMatchObject({ status: 402 });
-
-      spy.mockReturnValue({
-        getTransaction: vi.fn().mockResolvedValue({
-          status: rpc.Api.GetTransactionStatus.SUCCESS,
-          ledger: 4200,
-          envelopeXdr: buildFastPayEnvelope({}),
-        }),
-        getLatestLedger: vi.fn().mockResolvedValue({ sequence: 5000 }),
-      } as unknown as rpc.Server);
-      await expect(processX402ComputeRequest({}, "3".repeat(64))).rejects.toMatchObject({ status: 402 });
-
-      spy.mockReturnValue({
-        getTransaction: vi.fn().mockResolvedValue({
-          status: rpc.Api.GetTransactionStatus.SUCCESS,
-          ledger: 4999,
-          envelopeXdr: buildFastPayEnvelope({ extraOp: true }),
-        }),
-        getLatestLedger: vi.fn().mockResolvedValue({ sequence: 5000 }),
-      } as unknown as rpc.Server);
-      await expect(processX402ComputeRequest({}, "4".repeat(64))).rejects.toMatchObject({ status: 400 });
-    } finally {
-      spy.mockRestore();
+  it("enforces paidTo == server merchant, lane == 103, 1 operation, and freshness", async () => {
+    for (const [h, env, ledger, status] of [
+      ["1".repeat(64), buildFastPayEnvelope({ to: Keypair.random().publicKey() }), 4999, 402],
+      ["2".repeat(64), buildFastPayEnvelope({ laneId: 101n }), 4999, 402],
+      ["3".repeat(64), buildFastPayEnvelope({}), 4200, 402],
+      ["4".repeat(64), buildFastPayEnvelope({ extraOp: true }), 4999, 400],
+    ] as const) {
+      const spy = mockRpc(ledger, env);
+      try { await expect(processX402ComputeRequest({}, h)).rejects.toMatchObject({ status }); } finally { spy.mockRestore(); }
     }
   });
 
@@ -205,22 +166,39 @@ describe("x402Verifier live HTTP 402 payment gateway ([MINOR-6] + Red-Team #5)",
     }
   });
 
-  it("supports V7 Prepaid Signed Voucher Channels at <0.5ms per call with monotonic replay/overspend/close guards", async () => {
-    const agentKp = Keypair.random();
+  it("blocks open_channel front-run hijacking ([HIGH-1]), 1-stroop micro-vouchers ([HIGH-2]), bad BigInt/NaN ([MEDIUM-1]), & unsigned close ([LOW-1])", async () => {
+    const [agentKp, attackerKp] = [Keypair.random(), Keypair.random()];
+    const signOpen = (tok: string, kp = agentKp) => Buffer.from(kp.sign(Buffer.from(formatOpenChannelMessage({ challengeToken: tok, vaultId: deployment.showcaseVaultId, agentPublicKey: kp.publicKey() }), "utf8"))).toString("hex");
+    const signClose = (channelId: string, nonce: number, expiry: number, kp = agentKp) =>
+      Buffer.from(kp.sign(Buffer.from(formatCloseChannelMessage({ channelId, nonce, expiryUnixMs: expiry }), "utf8"))).toString("hex");
+
+    const ch = await processX402ComputeRequest({}, null);
+    const chTok = String(ch.payload.challengeToken);
+    const boundMeta = Buffer.from(formatOpenChannelMetaHex(chTok, agentKp.publicKey()), "hex");
     const fundingHash = "f".repeat(64);
+    const stealHash = "0".repeat(64);
+
     const spy = vi.spyOn(stellarRpc, "getRpcServer").mockReturnValue({
       getTransaction: vi.fn().mockResolvedValue({
-        status: rpc.Api.GetTransactionStatus.SUCCESS, ledger: 5000, envelopeXdr: buildFastPayEnvelope({ amount: 100_000_000n }),
+        status: rpc.Api.GetTransactionStatus.SUCCESS, ledger: 5000, envelopeXdr: buildFastPayEnvelope({ amount: 100_000_000n, metaBytes: boundMeta }),
       }),
       getLatestLedger: vi.fn().mockResolvedValue({ sequence: 5005 }),
     } as unknown as rpc.Server);
     let channelId = "";
     try {
-      const openRes = await processX402ComputeRequest({ mode: "open_channel", agentPublicKey: agentKp.publicKey() }, fundingHash);
+      // Missing challengeToken or signature -> 400
+      await expect(processX402ComputeRequest({ mode: "open_channel", agentPublicKey: agentKp.publicKey() }, stealHash)).rejects.toMatchObject({ status: 400 });
+      // Attacker attempting to front-run public funding TX using attackerKp -> 402 metadata mismatch!
+      await expect(processX402ComputeRequest({ mode: "open_channel", agentPublicKey: attackerKp.publicKey(), challengeToken: chTok, signatureHex: signOpen(chTok, attackerKp) }, stealHash)).rejects.toMatchObject({ status: 402 });
+      // Tampered open signature -> 403!
+      await expect(processX402ComputeRequest({ mode: "open_channel", agentPublicKey: agentKp.publicKey(), challengeToken: chTok, signatureHex: signOpen(chTok, attackerKp) }, fundingHash)).rejects.toMatchObject({ status: 403 });
+
+      // Valid bound open_channel -> 200
+      const openRes = await processX402ComputeRequest({ mode: "open_channel", agentPublicKey: agentKp.publicKey(), challengeToken: chTok, signatureHex: signOpen(chTok, agentKp) }, fundingHash);
       expect(openRes.status).toBe(200);
       channelId = String(openRes.payload.channelId);
-      // Duplicate funding TX reuse rejected cleanly
-      await expect(processX402ComputeRequest({ mode: "open_channel", agentPublicKey: agentKp.publicKey() }, fundingHash)).rejects.toMatchObject({ status: 409 });
+      // Duplicate funding TX reuse -> 409
+      await expect(processX402ComputeRequest({ mode: "open_channel", agentPublicKey: agentKp.publicKey(), challengeToken: chTok, signatureHex: signOpen(chTok, agentKp) }, fundingHash)).rejects.toMatchObject({ status: 409 });
     } finally {
       spy.mockRestore();
     }
@@ -231,7 +209,16 @@ describe("x402Verifier live HTTP 402 payment gateway ([MINOR-6] + Red-Team #5)",
       return Buffer.from(kp.sign(Buffer.from(msg, "utf8"))).toString("hex");
     };
 
-    // Execute 50 rapid micro-vouchers off-chain; verify median latency is < 0.5ms (>10,000x faster than L1)!
+    // [MEDIUM-1] Bad BigInt / hex 0x10 / negative / NaN expiry MUST reject cleanly with HTTP 400 (never 500 or coercion!)
+    for (const badCum of ["not-a-bigint", "0x10", "-100", "0", "1.5"]) {
+      await expect(processX402ComputeRequest({ mode: "voucher", channelId, cumulativeAmountStroops: badCum, nonce: 1, expiryUnixMs: exp, signatureHex: signV(1_000_000n, 1) })).rejects.toMatchObject({ status: 400 });
+    }
+    await expect(processX402ComputeRequest({ mode: "voucher", channelId, cumulativeAmountStroops: "1000000", nonce: 1, expiryUnixMs: Number.NaN, signatureHex: signV(1_000_000n, 1) })).rejects.toMatchObject({ status: 400 });
+
+    // [HIGH-2] 1-stroop micro-voucher amplification (< 1_000_000n XLM floor) MUST reject cleanly (402)!
+    await expect(processX402ComputeRequest({ mode: "voucher", channelId, cumulativeAmountStroops: "1", nonce: 1, expiryUnixMs: exp, signatureHex: signV(1n, 1) })).rejects.toMatchObject({ status: 402 });
+
+    // Execute 50 rapid floor-compliant micro-vouchers off-chain; verify median latency stays < 0.5ms!
     const latencies: number[] = [];
     for (let n = 1; n <= 50; n++) {
       const cum = BigInt(n) * 1_000_000n;
@@ -241,8 +228,7 @@ describe("x402Verifier live HTTP 402 payment gateway ([MINOR-6] + Red-Team #5)",
       expect(r.status).toBe(200);
       latencies.push((r.payload.receipt as { verifyMs: number }).verifyMs);
     }
-    const medianMs = [...latencies].sort((a, b) => a - b)[25];
-    expect(medianMs).toBeLessThan(0.5);
+    expect([...latencies].sort((a, b) => a - b)[25]).toBeLessThan(0.5);
 
     // Replay nonce 50 -> 409, tampered key -> 403, overspend > 100M -> 402, expired -> 402
     await expect(processX402ComputeRequest({ mode: "voucher", channelId, cumulativeAmountStroops: "51000000", nonce: 50, expiryUnixMs: exp, signatureHex: signV(51_000_000n, 50) })).rejects.toMatchObject({ status: 409 });
@@ -250,10 +236,13 @@ describe("x402Verifier live HTTP 402 payment gateway ([MINOR-6] + Red-Team #5)",
     await expect(processX402ComputeRequest({ mode: "voucher", channelId, cumulativeAmountStroops: "102000000", nonce: 51, expiryUnixMs: exp, signatureHex: signV(102_000_000n, 51) })).rejects.toMatchObject({ status: 402 });
     await expect(processX402ComputeRequest({ mode: "voucher", channelId, cumulativeAmountStroops: "51000000", nonce: 51, expiryUnixMs: Date.now() - 10, signatureHex: signV(51_000_000n, 51, Date.now() - 10) })).rejects.toMatchObject({ status: 402 });
 
-    // Close channel -> any subsequent voucher rejected cleanly (410)
-    const closed = await processX402ComputeRequest({ mode: "close_channel", channelId });
+    // [LOW-1] Close channel requires agent Ed25519 signature + nonce > lastNonce
+    await expect(processX402ComputeRequest({ mode: "close_channel", channelId })).rejects.toMatchObject({ status: 400 });
+    await expect(processX402ComputeRequest({ mode: "close_channel", channelId, nonce: 51, expiryUnixMs: exp, signatureHex: signClose(channelId, 51, exp, attackerKp) })).rejects.toMatchObject({ status: 403 });
+    await expect(processX402ComputeRequest({ mode: "close_channel", channelId, nonce: 50, expiryUnixMs: exp, signatureHex: signClose(channelId, 50, exp) })).rejects.toMatchObject({ status: 409 });
+    const closed = await processX402ComputeRequest({ mode: "close_channel", channelId, nonce: 51, expiryUnixMs: exp, signatureHex: signClose(channelId, 51, exp) });
     expect(closed.status).toBe(200);
-    await expect(processX402ComputeRequest({ mode: "voucher", channelId, cumulativeAmountStroops: "51000000", nonce: 51, expiryUnixMs: exp, signatureHex: signV(51_000_000n, 51) })).rejects.toMatchObject({ status: 410 });
+    await expect(processX402ComputeRequest({ mode: "voucher", channelId, cumulativeAmountStroops: "51000000", nonce: 52, expiryUnixMs: exp, signatureHex: signV(51_000_000n, 52) })).rejects.toMatchObject({ status: 404 });
   });
 });
 

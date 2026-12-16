@@ -31,7 +31,7 @@ export async function isFactoryVault(contractId: string): Promise<boolean> {
   } catch { return false; }
 }
 
-function assertAuthTreeSafe(auths: xdr.SorobanAuthorizationEntry[] | undefined, sponsorPublicKey: string): void {
+function assertAuthTreeSafe(auths: xdr.SorobanAuthorizationEntry[] | undefined, sponsorPublicKey: string | null): void {
   if (!auths) return;
   const checkInv = (inv: xdr.SorobanAuthorizedInvocation) => {
     if (inv.function.type !== "sorobanAuthorizedFunctionTypeContractFn") {
@@ -41,7 +41,7 @@ function assertAuthTreeSafe(auths: xdr.SorobanAuthorizationEntry[] | undefined, 
   };
   for (const entry of auths) {
     if (entry.credentials.type === "sorobanCredentialsSourceAccount") throw new HttpGuardError(403, "Sponsor sourceAccount authorization is forbidden");
-    if (entry.credentials.type === "sorobanCredentialsAddress" && Address.fromScAddress(entry.credentials.value.address).toString() === sponsorPublicKey) {
+    if (sponsorPublicKey && entry.credentials.type === "sorobanCredentialsAddress" && Address.fromScAddress(entry.credentials.value.address).toString() === sponsorPublicKey) {
       throw new HttpGuardError(403, "Transaction cannot spend sponsor assets");
     }
     checkInv(entry.rootInvocation);
@@ -50,10 +50,10 @@ function assertAuthTreeSafe(auths: xdr.SorobanAuthorizationEntry[] | undefined, 
 
 export async function assertSafeRelayOperation(
   invokeOp: { type: string; source?: string; func: xdr.HostFunction; auth?: xdr.SorobanAuthorizationEntry[] },
-  sponsorPublicKey: string,
+  sponsorPublicKey: string | null,
 ): Promise<void> {
   if (invokeOp.type !== "invokeHostFunction") throw new HttpGuardError(400, "Only invokeHostFunction operations are permitted");
-  if (invokeOp.source && invokeOp.source === sponsorPublicKey) throw new HttpGuardError(403, "Operation source cannot impersonate relay sponsor");
+  if (sponsorPublicKey && invokeOp.source && invokeOp.source === sponsorPublicKey) throw new HttpGuardError(403, "Operation source cannot impersonate relay sponsor");
   if (invokeOp.func.type !== "hostFunctionTypeInvokeContract") throw new HttpGuardError(403, "WASM uploads and raw contract deployments are forbidden");
 
   const inv = invokeOp.func.value as xdr.InvokeContractArgs;
@@ -71,7 +71,7 @@ export async function assertSafeRelayOperation(
   assertAuthTreeSafe(invokeOp.auth, sponsorPublicKey);
 }
 
-export async function assertSafeRelayTransaction(tx: Transaction, sponsorPublicKey: string): Promise<void> {
+export async function assertSafeRelayTransaction(tx: Transaction, sponsorPublicKey: string | null): Promise<void> {
   if (!("operations" in tx) || tx.operations.length !== 1) throw new HttpGuardError(400, "Relay requires a single-operation standard Transaction");
   if (BigInt(tx.fee) > MAX_FEE_STROOPS) throw new HttpGuardError(400, "Transaction fee exceeds sponsor safety limit");
   const env = tx.toEnvelope();

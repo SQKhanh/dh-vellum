@@ -30,8 +30,9 @@ export function QuorumActionBar({
   hasHardwareCosigner: boolean; canWriteSandbox: boolean; isCfo: boolean; isReadOnlyAuditor: boolean;
   busy: string | null; onApprove: (mode: ApprovalAuthMode) => void; onExecute: () => void; onCancel: () => void;
 }) {
-  const canApprove = (status === "Pending" || (status === "Approved" && approvalWeight < config.quorumThreshold)) && (canWriteSandbox || hasHardwareCosigner);
+  const canApprove = status === "Pending" && (canWriteSandbox || hasHardwareCosigner);
   const canExecute = remainingSec === 0 && approvalWeight >= config.quorumThreshold;
+  const needsRepropose = status === "Approved" && approvalWeight < config.quorumThreshold;
   const nonPqDisabled = isNonPqApprovalDisabled({ canWrite: canWriteSandbox || hasHardwareCosigner, isCfo, needsPq, pqApproved, busy: busy !== null });
 
   return (
@@ -56,9 +57,12 @@ export function QuorumActionBar({
           </button>
         </>
       )}
-      {status === "Approved" && (
+      {needsRepropose && (
+        <StatusLabel tone="warn" text={`Quorum raised to ${config.quorumThreshold} — Cancel & Re-propose`} />
+      )}
+      {status === "Approved" && !needsRepropose && (
         <button type="button" disabled={!canWriteSandbox || isReadOnlyAuditor || !canExecute || busy !== null} onClick={onExecute} className="btn-primary min-h-[44px] px-3.5 text-xs font-medium disabled:opacity-45">
-          {busy === `${prefix}-exec-${itemId}` ? "Settling..." : remainingSec > 0 ? `Unlocks in ${remainingSec}s` : approvalWeight < config.quorumThreshold ? `Needs Weight ${config.quorumThreshold}` : "Execute Settlement"}
+          {busy === `${prefix}-exec-${itemId}` ? "Settling..." : remainingSec > 0 ? `Unlocks in ${remainingSec}s` : "Execute Settlement"}
         </button>
       )}
       {(status === "Pending" || status === "Approved") && (

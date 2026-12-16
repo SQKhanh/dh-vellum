@@ -14,6 +14,14 @@ export function OverviewPanel({ vault, onOpenTab }: { vault: VaultState; onOpenT
   const openQueue = vault.disbursements.filter((d) => d.status === "Pending" || d.status === "Approved");
   const sampleBatch = vault.disbursements.find((d) => d.items.length > 1) ?? null;
 
+  const usdcHalted = vault.usdcOracle.conservativeMicro <= 0;
+  const xlmHalted = vault.xlmOracle.conservativeMicro <= 0;
+  const oracleBadge = (usdcHalted || xlmHalted)
+    ? { tone: "danger" as const, text: usdcHalted ? "USDC ORACLE PAUSED / DEGRADED" : "XLM ORACLE PAUSED / DEGRADED" }
+    : (vault.xlmOracle.mode === "RESILIENT_HAIRCUT" || vault.usdcOracle.mode === "RESILIENT_HAIRCUT")
+      ? { tone: "warn" as const, text: "RESILIENT_HAIRCUT" }
+      : { tone: "ok" as const, text: "DUAL_OK" };
+
   return (
     <div className="space-y-5">
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -29,8 +37,10 @@ export function OverviewPanel({ vault, onOpenTab }: { vault: VaultState; onOpenT
         </div>
         <div className="surface-panel p-4 space-y-1">
           <div className="text-xs" style={{ color: "var(--ink-secondary)" }}>Dual-Oracle XLM / USDC</div>
-          <div className="text-xl font-bold num-tabular">${(vault.xlmOracle.conservativeMicro / 1e8).toFixed(4)} / ${(vault.usdcOracle.conservativeMicro / 1e8).toFixed(4)}</div>
-          <StatusLabel tone={vault.xlmOracle.mode === "UNAVAILABLE" ? "danger" : vault.xlmOracle.mode === "RESILIENT_HAIRCUT" ? "warn" : "ok"} text={vault.xlmOracle.mode} />
+          <div className="text-xl font-bold num-tabular">
+            {xlmHalted ? "Paused" : `$${(vault.xlmOracle.conservativeMicro / 1e8).toFixed(4)}`} / {usdcHalted ? "Paused" : `$${(vault.usdcOracle.conservativeMicro / 1e8).toFixed(4)}`}
+          </div>
+          <StatusLabel tone={oracleBadge.tone} text={oracleBadge.text} />
         </div>
         <div className="surface-panel p-4 space-y-1">
           <div className="text-xs" style={{ color: "var(--ink-secondary)" }}>Disbursements &amp; Protocol 30</div>

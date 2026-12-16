@@ -212,7 +212,8 @@ async function fetchFreshVaultState(vaultId: string): Promise<VaultState> {
     recentEvents: rawEvents.map((e) => decodeVaultEvent(vaultId, xlmSac, usdcSac, e)).reverse(),
     seedTxHashes: vaultId === deployment.showcaseVaultId ? deployment.seedTxHashes : {},
   };
-  vaultCache.set(vaultId, { ledgerSeq: ledger.sequence, fetchedAtMs: Date.now(), state });
+  const prev = vaultCache.get(vaultId);
+  if (!prev || ledger.sequence >= prev.ledgerSeq) vaultCache.set(vaultId, { ledgerSeq: ledger.sequence, fetchedAtMs: Date.now(), state });
   return state;
 }
 
@@ -220,10 +221,12 @@ export async function loadVaultState(vaultId: string, opts?: { forceRefresh?: bo
   if (!opts?.forceRefresh) {
     const cached = vaultCache.get(vaultId);
     if (cached && Date.now() - cached.fetchedAtMs < SWR_WINDOW_MS) return cached.state;
+    const existing = inFlightLoads.get(vaultId);
+    if (existing) return existing;
   }
-  const existing = inFlightLoads.get(vaultId);
-  if (existing) return existing;
-  const p = fetchFreshVaultState(vaultId).finally(() => inFlightLoads.delete(vaultId));
+  const p = fetchFreshVaultState(vaultId).finally(() => {
+    if (inFlightLoads.get(vaultId) === p) inFlightLoads.delete(vaultId);
+  });
   inFlightLoads.set(vaultId, p);
   return p;
 }

@@ -75,17 +75,24 @@ const jsonSafe = (v: unknown): unknown =>
 export async function processRelayPayload(body: {
   mode?: "prepare" | "submit"; opXdrBase64?: string; sourcePublicKey?: string; txXdrBase64?: string; signedByFreighter?: boolean;
 }) {
-  const sponsor = await getSandboxSponsor(20);
   if (body.mode === "prepare") {
-    if (!body.opXdrBase64) throw new HttpGuardError(400, "Missing opXdrBase64");
-    const op = xdr.Operation.fromXDR(body.opXdrBase64, "base64");
-    await assertSafeRelayOperation(Operation.fromXDRObject(op) as Parameters<typeof assertSafeRelayOperation>[0], sponsor.publicKey());
+    if (typeof body.opXdrBase64 !== "string" || !body.opXdrBase64 || body.opXdrBase64.length > 16_384) throw new HttpGuardError(400, "Missing or oversized opXdrBase64");
+    if (body.sourcePublicKey !== undefined && !StrKey.isValidEd25519PublicKey(body.sourcePublicKey)) throw new HttpGuardError(400, "Invalid sourcePublicKey");
+    let op: xdr.Operation;
+    try { op = xdr.Operation.fromXDR(body.opXdrBase64, "base64"); } catch { throw new HttpGuardError(400, "Malformed opXdrBase64"); }
+    const decoded = Operation.fromXDRObject(op) as Parameters<typeof assertSafeRelayOperation>[0];
+    await assertSafeRelayOperation(decoded, null);
+    const sponsor = await getSandboxSponsor(20);
+    await assertSafeRelayOperation(decoded, sponsor.publicKey());
     return { ok: true, ...(await prepareTxWithSponsor(op, body.sourcePublicKey)) };
   }
   if (body.mode === "submit") {
-    if (!body.txXdrBase64) throw new HttpGuardError(400, "Missing txXdrBase64");
-    const parsed = TransactionBuilder.fromXDR(body.txXdrBase64, TESTNET_PASSPHRASE);
+    if (typeof body.txXdrBase64 !== "string" || !body.txXdrBase64 || body.txXdrBase64.length > 32_768) throw new HttpGuardError(400, "Missing or oversized txXdrBase64");
+    let parsed: ReturnType<typeof TransactionBuilder.fromXDR>;
+    try { parsed = TransactionBuilder.fromXDR(body.txXdrBase64, TESTNET_PASSPHRASE); } catch { throw new HttpGuardError(400, "Malformed txXdrBase64"); }
     if (!("operations" in parsed)) throw new HttpGuardError(400, "FeeBump transactions rejected");
+    await assertSafeRelayTransaction(parsed as Transaction, null);
+    const sponsor = await getSandboxSponsor(20);
     await assertSafeRelayTransaction(parsed as Transaction, sponsor.publicKey());
     const res = await submitAndConfirmTx(parsed as Transaction, !body.signedByFreighter);
     return { ok: true, hash: res.hash, returnValue: jsonSafe(res.returnValue) };

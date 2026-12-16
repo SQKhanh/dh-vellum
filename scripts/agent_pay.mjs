@@ -55,9 +55,13 @@ async function main() {
     }
   }
 
-  const metaHash = requiredMetaHashHex
-    ? Buffer.from(requiredMetaHashHex, "hex")
-    : createHash("sha256").update(JSON.stringify({ invoiceId: `AGENT-${Date.now()}`, vendor: to, category: "AI API", memo: String(args.memo || "Autonomous AI Agent x402 Compute Settlement"), laneId, protocol: "vellum-x402-v2" })).digest();
+  const openChannel = Boolean(args["open-channel"]);
+  const openAgentKp = openChannel ? (typeof args["agent-secret"] === "string" ? Keypair.fromSecret(String(args["agent-secret"])) : Keypair.random()) : null;
+  const metaHash = openChannel && challengeToken && openAgentKp
+    ? createHash("sha256").update(`vellum:x402:open:${challengeToken}|${openAgentKp.publicKey()}`).digest()
+    : requiredMetaHashHex
+      ? Buffer.from(requiredMetaHashHex, "hex")
+      : createHash("sha256").update(JSON.stringify({ invoiceId: `AGENT-${Date.now()}`, vendor: to, category: "AI API", memo: String(args.memo || "Autonomous AI Agent x402 Compute Settlement"), laneId, protocol: "vellum-x402-v2" })).digest();
   const server = new rpc.Server(rpcUrl);
 
   console.log("=== Vellum Agent SDK / CLI Settlement ===");
@@ -85,9 +89,16 @@ async function main() {
   ), [delegateKp], TESTNET_PASS);
   console.log(`Confirmed Testnet TX: ${res.hash}\nExplorer: https://stellar.expert/explorer/testnet/tx/${res.hash}`);
   if (x402Url) {
+    const reqPayload = openChannel && openAgentKp && challengeToken
+      ? {
+          mode: "open_channel", vaultId, laneId, assetCode, txHash: res.hash, challengeToken,
+          agentPublicKey: openAgentKp.publicKey(),
+          signatureHex: Buffer.from(openAgentKp.sign(Buffer.from(`vellum:x402:open-auth:v1|${challengeToken}|${vaultId}|${openAgentKp.publicKey()}`, "utf8"))).toString("hex"),
+        }
+      : { vaultId, laneId, assetCode, txHash: res.hash, ...(challengeToken ? { challengeToken } : {}) };
     const settleRes = await fetch(x402Url, {
       method: "POST", headers: { "Content-Type": "application/json", "X-PAYMENT-402": res.hash },
-      body: JSON.stringify({ vaultId, laneId, assetCode, txHash: res.hash, ...(challengeToken ? { challengeToken } : {}) }),
+      body: JSON.stringify(reqPayload),
     });
     const receipt = await settleRes.json();
     console.log("x402 Compute Settlement Receipt:", JSON.stringify({ status: settleRes.status, ...receipt }, null, 2));
