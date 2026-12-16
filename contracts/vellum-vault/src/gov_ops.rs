@@ -31,7 +31,20 @@ pub fn check_quorum_reachable(env: &Env, threshold: u32) -> Result<(), VellumErr
     Ok(())
 }
 
+pub fn ensure_external_addr(
+    env: &Env,
+    cfg: &Config,
+    addr: &Address,
+    err: VellumError,
+) -> Result<(), VellumError> {
+    if *addr == env.current_contract_address() || *addr == cfg.xlm_sac || *addr == cfg.usdc_sac {
+        return Err(err);
+    }
+    Ok(())
+}
+
 pub fn check_addr_not_role_or_delegate(env: &Env, cfg: &Config, addr: &Address) -> Result<(), VellumError> {
+    ensure_external_addr(env, cfg, addr, VellumError::RoleConflict)?;
     if *addr == cfg.proposer || *addr == cfg.auditor {
         return Err(VellumError::RoleConflict);
     }
@@ -48,9 +61,35 @@ pub fn check_addr_not_role_or_delegate(env: &Env, cfg: &Config, addr: &Address) 
     Ok(())
 }
 
+fn sync_config_primary_signers(env: &Env, cfg: &mut Config) -> Result<(), VellumError> {
+    let pq_still_active = storage_ext::get_cfo_signer(env, &cfg.cfo_pq_pk_hash)
+        .is_some_and(|r| r.active && r.kind == SIGNER_KIND_MLDSA65);
+    if !pq_still_active {
+        let counters = storage::get_counters(env)?;
+        for idx in 0..counters.signer_count {
+            if let Ok(cand) = storage_ext::get_cfo_signer_at(env, idx) {
+                if cand.active && cand.kind == SIGNER_KIND_MLDSA65 {
+                    cfg.cfo_pq_pk_hash = cand.signer_hash;
+                    break;
+                }
+            }
+        }
+    }
+    if let Some(ref pk) = cfg.cfo_passkey_pk {
+        let p_hash: BytesN<32> = env.crypto().sha256(&pk.clone().into()).into();
+        if !storage_ext::get_cfo_signer(env, &p_hash)
+            .is_some_and(|r| r.active && r.kind == SIGNER_KIND_P256)
+        {
+            cfg.cfo_passkey_pk = None;
+        }
+    }
+    storage::set_config(env, cfg);
+    check_quorum_reachable(env, cfg.quorum_threshold)
+}
+
 pub fn upsert_cfo_signer_gov(
     env: &Env,
-    cfg: &Config,
+    cfg: &mut Config,
     input: CfoSignerInput,
 ) -> Result<(), VellumError> {
     if !matches!(
@@ -80,7 +119,7 @@ pub fn upsert_cfo_signer_gov(
         addr: input.addr,
     };
     storage_ext::upsert_cfo_signer(env, &rec)?;
-    check_quorum_reachable(env, cfg.quorum_threshold)
+    sync_config_primary_signers(env, cfg)
 }
 
 pub fn remove_cfo_signer_gov(
@@ -92,24 +131,7 @@ pub fn remove_cfo_signer_gov(
         storage_ext::get_cfo_signer(env, &signer_hash).ok_or(VellumError::SignerNotFound)?;
     rec.active = false;
     storage_ext::upsert_cfo_signer(env, &rec)?;
-    if signer_hash == cfg.cfo_pq_pk_hash {
-        // Keep primary field pointed to an active PQ signer if another remains.
-        let counters = storage::get_counters(env)?;
-        let mut replacement = None;
-        for idx in 0..counters.signer_count {
-            if let Ok(cand) = storage_ext::get_cfo_signer_at(env, idx) {
-                if cand.active && cand.kind == SIGNER_KIND_MLDSA65 {
-                    replacement = Some(cand.signer_hash);
-                    break;
-                }
-            }
-        }
-        if let Some(next_pq) = replacement {
-            cfg.cfo_pq_pk_hash = next_pq;
-            storage::set_config(env, cfg);
-        }
-    }
-    check_quorum_reachable(env, cfg.quorum_threshold)
+    sync_config_primary_signers(env, cfg)
 }
 
 pub fn sync_primary_pq_rotation(

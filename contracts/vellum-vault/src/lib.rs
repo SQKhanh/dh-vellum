@@ -63,7 +63,6 @@ impl VellumVault {
             return Err(VellumError::RoleConflict);
         }
         oracle::validate_oracle_cfg(&oracle_cfg)?;
-
         let cfg = Config {
             cfo_pq_pk_hash: cfo_pq_pk_hash.clone(),
             cfo_passkey_pk: cfo_passkey_pk.clone(),
@@ -78,6 +77,8 @@ impl VellumVault {
             pq_only_usd_cents,
             global_frozen: false,
         };
+        gov_ops::ensure_external_addr(&env, &cfg, &cfg.proposer, VellumError::RoleConflict)?;
+        gov_ops::ensure_external_addr(&env, &cfg, &cfg.auditor, VellumError::RoleConflict)?;
         let counters = Counters {
             lane_count: 0,
             next_proposal_id: 0,

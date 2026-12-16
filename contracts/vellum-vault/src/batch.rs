@@ -2,6 +2,7 @@ use soroban_sdk::{token::TokenClient, Address, BytesN, Env, Vec};
 
 use crate::auth;
 use crate::events;
+use crate::gov_ops;
 use crate::oracle;
 use crate::proposals::{STATUS_APPROVED, STATUS_EXECUTED, STATUS_PENDING};
 use crate::storage;
@@ -60,6 +61,7 @@ fn validate_and_sum_batch(
         if lane.frozen {
             return Err(VellumError::LaneFrozen);
         }
+        gov_ops::ensure_external_addr(env, cfg, &item.to, VellumError::ForbiddenContext)?;
         if !storage::is_recipient_allowed(env, item.lane_id, &item.to) {
             return Err(VellumError::RecipientNotAllowlisted);
         }
@@ -178,14 +180,9 @@ pub fn approve_batch_proposal(
     if storage_ext::has_batch_approval(env, batch_id, &signer_hash) {
         return Err(VellumError::AlreadyApproved);
     }
-
+    let (cur_weight, cur_pq) = auth::recompute_effective_approval(env, batch_id, true)?;
     let (next_weight, next_pq, quorum_reached) = auth::evaluate_quorum_step(
-        &sys_cfg,
-        worst_usd,
-        prop.approval_weight,
-        prop.pq_approved,
-        weight,
-        is_pq,
+        &sys_cfg, worst_usd, cur_weight, cur_pq, weight, is_pq,
     )?;
 
     prop.approval_weight = next_weight;
@@ -235,7 +232,8 @@ pub fn execute_batch_proposal(env: &Env, batch_id: u64) -> Result<(), VellumErro
     if prop.status != STATUS_APPROVED {
         return Err(VellumError::InvalidProposalState);
     }
-    if prop.approval_weight < sys_cfg.quorum_threshold {
+    let (live_weight, live_pq) = auth::recompute_effective_approval(env, batch_id, true)?;
+    if live_weight < sys_cfg.quorum_threshold {
         return Err(VellumError::UnauthorizedQuorumSigner);
     }
     let now_s = env.ledger().timestamp();
@@ -247,6 +245,10 @@ pub fn execute_batch_proposal(env: &Env, batch_id: u64) -> Result<(), VellumErro
     }
 
     let (sums, live_usd) = validate_and_sum_batch(env, &sys_cfg, &prop.items)?;
+    let worst_usd = live_usd.max(prop.total_usd_cents_at_proposal);
+    if worst_usd > sys_cfg.pq_only_usd_cents && !live_pq {
+        return Err(VellumError::PqApprovalRequired);
+    }
 
     prop.status = STATUS_EXECUTED;
     storage_ext::set_batch_proposal(env, &prop);

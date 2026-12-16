@@ -11,6 +11,7 @@ use crate::types::{GovernanceAction, LaneConfig, VellumError, MIN_TIMELOCK_SECS}
 
 fn check_delegate_distinct(env: &Env, delegate: &Address) -> Result<(), VellumError> {
     let cfg = storage::get_config(env)?;
+    gov_ops::ensure_external_addr(env, &cfg, delegate, VellumError::RoleConflict)?;
     if *delegate == cfg.proposer
         || *delegate == cfg.auditor
         || storage_ext::is_address_cfo_signer(env, delegate)
@@ -54,7 +55,9 @@ pub fn init_lane_internal(
     storage::set_lane_index(env, idx, cfg.lane_id);
     storage::set_lane_cfg(env, cfg);
 
+    let sys_cfg = storage::get_config(env)?;
     for addr in recipients.iter() {
+        gov_ops::ensure_external_addr(env, &sys_cfg, &addr, VellumError::ForbiddenContext)?;
         storage::set_allowed_recipient(env, cfg.lane_id, &addr, true);
     }
 
@@ -98,6 +101,10 @@ pub fn apply_governance_action(
             if !storage::has_lane(env, lane_id) {
                 return Err(VellumError::LaneNotFound);
             }
+            if allowed {
+                let sys_cfg = storage::get_config(env)?;
+                gov_ops::ensure_external_addr(env, &sys_cfg, &addr, VellumError::ForbiddenContext)?;
+            }
             storage::set_allowed_recipient(env, lane_id, &addr, allowed);
             4
         }
@@ -130,6 +137,7 @@ pub fn apply_governance_action(
         }
         GovernanceAction::SetProposer(proposer) => {
             let mut cfg = storage::get_config(env)?;
+            gov_ops::ensure_external_addr(env, &cfg, &proposer, VellumError::RoleConflict)?;
             if proposer == cfg.auditor {
                 return Err(VellumError::RoleConflict);
             }
@@ -140,6 +148,7 @@ pub fn apply_governance_action(
         }
         GovernanceAction::SetAuditor(auditor) => {
             let mut cfg = storage::get_config(env)?;
+            gov_ops::ensure_external_addr(env, &cfg, &auditor, VellumError::RoleConflict)?;
             if auditor == cfg.proposer {
                 return Err(VellumError::RoleConflict);
             }
@@ -186,8 +195,8 @@ pub fn apply_governance_action(
             16
         }
         GovernanceAction::UpsertCfoSigner(input) => {
-            let cfg = storage::get_config(env)?;
-            gov_ops::upsert_cfo_signer_gov(env, &cfg, input)?;
+            let mut cfg = storage::get_config(env)?;
+            gov_ops::upsert_cfo_signer_gov(env, &mut cfg, input)?;
             17
         }
         GovernanceAction::RemoveCfoSigner(signer_hash) => {

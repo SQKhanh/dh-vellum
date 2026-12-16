@@ -70,7 +70,9 @@ export function parsePolicyManifestJson(
   } catch {
     throw new Error("Invalid Policy-as-Code JSON syntax");
   }
-  if (!obj || typeof obj !== "object") throw new Error("Manifest must be a JSON object");
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+    throw new Error("Manifest must be a JSON object");
+  }
   const m = obj as Partial<PolicyManifestV1>;
   if (m.schema !== "vellum.policy.v1") throw new Error("Unsupported policy schema (expected vellum.policy.v1)");
   if (typeof m.vaultId !== "string" || !/^C[A-Z2-7]{55}$/.test(m.vaultId)) {
@@ -88,12 +90,25 @@ export function parsePolicyManifestJson(
   if (!Number.isInteger(m.quorumThreshold) || m.quorumThreshold! < 1 || m.quorumThreshold! > 100) {
     throw new Error("quorumThreshold must be an integer between 1 and 100");
   }
+  if (typeof m.requireWebauthnUv !== "boolean" || typeof m.strictDualOracle !== "boolean") {
+    throw new Error("requireWebauthnUv and strictDualOracle must be booleans");
+  }
   if (!Number.isInteger(m.maxDeviationBps) || m.maxDeviationBps! < 1 || m.maxDeviationBps! > 5000) {
     throw new Error("maxDeviationBps must be between 1 and 5000");
   }
   if (!Array.isArray(m.lanes)) throw new Error("lanes array missing");
+  const seenLaneIds = new Set<number>();
   for (const lane of m.lanes) {
-    if (!Number.isInteger(lane.laneId) || lane.laneId <= 0) throw new Error("Invalid laneId");
+    if (!lane || typeof lane !== "object" || Array.isArray(lane)) {
+      throw new Error("Invalid lane entry (expected object)");
+    }
+    if (!Number.isInteger(lane.laneId) || lane.laneId <= 0 || seenLaneIds.has(lane.laneId)) {
+      throw new Error("Invalid or duplicate laneId");
+    }
+    seenLaneIds.add(lane.laneId);
+    if (typeof lane.autoTrip !== "boolean" || typeof lane.frozen !== "boolean") {
+      throw new Error(`autoTrip and frozen must be booleans on lane #${lane.laneId}`);
+    }
     if (typeof lane.label !== "string" || lane.label.trim().length === 0 || lane.label.length > 64) {
       throw new Error(`Invalid label on lane #${lane.laneId}`);
     }

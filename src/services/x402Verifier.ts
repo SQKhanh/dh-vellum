@@ -1,3 +1,4 @@
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { Address, StrKey, rpc, scValToNative } from "@stellar/stellar-sdk";
 import { USDC_SAC_TESTNET, XLM_SAC_TESTNET } from "@/adapters/constants";
 import { getRpcServer } from "@/adapters/stellarRpc";
@@ -13,11 +14,64 @@ export interface X402ComputeRequest {
   txHash?: unknown;
   recipient?: unknown;
   amountDisplay?: unknown;
+  challengeToken?: unknown;
 }
 
 const X402_COMPUTE_LANE_ID = 103;
-const X402_MAX_TX_AGE_LEDGERS = 720;
+const X402_MAX_TX_AGE_LEDGERS = 120;
+const X402_CHALLENGE_TTL_MS = 600_000;
 const MAX_REDEEMED_CACHE = 2000;
+const PROCESS_HMAC_KEY = randomBytes(32);
+
+function signX402ChallengeToken(vaultId: string, assetCode: AssetCode): {
+  challengeToken: string;
+  requiredMetaHashHex: string;
+} {
+  const secret = process.env.X402_HMAC_SECRET
+    ? Buffer.from(process.env.X402_HMAC_SECRET, "utf8")
+    : PROCESS_HMAC_KEY;
+  const nonce = randomBytes(16).toString("hex");
+  const requiredMetaHashHex = createHash("sha256").update(`vellum:x402:${nonce}`).digest("hex");
+  const body = JSON.stringify({ v: vaultId, a: assetCode, iat: Date.now(), m: requiredMetaHashHex });
+  const b64 = Buffer.from(body, "utf8").toString("base64url");
+  const sig = createHmac("sha256", secret).update(b64).digest("base64url");
+  return { challengeToken: `${b64}.${sig}`, requiredMetaHashHex };
+}
+
+function verifyX402ChallengeToken(
+  token: string,
+  expectedVaultId: string,
+  expectedAsset: AssetCode,
+): string {
+  const parts = token.split(".");
+  if (parts.length !== 2) throw new HttpGuardError(400, "Malformed x402 challengeToken");
+  const secret = process.env.X402_HMAC_SECRET
+    ? Buffer.from(process.env.X402_HMAC_SECRET, "utf8")
+    : PROCESS_HMAC_KEY;
+  const expectedSig = createHmac("sha256", secret).update(parts[0]).digest("base64url");
+  const a = Buffer.from(parts[1]);
+  const b = Buffer.from(expectedSig);
+  if (a.length !== b.length || !timingSafeEqual(a, b)) {
+    throw new HttpGuardError(403, "Invalid x402 challengeToken signature");
+  }
+  const parsed = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8")) as {
+    v?: string;
+    a?: string;
+    iat?: number;
+    m?: string;
+  };
+  if (
+    parsed.v !== expectedVaultId ||
+    parsed.a !== expectedAsset ||
+    typeof parsed.iat !== "number" ||
+    Date.now() - parsed.iat > X402_CHALLENGE_TTL_MS ||
+    typeof parsed.m !== "string" ||
+    !/^[0-9a-f]{64}$/.test(parsed.m)
+  ) {
+    throw new HttpGuardError(402, "Expired or mismatched x402 challengeToken");
+  }
+  return parsed.m;
+}
 
 const inFlightTxHashes = new Set<string>();
 const redeemedTxHashes = new Set<string>();
@@ -79,7 +133,8 @@ function parseValidatedInputs(body: unknown, headerTxToken: string | null) {
 
   const vaultId = (vaultIdRaw ?? deployment.showcaseVaultId).trim();
   const rawToken = (txHashField || headerTxToken || "").trim();
-  return { vaultId, assetCode, expectedRecipient, rawToken };
+  const challengeToken = assertOptionalString(rec.challengeToken, "challengeToken");
+  return { vaultId, assetCode, expectedRecipient, rawToken, challengeToken };
 }
 
 export async function processX402ComputeRequest(
@@ -90,7 +145,7 @@ export async function processX402ComputeRequest(
   headerValue: string;
   payload: Record<string, unknown>;
 }> {
-  const { vaultId, assetCode, expectedRecipient, rawToken } = parseValidatedInputs(
+  const { vaultId, assetCode, expectedRecipient, rawToken, challengeToken } = parseValidatedInputs(
     body,
     headerTxToken,
   );
@@ -103,6 +158,7 @@ export async function processX402ComputeRequest(
     if (!StrKey.isValidContract(vaultId) || !(await isFactoryVault(vaultId))) {
       throw new HttpGuardError(403, "Target vaultId is not an authorized Vellum contract");
     }
+    const { challengeToken: issuedToken, requiredMetaHashHex } = signX402ChallengeToken(vaultId, assetCode);
     return {
       status: 402,
       headerValue: headerChallenge,
@@ -118,11 +174,17 @@ export async function processX402ComputeRequest(
         recipient: expectedRecipient,
         amountDisplay,
         amountStroops: amountStroops.toString(),
+        requiredMetaHashHex,
+        challengeToken: issuedToken,
         verifyEndpoint: "/api/x402/compute",
         memo: "Submit TX hash via X-PAYMENT-402 header or txHash JSON field after delegate_fast_transfer settles.",
       },
     };
   }
+
+  const requiredMetaHex = challengeToken
+    ? verifyX402ChallengeToken(challengeToken, vaultId, assetCode)
+    : null;
 
   const txHash = rawToken.replace(/^x402:tx:/i, "").trim().toLowerCase();
   if (!/^[0-9a-f]{64}$/.test(txHash)) {
@@ -175,14 +237,19 @@ export async function processX402ComputeRequest(
     const paidAsset = String(scValToNative(args[1]));
     const paidTo = String(scValToNative(args[2]));
     const paidAmount = BigInt(String(scValToNative(args[3])));
+    const paidMeta = scValToNative(args[4]);
+    const paidMetaHex = Buffer.isBuffer(paidMeta) || paidMeta instanceof Uint8Array
+      ? Buffer.from(paidMeta).toString("hex")
+      : "";
 
     if (
       paidLane !== BigInt(laneId) ||
       paidAsset !== assetAddress ||
       paidTo !== expectedRecipient ||
-      paidAmount < amountStroops
+      paidAmount < amountStroops ||
+      (requiredMetaHex !== null && paidMetaHex !== requiredMetaHex)
     ) {
-      throw new HttpGuardError(402, "On-chain payment lane, recipient, asset, or amount did not satisfy x402 challenge");
+      throw new HttpGuardError(402, "On-chain payment lane, recipient, asset, amount, or metadata hash did not satisfy x402 challenge");
     }
 
     if (redeemedTxHashes.size >= MAX_REDEEMED_CACHE) {

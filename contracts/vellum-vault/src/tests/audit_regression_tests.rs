@@ -112,12 +112,12 @@ fn test_oracle_future_skew_usdc_mode1_zero_stale_and_recipients() {
     let f = setup_fixture(&env);
 
     // Future RedStone timestamp (+1000s > MAX_CLOCK_SKEW_SECS) ignored cleanly;
-    // Reflector-only USDC stays at $1.00 (no +10% inflation to $1.10) & zeros stale RedStone fields!
+    // Reflector-only USDC clamps monotonically to max_usdc_micro ($1.015) per [IMP-5] & zeros stale RedStone!
     f.redstone
         .set_price(&String::from_str(&env, "USDC"), &100_000_000, &1_797_381_000_000);
     let usdc_snap = f.vault.get_oracle_snapshot(&f.usdc_sac);
     assert_eq!(usdc_snap.mode, 1);
-    assert_eq!(usdc_snap.conservative_micro, 100_000_000);
+    assert_eq!(usdc_snap.conservative_micro, 101_500_000);
     assert_eq!(usdc_snap.redstone_micro, 0);
     assert_eq!(usdc_snap.redstone_ts_s, 0);
 

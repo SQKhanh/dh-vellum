@@ -65,11 +65,13 @@ async function main() {
     : process.env.VELLUM_DELEGATE_SECRET;
   const dryRun = Boolean(args["dry-run"]) || !secret;
 
+  let challengeToken = null;
+  let requiredMetaHashHex = null;
   if (x402Url) {
     const chRes = await fetch(x402Url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ vaultId, laneId, assetCode, recipient: to }),
+      body: JSON.stringify({ vaultId, laneId, assetCode }),
     });
     const chBody = await chRes.json();
     console.log("HTTP 402 Challenge Received:", JSON.stringify({
@@ -86,6 +88,8 @@ async function main() {
       to = String(chBody.recipient ?? to);
       amountStr = String(chBody.amountDisplay ?? amountStr);
       amountStroops = BigInt(chBody.amountStroops ?? amountStroops);
+      if (typeof chBody.challengeToken === "string") challengeToken = chBody.challengeToken;
+      if (typeof chBody.requiredMetaHashHex === "string") requiredMetaHashHex = chBody.requiredMetaHashHex;
     }
   }
 
@@ -97,7 +101,9 @@ async function main() {
     laneId,
     protocol: "vellum-x402-v1",
   });
-  const metaHash = createHash("sha256").update(metaJson).digest();
+  const metaHash = requiredMetaHashHex
+    ? Buffer.from(requiredMetaHashHex, "hex")
+    : createHash("sha256").update(metaJson).digest();
 
   const server = new rpc.Server(rpcUrl);
   const passphrase = "Test SDF Network ; September 2015";
@@ -200,7 +206,13 @@ async function main() {
             "Content-Type": "application/json",
             "X-PAYMENT-402": sent.hash,
           },
-          body: JSON.stringify({ vaultId, laneId, assetCode, txHash: sent.hash }),
+          body: JSON.stringify({
+            vaultId,
+            laneId,
+            assetCode,
+            txHash: sent.hash,
+            ...(challengeToken ? { challengeToken } : {}),
+          }),
         });
         const receipt = await settleRes.json();
         console.log("x402 Compute Settlement Receipt:", JSON.stringify({ status: settleRes.status, ...receipt }, null, 2));

@@ -154,7 +154,8 @@ pub fn read_validated_oracle(
                 return Err(VellumError::StablecoinDepeg);
             }
             let conservative_micro = if is_usdc {
-                fresh_p
+                // Clamp single-oracle USDC monotonically at or above valid Dual-Oracle upper bound ([IMP-5]).
+                fresh_p.max(ocfg.max_usdc_micro)
             } else {
                 fresh_p
                     .checked_mul(HAIRCUT_NUM)

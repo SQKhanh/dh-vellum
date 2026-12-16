@@ -119,15 +119,37 @@ fn skip_json_value(b: &[u8], i: &mut usize) -> Result<(), VellumError> {
     }
 }
 
-fn is_valid_origin(o: &[u8]) -> bool {
-    if o.len() < 10 || o.contains(&b' ') || o.contains(&b'\t') {
+fn is_valid_host_chars(s: &[u8]) -> bool {
+    !s.is_empty()
+        && s.iter()
+            .all(|&c| (0x21..=0x7e).contains(&c) && !matches!(c, b'@' | b'/' | b'?' | b'#'))
+}
+
+fn is_valid_port(s: &[u8]) -> bool {
+    if s.is_empty() || s.len() > 5 || !s.iter().all(|c| c.is_ascii_digit()) {
         return false;
     }
-    o.starts_with(b"https://")
-        || o == b"http://localhost"
-        || o.starts_with(b"http://localhost:")
-        || o == b"http://127.0.0.1"
-        || o.starts_with(b"http://127.0.0.1:")
+    let mut val = 0u32;
+    for &d in s {
+        val = val * 10 + u32::from(d - b'0');
+    }
+    (1..=65_535).contains(&val)
+}
+
+fn is_valid_origin(o: &[u8]) -> bool {
+    if o.len() < 10 {
+        return false;
+    }
+    if let Some(rest) = o.strip_prefix(b"https://") {
+        return is_valid_host_chars(rest);
+    }
+    if o == b"http://localhost" || o == b"http://127.0.0.1" {
+        return true;
+    }
+    if let Some(port) = o.strip_prefix(b"http://localhost:").or_else(|| o.strip_prefix(b"http://127.0.0.1:")) {
+        return is_valid_port(port);
+    }
+    false
 }
 
 /// Strictly parses top-level RFC 8259 JSON fields in clientDataJSON without substring spoofing ([RT-LOW-3]).

@@ -28,7 +28,15 @@ pub fn get_cfo_signer_at(env: &Env, idx: u64) -> Result<CfoSignerRecord, VellumE
 
 pub fn upsert_cfo_signer(env: &Env, rec: &CfoSignerRecord) -> Result<(), VellumError> {
     let key = DataKey::CfoSigner(rec.signer_hash.clone());
-    if !env.storage().persistent().has(&key) {
+    if let Some(existing) = env
+        .storage()
+        .persistent()
+        .get::<DataKey, CfoSignerRecord>(&key)
+    {
+        if existing.kind != rec.kind {
+            return Err(VellumError::InvalidConfig);
+        }
+    } else {
         let mut counters = storage::get_counters(env)?;
         let idx = counters.signer_count;
         counters.signer_count = idx.checked_add(1).ok_or(VellumError::MathOverflow)?;

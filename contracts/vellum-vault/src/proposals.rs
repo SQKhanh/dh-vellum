@@ -2,6 +2,7 @@ use soroban_sdk::{token::TokenClient, Address, BytesN, Env};
 
 use crate::auth;
 use crate::events;
+use crate::gov_ops;
 use crate::oracle;
 use crate::storage;
 use crate::storage_ext;
@@ -33,6 +34,7 @@ pub fn create_proposal(
     if *asset != sys_cfg.xlm_sac && *asset != sys_cfg.usdc_sac {
         return Err(VellumError::UnsupportedAsset);
     }
+    gov_ops::ensure_external_addr(env, &sys_cfg, to, VellumError::ForbiddenContext)?;
     let lane = storage::get_lane_cfg(env, lane_id)?;
     if lane.frozen {
         return Err(VellumError::LaneFrozen);
@@ -122,11 +124,12 @@ pub fn approve_proposal(
         return Err(VellumError::AlreadyApproved);
     }
 
+    let (cur_weight, cur_pq) = auth::recompute_effective_approval(env, proposal_id, false)?;
     let (next_weight, next_pq, quorum_reached) = auth::evaluate_quorum_step(
         &sys_cfg,
         worst_usd,
-        prop.approval_weight,
-        prop.pq_approved,
+        cur_weight,
+        cur_pq,
         weight,
         is_pq,
     )?;
@@ -177,7 +180,9 @@ pub fn execute_proposal(env: &Env, proposal_id: u64) -> Result<(), VellumError> 
     if prop.status != STATUS_APPROVED {
         return Err(VellumError::InvalidProposalState);
     }
-    if prop.approval_weight < sys_cfg.quorum_threshold {
+    gov_ops::ensure_external_addr(env, &sys_cfg, &prop.to, VellumError::ForbiddenContext)?;
+    let (live_weight, live_pq) = auth::recompute_effective_approval(env, proposal_id, false)?;
+    if live_weight < sys_cfg.quorum_threshold {
         return Err(VellumError::UnauthorizedQuorumSigner);
     }
     let now_s = env.ledger().timestamp();
@@ -187,7 +192,12 @@ pub fn execute_proposal(env: &Env, proposal_id: u64) -> Result<(), VellumError> 
     if now_s > prop.expires_at_ts {
         return Err(VellumError::ProposalExpired);
     }
-    let _ = oracle::read_validated_oracle(env, &prop.asset)?;
+    let snap = oracle::read_validated_oracle(env, &prop.asset)?;
+    let live_usd = oracle::price_to_usd_cents_ceil(prop.amount, snap.conservative_micro)?;
+    let worst_usd = live_usd.max(prop.usd_cents_at_proposal);
+    if worst_usd > sys_cfg.pq_only_usd_cents && !live_pq {
+        return Err(VellumError::PqApprovalRequired);
+    }
 
     let lane = storage::get_lane_cfg(env, prop.lane_id)?;
     if lane.frozen {

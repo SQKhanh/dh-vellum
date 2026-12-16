@@ -114,7 +114,7 @@ export async function loadVaultState(
     { length: Math.min(20, nextIncidentId) },
     (_, i) => nextIncidentId - 1 - i,
   );
-  const signerIndices = Array.from({ length: Math.min(16, signerCount) }, (_, i) => i);
+  const signerIndices = Array.from({ length: signerCount }, (_, i) => i);
 
   // Batch 1: Fetch lanes, signers, proposals, batches, incidents, totals, oracles, and events concurrently.
   const [

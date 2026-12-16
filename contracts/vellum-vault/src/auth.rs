@@ -143,6 +143,37 @@ pub fn verify_weighted_approval(
     }
 }
 
+pub fn recompute_effective_approval(
+    env: &Env,
+    id: u64,
+    is_batch: bool,
+) -> Result<(u32, bool), VellumError> {
+    let counters = storage::get_counters(env)?;
+    let mut weight = 0u32;
+    let mut has_pq = false;
+    for idx in 0..counters.signer_count {
+        if let Ok(rec) = storage_ext::get_cfo_signer_at(env, idx) {
+            if !rec.active {
+                continue;
+            }
+            let approved = if is_batch {
+                storage_ext::has_batch_approval(env, id, &rec.signer_hash)
+            } else {
+                storage_ext::has_approval(env, id, &rec.signer_hash)
+            };
+            if approved {
+                weight = weight
+                    .checked_add(rec.weight)
+                    .ok_or(VellumError::MathOverflow)?;
+                if rec.kind == SIGNER_KIND_MLDSA65 {
+                    has_pq = true;
+                }
+            }
+        }
+    }
+    Ok((weight, has_pq))
+}
+
 pub fn evaluate_quorum_step(
     cfg: &Config,
     worst_usd: i128,

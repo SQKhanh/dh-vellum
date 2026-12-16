@@ -26,6 +26,7 @@ function buildFastPayEnvelope(params: {
   to?: string;
   amount?: bigint;
   extraOp?: boolean;
+  metaBytes?: Buffer;
 }) {
   const source = Keypair.random();
   const acct = {
@@ -43,7 +44,7 @@ function buildFastPayEnvelope(params: {
       new Address(XLM_SAC_TESTNET).toScVal(),
       new Address(params.to ?? GATEWAY_MERCHANT).toScVal(),
       nativeToScVal(params.amount ?? 20_000_000n, { type: "i128" }),
-      xdr.ScVal.scvBytes(Buffer.alloc(32, 7)),
+      xdr.ScVal.scvBytes(params.metaBytes ?? Buffer.alloc(32, 7)),
     ),
   );
   if (params.extraOp) {
@@ -167,6 +168,38 @@ describe("x402Verifier live HTTP 402 payment gateway ([MINOR-6] + Red-Team #5)",
       expect(conflictCount).toBe(1);
 
       await expect(processX402ComputeRequest({}, hashLower)).rejects.toMatchObject({ status: 409 });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("cryptographically binds metadata_hash to issued challengeToken ([IMP-6])", async () => {
+    const ch = await processX402ComputeRequest({}, null);
+    const token = String(ch.payload.challengeToken);
+    const reqMeta = Buffer.from(String(ch.payload.requiredMetaHashHex), "hex");
+
+    const spy = vi.spyOn(stellarRpc, "getRpcServer");
+    try {
+      spy.mockReturnValue({
+        getTransaction: vi.fn().mockResolvedValue({
+          status: rpc.Api.GetTransactionStatus.SUCCESS,
+          ledger: 5000,
+          envelopeXdr: buildFastPayEnvelope({}),
+        }),
+        getLatestLedger: vi.fn().mockResolvedValue({ sequence: 5005 }),
+      } as unknown as rpc.Server);
+      await expect(processX402ComputeRequest({ challengeToken: token }, "d".repeat(64))).rejects.toMatchObject({ status: 402 });
+
+      spy.mockReturnValue({
+        getTransaction: vi.fn().mockResolvedValue({
+          status: rpc.Api.GetTransactionStatus.SUCCESS,
+          ledger: 5000,
+          envelopeXdr: buildFastPayEnvelope({ metaBytes: reqMeta }),
+        }),
+        getLatestLedger: vi.fn().mockResolvedValue({ sequence: 5005 }),
+      } as unknown as rpc.Server);
+      const ok = await processX402ComputeRequest({ challengeToken: token }, "e".repeat(64));
+      expect(ok.status).toBe(200);
     } finally {
       spy.mockRestore();
     }

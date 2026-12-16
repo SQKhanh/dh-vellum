@@ -1,6 +1,7 @@
 use soroban_sdk::{auth::Context, token::TokenClient, Address, BytesN, Env, Symbol, Vec};
 
 use crate::events;
+use crate::gov_ops;
 use crate::oracle;
 use crate::storage;
 use crate::types::{LaneConfig, SpendOutcome, VellumError};
@@ -96,6 +97,7 @@ pub fn execute_delegate_fast_transfer(
     if *asset != sys_cfg.xlm_sac && *asset != sys_cfg.usdc_sac {
         return Err(VellumError::UnsupportedAsset);
     }
+    gov_ops::ensure_external_addr(env, &sys_cfg, to, VellumError::ForbiddenContext)?;
 
     let mut lane = storage::get_lane_cfg(env, lane_id)?;
     lane.delegate.require_auth();

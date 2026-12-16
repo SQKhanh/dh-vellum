@@ -75,7 +75,7 @@ fn assert_inv1(env: &Env, v: &VellumVaultClient<'_>, vid: &Address, xlm: &Addres
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(512))]
+    #![proptest_config(ProptestConfig::with_cases(1000))]
     #[test]
     fn prop_stateful_invariants_multi_asset_fuzz(ops in prop::collection::vec(fuzz_op_strategy(), 12..=22)) {
         let env = Env::new_with_config(EnvTestConfig { capture_snapshot_at_drop: false });
