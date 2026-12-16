@@ -41,10 +41,12 @@ function PayPortalInner() {
 
   useEffect(() => {
     if (!decoded.ok) return;
-    void fetchLiveInvoiceUsdValuation(decoded.invoice).then(setUsdVal).catch(() => {});
+    let cancelled = false;
+    void fetchLiveInvoiceUsdValuation(decoded.invoice).then((v) => { if (!cancelled) setUsdVal(v); }).catch(() => {});
     if (decoded.invoice.assetCode === "USDC") {
-      void fetchAnyAssetXlmQuote(decoded.invoice).then(setXlmSwapQuote).catch(() => {});
+      void fetchAnyAssetXlmQuote(decoded.invoice).then((q) => { if (!cancelled) setXlmSwapQuote(q); }).catch(() => {});
     } else setXlmSwapQuote(null);
+    return () => { cancelled = true; };
   }, [decoded]);
 
   useEffect(() => {

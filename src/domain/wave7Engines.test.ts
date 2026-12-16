@@ -1,6 +1,9 @@
+import { deflateSync } from "node:zlib";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { decodePdfBytesToText, extractInvoiceFieldsFromText } from "./invoiceParser";
+import { sanitizeApBills } from "./apPayroll";
+import { decodePdfBytesToText, extractInvoiceFieldsFromText, isValidUtcIsoDate } from "./invoiceParser";
+import { encodeInvoiceToken } from "./invoicePortal";
 import { approvePortalPath, paystubReceiptPath } from "./links";
 import { spotOracleMicro, stroopsToUsdCentsCeil } from "./policyMath";
 import { reconcileTreasuryLedger } from "./reconcileAndErp";
@@ -63,5 +66,55 @@ describe("Wave 7 Vellum OS 3.0 — Pure Domain Units & Property Tests", () => {
       const r = extractInvoiceFieldsFromText(noise);
       expect(r.extractedSignals).toBeGreaterThanOrEqual(0);
     }), { numRuns: 100 });
+  });
+
+  it("defuses 20 MB FlateDecode PDF decompression bombs fast ([RT11-HIGH]) & blocks negative/comma-malformed/Feb-30 inputs ([RT11-MED])", async () => {
+    const bombPayload = Buffer.alloc(20 * 1024 * 1024, 0x41);
+    const compressed = deflateSync(bombPayload);
+    const header = Buffer.from("%PDF-1.4\n1 0 obj << /Filter /FlateDecode >> stream\n", "latin1");
+    const footer = Buffer.from("\nendstream\n%%EOF", "latin1");
+    const pdfBomb = new Uint8Array(Buffer.concat([header, compressed, footer]));
+    const t0 = Date.now();
+    const out = await decodePdfBytesToText(pdfBomb);
+    expect(Date.now() - t0).toBeLessThan(1500);
+    expect(out.length).toBeLessThanOrEqual(2 * 1024 * 1024);
+
+    const negAndFeb30 = extractInvoiceFieldsFromText("(Due Date: 2026-02-30) Tj (Amount Due: -50.00 USDC) Tj");
+    expect(negAndFeb30.amountStr).toBeUndefined();
+    expect(negAndFeb30.dueDateIso).toBeUndefined();
+
+    expect(extractInvoiceFieldsFromText("Amount Due -$50.00").amountStr).toBeUndefined();
+    expect(extractInvoiceFieldsFromText("Total: 1,,,000.50 USDC").amountStr).toBeUndefined();
+    expect(extractInvoiceFieldsFromText("999999999999999999999999999999 USDC").amountStr).toBeUndefined();
+    expect(isValidUtcIsoDate("2026-02-30")).toBe(false);
+    expect(isValidUtcIsoDate("2026-12-31")).toBe(true);
+
+    const cleanBills = sanitizeApBills([{
+      id: "b1", invoiceNumber: "INV-1", vendorName: "V",
+      vendorAddress: "GBW7D27VB4KJ5QD52E5KY2ATAUQKXN47RVNDZMFWDP7YZECRXHH5QTYN",
+      glCode: "6100", laneId: 101, assetCode: "XLM", amountStr: "10", dueDateIso: "2026-02-30", memo: "", createdAtIso: "2026-01-01",
+    }]);
+    expect(cleanBills[0].dueDateIso).toBe("2026-12-31");
+  });
+
+  it("blocks cross-network AR invoice tokens & bad exportedAtIso in .vellum.json bundles ([RT11-LOW-2])", async () => {
+    const vid = defaultSavedVaults()[0].vaultId;
+    const mainnetToken = encodeInvoiceToken({
+      id: "INV-MN-1", companyName: "Mainnet Co", customerName: "Client", category: "Cloud",
+      vaultId: vid, laneId: 101, muxedAddress: makeMockVaultState().lanes[0].muxedAddress,
+      assetCode: "XLM", amountStr: "10", dueDateIso: "2026-12-31",
+      memo: "Cross net test", network: "mainnet",
+    });
+    const { parseWorkspaceBundleStrict } = await import("./workspaceBundle");
+    const raw = JSON.stringify({
+      schema: "vellum.workspace.v1", exportedAtIso: "NOT_A_DATE", network: "testnet",
+      vaults: [], vendorProfiles: {}, budgetsByVault: {}, apBillsByVault: {},
+      arInvoiceTokensByVault: { [vid]: [mainnetToken] }, recurringByVault: {},
+      rwaPrefs: { operatingBufferDays: 30, targetAsset: "BENJI", referenceApyPct: 4.25 },
+      integritySha256Hex: "a".repeat(64),
+    });
+    const res = parseWorkspaceBundleStrict(raw);
+    expect(res.payload.arInvoiceTokensByVault[vid]).toBeUndefined();
+    expect(Number.isFinite(Date.parse(res.payload.exportedAtIso))).toBe(true);
   });
 });

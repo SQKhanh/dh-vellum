@@ -1,3 +1,4 @@
+import { isValidUtcIsoDate } from "./invoiceParser";
 import type { BatchDraftRow } from "./policyMath";
 import { spotOracleMicro, stroopsToUsdCentsCeil, tokensToStroops } from "./policyMath";
 import type { AssetCode, VaultState } from "./types";
@@ -65,8 +66,9 @@ export const toGlCode = (raw: unknown): GlAccountCode =>
   typeof raw === "string" && VALID_GL.has(raw as GlAccountCode) ? (raw as GlAccountCode) : "6200";
 
 export function isApBillDueUrgent(bill: ApBillItem, nowMs = Date.now()): "overdue" | "due_soon" | null {
-  if (bill.status === "Settled" || !ISO_RX.test(bill.dueDateIso.trim())) return null;
-  const dueMs = Date.parse(`${bill.dueDateIso.trim()}T23:59:59Z`);
+  const dueStr = bill.dueDateIso.trim();
+  if (bill.status === "Settled" || !ISO_RX.test(dueStr) || !isValidUtcIsoDate(dueStr)) return null;
+  const dueMs = Date.parse(`${dueStr}T23:59:59Z`);
   if (!Number.isFinite(dueMs)) return null;
   if (dueMs < nowMs) return "overdue";
   return dueMs - nowMs <= 48 * 3_600_000 ? "due_soon" : null;
@@ -80,6 +82,7 @@ export function sanitizeApBills(raw: unknown): ApBillItem[] {
     const r = item as Record<string, unknown>;
     if (typeof r.id !== "string" || typeof r.vendorAddress !== "string" || !G_RX.test(r.vendorAddress)) continue;
     if (typeof r.amountStr !== "string" || tokensToStroops(r.amountStr) <= 0n) continue;
+    const rawDue = typeof r.dueDateIso === "string" ? r.dueDateIso.trim() : "";
     out.push({
       id: r.id.slice(0, 48),
       invoiceNumber: typeof r.invoiceNumber === "string" ? r.invoiceNumber.slice(0, 40) : "BILL-001",
@@ -89,7 +92,7 @@ export function sanitizeApBills(raw: unknown): ApBillItem[] {
       laneId: typeof r.laneId === "number" && Number.isInteger(r.laneId) ? r.laneId : 101,
       assetCode: r.assetCode === "USDC" ? "USDC" : "XLM",
       amountStr: r.amountStr,
-      dueDateIso: typeof r.dueDateIso === "string" && ISO_RX.test(r.dueDateIso.trim()) ? r.dueDateIso.trim() : "2026-12-31",
+      dueDateIso: ISO_RX.test(rawDue) && isValidUtcIsoDate(rawDue) ? rawDue : "2026-12-31",
       memo: typeof r.memo === "string" ? r.memo.slice(0, 96) : "",
       attachmentSha256: typeof r.attachmentSha256 === "string" && SHA_RX.test(r.attachmentSha256) ? r.attachmentSha256 : undefined,
       status: r.status === "Staged" || r.status === "Settled" ? r.status : "Draft",

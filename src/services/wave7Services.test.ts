@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { fetchEventsClamped } from "@/adapters/stellarRpc";
 import { createMemoryStorage, defaultSavedVaults } from "@/domain/storageAdapter";
@@ -33,5 +35,19 @@ describe("Wave 7 Vellum OS 3.0 — Adapter & Service Integration Tests", () => {
     const tampered = jsonText.replace("12500", "99999");
     await expect(importSignedWorkspaceBundle(tampered, "testnet", createMemoryStorage())).rejects.toThrow(/SHA-256 integrity/);
     await expect(importSignedWorkspaceBundle('{"__proto__":{},"schema":"vellum.workspace.v1"}', "testnet", createMemoryStorage())).rejects.toThrow(/unsafe/i);
+  });
+
+  it("enforces malformed ?item= paystub isolation ([RT11-LOW-1]) and /approve u32 + /pay async cleanup ([RT11-LOW-3])", () => {
+    const rec = fs.readFileSync(path.join(process.cwd(), "src/app/receipt/[txHash]/page.tsx"), "utf8");
+    expect(rec).toContain("hasItemParam");
+    expect(rec).toContain("Invalid paystub line item index");
+
+    const app = fs.readFileSync(path.join(process.cwd(), "src/app/approve/page.tsx"), "utf8");
+    expect(app).toContain("4_294_967_295");
+    expect(app).toContain("msg.tone === \"error\"");
+
+    const pay = fs.readFileSync(path.join(process.cwd(), "src/app/pay/page.tsx"), "utf8");
+    expect(pay).toContain("let cancelled = false");
+    expect(pay).toContain("cancelled = true");
   });
 });

@@ -74,6 +74,7 @@ export function CloseAndReconcileCard({
   const handleImportBundle = async (f: File | undefined) => {
     if (!f) return;
     try {
+      if (f.size <= 0 || f.size > 2 * 1024 * 1024) throw new Error("Workspace bundle must be between 1 byte and 2 MB.");
       const text = await f.text();
       const res = await importSignedWorkspaceBundle(text, network);
       onToast(`Imported .vellum.json (${res.vendorCount} vendors, ${res.billCount} bills, ${res.budgetVaultCount} budget map(s), SHA-256 OK)`, "ok");

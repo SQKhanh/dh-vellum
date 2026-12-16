@@ -20,15 +20,15 @@ function ApprovePortalInner() {
   const vaultId = sp.get("vault")?.trim() ?? "";
   const idRaw = sp.get("id")?.trim() ?? "";
   const network: NetworkId = sp.get("net") === "mainnet" ? "mainnet" : "testnet";
-  const disbId = /^\d+$/.test(idRaw) ? Number(idRaw) : -1;
-  const validParams = /^C[A-Z2-7]{55}$/.test(vaultId) && disbId >= 0;
+  const disbId = /^\d{1,10}$/.test(idRaw) ? Number(idRaw) : -1;
+  const validParams = /^C[A-Z2-7]{55}$/.test(vaultId) && Number.isSafeInteger(disbId) && disbId >= 0 && disbId <= 4_294_967_295;
 
   const [vault, setVault] = useState<VaultState | null>(null);
   const [signers, setSigners] = useState<SandboxSignerSet | null>(null);
   const [freighterAddr, setFreighterAddr] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [msg, setMsg] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ text: string; tone: "ok" | "error" } | null>(null);
   const [txHash, setTxHash] = useState<string | null>(null);
 
   const loadLive = useCallback(async () => {
@@ -60,10 +60,10 @@ function ApprovePortalInner() {
     try {
       const res = await fn();
       setTxHash(res.hash);
-      setMsg(`${okMsg} (TX ${res.hash.slice(0, 10)}...)`);
+      setMsg({ text: `${okMsg} (TX ${res.hash.slice(0, 10)}...)`, tone: "ok" });
       await loadLive();
     } catch (e) {
-      setMsg(e instanceof Error ? e.message : "Action failed");
+      setMsg({ text: e instanceof Error ? e.message : "Action failed", tone: "error" });
     } finally {
       setBusy(null);
     }
@@ -162,7 +162,7 @@ function ApprovePortalInner() {
           {network === "testnet" && (disb.status === "Pending" || disb.status === "Approved") && (
             <div className="flex flex-wrap items-center gap-2 pt-1">
               {!freighterAddr && (
-                <button type="button" onClick={() => void connectFreighterWallet().then(setFreighterAddr).catch((e) => setMsg(e instanceof Error ? e.message : "Freighter unavailable"))} className="btn-secondary inline-flex min-h-[44px] items-center px-3 font-medium">
+                <button type="button" onClick={() => void connectFreighterWallet().then(setFreighterAddr).catch((e) => setMsg({ text: e instanceof Error ? e.message : "Freighter unavailable", tone: "error" }))} className="btn-secondary inline-flex min-h-[44px] items-center px-3 font-medium">
                   Connect Freighter Cosigner
                 </button>
               )}
@@ -180,8 +180,11 @@ function ApprovePortalInner() {
           )}
 
           {msg && (
-            <div role="status" className="subtle-panel p-3 flex flex-wrap items-center justify-between gap-2" style={{ color: "var(--accent-ok)" }}>
-              <span className="inline-flex items-center gap-1.5"><CheckCircle2 className="h-4 w-4 shrink-0" />{msg}</span>
+            <div role="status" className="subtle-panel p-3 flex flex-wrap items-center justify-between gap-2" style={{ color: msg.tone === "error" ? "var(--accent-danger)" : "var(--accent-ok)" }}>
+              <span className="inline-flex items-center gap-1.5">
+                {msg.tone === "error" ? <AlertTriangle className="h-4 w-4 shrink-0" /> : <CheckCircle2 className="h-4 w-4 shrink-0" />}
+                {msg.text}
+              </span>
               {txHash && <a href={explorerTxUrl(txHash, network)} target="_blank" rel="noreferrer" className="inline-flex min-h-[44px] items-center gap-1 underline">Verify TX<ExternalLink className="h-3 w-3" /></a>}
             </div>
           )}

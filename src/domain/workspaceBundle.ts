@@ -116,7 +116,11 @@ export function parseWorkspaceBundleStrict(rawText: string): {
   if (b.arInvoiceTokensByVault && typeof b.arInvoiceTokensByVault === "object" && !Array.isArray(b.arInvoiceTokensByVault)) {
     for (const [vid, list] of Object.entries(b.arInvoiceTokensByVault)) {
       if (!CONTRACT_RX.test(vid) || !Array.isArray(list)) continue;
-      const valid = list.filter((t): t is string => typeof t === "string" && decodeInvoiceToken(t).ok).slice(0, 50);
+      const valid = list.filter((t): t is string => {
+        if (typeof t !== "string") return false;
+        const dec = decodeInvoiceToken(t);
+        return dec.ok && dec.invoice.network === network;
+      }).slice(0, 50);
       if (valid.length > 0) arInvoiceTokensByVault[vid] = valid;
     }
   }
@@ -139,7 +143,8 @@ export function parseWorkspaceBundleStrict(rawText: string): {
   return {
     payload: {
       schema: "vellum.workspace.v1",
-      exportedAtIso: typeof b.exportedAtIso === "string" ? b.exportedAtIso : new Date().toISOString(),
+      exportedAtIso: typeof b.exportedAtIso === "string" && b.exportedAtIso.length <= 40 && Number.isFinite(Date.parse(b.exportedAtIso))
+        ? b.exportedAtIso : new Date().toISOString(),
       network,
       vaults,
       vendorProfiles: Object.fromEntries(Object.entries(vendorProfiles)),

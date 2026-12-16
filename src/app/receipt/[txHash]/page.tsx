@@ -16,7 +16,10 @@ function ReceiptInner() {
   const txHash = String(params?.txHash ?? "").trim();
   const network: NetworkId = searchParams.get("net") === "mainnet" ? "mainnet" : "testnet";
   const rawItem = searchParams.get("item");
-  const itemIdx = rawItem !== null && /^\d+$/.test(rawItem.trim()) ? Number(rawItem.trim()) : null;
+  const hasItemParam = rawItem !== null;
+  const trimmedItem = rawItem?.trim() ?? "";
+  const parsedIdx = /^\d{1,5}$/.test(trimmedItem) ? Number(trimmedItem) : null;
+  const itemIdx = parsedIdx !== null && Number.isSafeInteger(parsedIdx) && parsedIdx >= 0 ? parsedIdx : null;
   const [receipt, setReceipt] = useState<CryptographicReceiptView | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -35,7 +38,7 @@ function ReceiptInner() {
             <Shield className="h-5 w-5" />
           </div>
           <div className="min-w-0">
-            <h1 className="text-2xl font-bold tracking-tight">{itemIdx !== null ? `Private Paystub Receipt (#${itemIdx})` : "Cryptographic Payment Receipt"}</h1>
+            <h1 className="text-2xl font-bold tracking-tight">{hasItemParam ? `Private Paystub Receipt${itemIdx !== null ? ` (#${itemIdx})` : ""}` : "Cryptographic Payment Receipt"}</h1>
             <p className="text-xs" style={{ color: "var(--ink-secondary)" }}>Live Stellar {network.toUpperCase()} Horizon Proof-of-Settlement</p>
           </div>
         </div>
@@ -86,7 +89,14 @@ function ReceiptInner() {
             </div>
           </div>
 
-          {itemIdx !== null ? (() => {
+          {hasItemParam ? (() => {
+            if (itemIdx === null) {
+              return (
+                <div className="subtle-panel p-4" style={{ color: "var(--accent-danger)" }}>
+                  Invalid paystub line item index. Provide a non-negative integer index.
+                </div>
+              );
+            }
             const stub = receipt.transferItems[itemIdx];
             return !stub ? (
               <div className="subtle-panel p-4" style={{ color: "var(--accent-danger)" }}>
