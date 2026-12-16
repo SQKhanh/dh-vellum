@@ -39,7 +39,7 @@ export function registerVerifiedVault(vaultId: string): void {
   }
 }
 
-async function isFactoryVault(contractId: string): Promise<boolean> {
+export async function isFactoryVault(contractId: string): Promise<boolean> {
   if (contractId === deployment.showcaseVaultId || verifiedVaults.has(contractId)) {
     return true;
   }

@@ -1,8 +1,13 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { formatUsdCents, stroopsToUsdCentsCeil } from "@/domain/policyMath";
-import { computeTreasuryAnalytics } from "@/domain/treasuryAnalytics";
+import {
+  VENDOR_TAGS_EVENT,
+  computeTreasuryAnalytics,
+  loadVendorTagsFromStorage,
+  type VendorTag,
+} from "@/domain/treasuryAnalytics";
 import type { VaultState } from "@/domain/types";
 
 type ChartView = "cashflow" | "asset_mix";
@@ -10,7 +15,20 @@ type ChartView = "cashflow" | "asset_mix";
 export function TreasuryAnalyticsPanel({ vault }: { vault: VaultState }) {
   const [view, setView] = useState<ChartView>("cashflow");
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  const analytics = useMemo(() => computeTreasuryAnalytics(vault), [vault]);
+  const [customTags, setCustomTags] = useState<Record<string, VendorTag>>({});
+
+  useEffect(() => {
+    const sync = () => setCustomTags(loadVendorTagsFromStorage());
+    sync();
+    window.addEventListener(VENDOR_TAGS_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(VENDOR_TAGS_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
+
+  const analytics = useMemo(() => computeTreasuryAnalytics(vault, customTags), [vault, customTags]);
 
   const xlmPriceMicro = BigInt(Math.max(vault.xlmOracle.conservativeMicro, 0));
   const usdcPriceMicro = BigInt(Math.max(vault.usdcOracle.conservativeMicro, 0));
@@ -133,31 +151,9 @@ export function TreasuryAnalyticsPanel({ vault }: { vault: VaultState }) {
                         onMouseLeave={() => setHoverIdx(null)}
                         style={{ cursor: "pointer" }}
                       >
-                        <rect
-                          x={xCenter - barW - 2}
-                          y={150 - (b.inflowUsdCents > 0 ? inH : 0)}
-                          width={barW}
-                          height={b.inflowUsdCents > 0 ? inH : 0}
-                          rx={2}
-                          fill="var(--state-ok)"
-                        />
-                        <rect
-                          x={xCenter + 2}
-                          y={150 - (b.outflowUsdCents > 0 ? outH : 0)}
-                          width={barW}
-                          height={b.outflowUsdCents > 0 ? outH : 0}
-                          rx={2}
-                          fill="var(--accent)"
-                        />
-                        <text
-                          x={xCenter}
-                          y={170}
-                          textAnchor="middle"
-                          fontSize="11"
-                          fill="var(--ink-muted)"
-                        >
-                          {`#${String(b.ledger).slice(-4)}`}
-                        </text>
+                        <rect x={xCenter - barW - 2} y={150 - (b.inflowUsdCents > 0 ? inH : 0)} width={barW} height={b.inflowUsdCents > 0 ? inH : 0} rx={2} fill="var(--state-ok)" />
+                        <rect x={xCenter + 2} y={150 - (b.outflowUsdCents > 0 ? outH : 0)} width={barW} height={b.outflowUsdCents > 0 ? outH : 0} rx={2} fill="var(--accent)" />
+                        <text x={xCenter} y={170} textAnchor="middle" fontSize="11" fill="var(--ink-muted)">{`#${String(b.ledger).slice(-4)}`}</text>
                       </g>
                     );
                   })}
@@ -259,14 +255,7 @@ export function TreasuryAnalyticsPanel({ vault }: { vault: VaultState }) {
             <rect x="0" y="9" width="320" height="10" rx="2" fill="var(--bg-hover)" />
             <rect x="64" y="9" width="192" height="10" rx="2" fill={usdcPaused ? "var(--state-danger-bg)" : "var(--accent-tint)"} />
             {!usdcPaused && (
-              <rect
-                x={Math.max(4, Math.min(312, Math.round(pegRatio * 320) - 2))}
-                y="4"
-                width="4"
-                height="20"
-                rx="1"
-                fill="var(--accent)"
-              />
+              <rect x={Math.max(4, Math.min(312, Math.round(pegRatio * 320) - 2))} y="4" width="4" height="20" rx="1" fill="var(--accent)" />
             )}
           </svg>
           <div className="flex justify-between gap-2 num-tabular" style={{ color: "var(--ink-secondary)" }}>

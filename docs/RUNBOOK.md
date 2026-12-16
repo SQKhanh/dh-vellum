@@ -59,15 +59,16 @@ npm install; npm run dev
 ## 5. Headless CLI & Offline Recovery Verification
 
 ```powershell
-# Inspect Lane #103 policy and generate HTTP 402 / x402 settlement header (read-only dry-run):
+# Inspect Lane #103 policy and probe live HTTP 402 payment gateway (read-only dry-run):
 npm run agent:pay -- --dry-run
+npm run agent:pay -- --dry-run --x402-url http://localhost:3003/api/x402/compute
 
-# Broadcast a live fast transfer from Lane #103 (AI Compute):
-npm run agent:pay -- --vault <VAULT_ID> --lane 103 --asset USDC --to <VENDOR_G> --amount 1.50 --secret <DELEGATE_S>
+# Broadcast a live fast transfer from Lane #103 (AI Compute) & redeem /api/x402/compute receipt:
+npm run agent:pay -- --vault <VAULT_ID> --lane 103 --asset XLM --to <VENDOR_G> --amount 2.0 --secret <DELEGATE_S> --x402-url http://localhost:3003/api/x402/compute
 
-# Verify an exported Offline ML-DSA-65 Recovery Kit bundle with ZERO network calls:
-npm run verify:recovery -- --self-test
-npm run verify:recovery -- --bundle path/to/vellum-recovery-bundle.json
+# Verify Offline ML-DSA-65 Recovery Kit & build offline emergency Soroban govern XDR (0-network):
+npm run verify:recovery -- --self-test --build-emergency-xdr --action GlobalFreeze
+npm run verify:recovery -- --bundle path/to/vellum-recovery-bundle.json --build-emergency-xdr --action UnfreezeLane --lane 101
 ```
 
 ---
@@ -77,8 +78,10 @@ npm run verify:recovery -- --bundle path/to/vellum-recovery-bundle.json
 ```powershell
 npx tsc --noEmit     # Strict TypeScript check
 npm run check:arch   # ESLint <= 300 LOC, dependency-cruiser DAG + 0 cycles, Rust <= 300 LOC
-npm test             # 176 TypeScript Vitest tests across domain, codecs, analytics, health & services
-npm run build        # Next.js production build (0 errors, 0 ESLint warnings)
+npm test             # 188 TypeScript Vitest tests across domain, codecs, analytics, x402, health & services
+npm run test:e2e     # Official Dual-Mode (dev + prod) Playwright verification + Live Testnet E2E
+npm run build        # Next.js 16.5.2 production build (0 errors, 0 ESLint warnings)
+npm audit --omit=dev # Production dependency security check (0 vulnerabilities)
 # Read-only health check: GET http://localhost:3003/api/health -> 200 OK (Cache-Control: no-store)
 ```
 

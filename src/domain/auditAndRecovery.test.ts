@@ -4,6 +4,7 @@ import {
   buildAuditPackJson,
   canonicalInvoiceString,
 } from "./auditExport";
+import { buildErpAccountingCsv } from "./erpExport";
 import { explorerContractUrl, explorerTxUrl } from "./links";
 import { buildRecoveryPayloadObject, canonicalRecoveryPayload } from "./recoveryKit";
 import { makeMockLane, makeMockVaultState } from "./testFixtures";
@@ -134,5 +135,55 @@ describe("explorer links and recoveryKit payload", () => {
       sandboxTestnetPqSecretHex: "99".repeat(32),
     });
     expect(sb.sandboxTestnetPqSecretHex).toBe("99".repeat(32));
+  });
+});
+
+describe("buildErpAccountingCsv double-entry journal ([MINOR-7])", () => {
+  it("emits balanced DebitUsd = CreditUsd double-entry pairs and escapes formula payloads", () => {
+    const vault = makeMockVaultState({
+      lanes: [
+        makeMockLane({
+          laneId: 101,
+          label: "=HYPERLINK(\"bad\")",
+          xlmBalanceStroops: "100000000",
+          usdcBalanceStroops: "25000000",
+        }),
+      ],
+      proposals: [
+        {
+          id: 0,
+          laneId: 101,
+          assetCode: "XLM",
+          assetAddress: "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+          to: "=CMD()",
+          amountStroops: "50000000",
+          proposer: "GDQR2CIUGCA7G3VLO3B67ZILC5WWX6JKMUGLTQ3HLFAKI3RTUMTQQKFB",
+          metadataHashHex: "ab".repeat(32),
+          usdCentsAtProposal: 600,
+          createdTs: 1_700_000_000,
+          executableAfterTs: 1_700_000_045,
+          expiresAtTs: 1_700_010_000,
+          status: "Executed",
+          approvalWeight: 2,
+          pqApproved: false,
+          approvalKind: "WebAuthn P-256",
+        },
+      ],
+    });
+    const csv = buildErpAccountingCsv(vault);
+    const lines = csv.trim().split("\n");
+    expect(lines[0]).toContain("DebitUsd,CreditUsd");
+    expect(lines.length).toBeGreaterThan(2);
+    expect(csv).toContain(`"'=CMD()"`);
+
+    let debitCents = 0;
+    let creditCents = 0;
+    for (const line of lines.slice(1)) {
+      const cells = line.split(",").map((c) => c.replace(/^"|"$/g, ""));
+      debitCents += Math.round(Number(cells[7]) * 100);
+      creditCents += Math.round(Number(cells[8]) * 100);
+    }
+    expect(debitCents).toBeGreaterThan(0);
+    expect(debitCents).toBe(creditCents);
   });
 });

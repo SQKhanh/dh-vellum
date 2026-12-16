@@ -57,6 +57,25 @@ function estimateUsdCents(
   return price > 0n ? stroopsToUsdCentsCeil(raw, price) : 0;
 }
 
+export const VENDOR_TAGS_STORAGE_KEY = "vellum:vendor-tags:v1";
+export const VENDOR_TAGS_EVENT = "vellum:vendor-tags-changed";
+
+export function loadVendorTagsFromStorage(): Record<string, VendorTag> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(VENDOR_TAGS_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, VendorTag>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveVendorTagsToStorage(next: Record<string, VendorTag>): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(VENDOR_TAGS_STORAGE_KEY, JSON.stringify(next));
+  window.dispatchEvent(new Event(VENDOR_TAGS_EVENT));
+}
+
 export function computeTreasuryAnalytics(
   vault: VaultState,
   customTags: Record<string, VendorTag> = {},
@@ -77,11 +96,11 @@ export function computeTreasuryAnalytics(
     totalTreasuryCents > 0 ? Math.round((xlmUsdCents / totalTreasuryCents) * 100) : 0;
   const usdcSharePct = totalTreasuryCents > 0 ? 100 - xlmSharePct : 0;
 
-  // Group live events sequentially (chronological oldest -> newest) into up to 8 visible ledger buckets
+  // Group live events by ledger so multiple payouts in the same ledger coalesce cleanly into 1 bar.
   const chronoEvents = [...vault.recentEvents].sort((a, b) => a.ledger - b.ledger);
   let totalInflowUsdCents = 0;
   let totalOutflowUsdCents = 0;
-  const rawSeries: CashflowBucket[] = [];
+  const bucketMap = new Map<number, CashflowBucket>();
 
   for (const ev of chronoEvents) {
     const usd =
@@ -102,17 +121,26 @@ export function computeTreasuryAnalytics(
       totalOutflowUsdCents += usd;
     }
     if (inflow > 0 || outflow > 0) {
-      rawSeries.push({
-        label: `L#${ev.ledger}`,
-        ledger: ev.ledger,
-        inflowUsdCents: inflow,
-        outflowUsdCents: outflow,
-        netUsdCents: inflow - outflow,
-      });
+      const existing = bucketMap.get(ev.ledger);
+      if (existing) {
+        existing.inflowUsdCents += inflow;
+        existing.outflowUsdCents += outflow;
+        existing.netUsdCents = existing.inflowUsdCents - existing.outflowUsdCents;
+      } else {
+        bucketMap.set(ev.ledger, {
+          label: `L#${ev.ledger}`,
+          ledger: ev.ledger,
+          inflowUsdCents: inflow,
+          outflowUsdCents: outflow,
+          netUsdCents: inflow - outflow,
+        });
+      }
     }
   }
 
-  const cashflowSeries = rawSeries.slice(-10);
+  const cashflowSeries = Array.from(bucketMap.values())
+    .sort((a, b) => a.ledger - b.ledger)
+    .slice(-10);
   const dailyBurnUsdCents = vault.lanes.reduce((acc, l) => acc + l.dailySpentUsdCents, 0);
   const runwayDays =
     dailyBurnUsdCents > 0 ? Math.floor(totalTreasuryCents / dailyBurnUsdCents) : null;

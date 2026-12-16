@@ -1,12 +1,17 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { formatUsdCents } from "@/domain/policyMath";
-import { computeTreasuryAnalytics, type VendorTag } from "@/domain/treasuryAnalytics";
+import {
+  VENDOR_TAGS_EVENT,
+  computeTreasuryAnalytics,
+  loadVendorTagsFromStorage,
+  saveVendorTagsToStorage,
+  type VendorTag,
+} from "@/domain/treasuryAnalytics";
 import type { VaultState, VendorCategory } from "@/domain/types";
 import { AddressLink, StatusLabel } from "./shared/StatusHelpers";
 
-const STORAGE_KEY = "vellum:vendor-tags:v1";
 const CATEGORIES: Array<VendorCategory | "ALL"> = [
   "ALL",
   "AI API",
@@ -16,23 +21,24 @@ const CATEGORIES: Array<VendorCategory | "ALL"> = [
   "Treasury",
 ];
 
-function loadVendorTags(): Record<string, VendorTag> {
-  if (typeof window === "undefined") return {};
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as Record<string, VendorTag>) : {};
-  } catch {
-    return {};
-  }
-}
-
 export function VendorDirectoryCard({ vault }: { vault: VaultState }) {
-  const [tags, setTags] = useState<Record<string, VendorTag>>(() => loadVendorTags());
+  const [tags, setTags] = useState<Record<string, VendorTag>>({});
   const [query, setQuery] = useState("");
   const [catFilter, setCatFilter] = useState<VendorCategory | "ALL">("ALL");
   const [editingAddr, setEditingAddr] = useState<string | null>(null);
   const [draftName, setDraftName] = useState("");
   const [draftCat, setDraftCat] = useState<VendorCategory>("AI API");
+
+  useEffect(() => {
+    const sync = () => setTags(loadVendorTagsFromStorage());
+    sync();
+    window.addEventListener(VENDOR_TAGS_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(VENDOR_TAGS_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
 
   const analytics = useMemo(() => computeTreasuryAnalytics(vault, tags), [vault, tags]);
 
@@ -55,9 +61,7 @@ export function VendorDirectoryCard({ vault }: { vault: VaultState }) {
       [addr]: { name: draftName.trim() || "Verified Partner", category: draftCat },
     };
     setTags(next);
-    if (typeof window !== "undefined") {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    }
+    saveVendorTagsToStorage(next);
     setEditingAddr(null);
   };
 
@@ -108,7 +112,7 @@ export function VendorDirectoryCard({ vault }: { vault: VaultState }) {
                   setDraftName(v.label);
                   setDraftCat(v.category);
                 }}
-                className="btn-secondary min-h-[44px] px-2.5 text-xs sm:min-h-[32px]"
+                className="btn-secondary min-h-[44px] min-w-[44px] px-3 text-xs sm:min-h-[32px] sm:min-w-0"
               >
                 {editingAddr === v.address ? "Close" : "Tag"}
               </button>

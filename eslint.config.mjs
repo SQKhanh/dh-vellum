@@ -10,7 +10,7 @@ export default [
       "@next/next": nextPlugin,
     },
     rules: {
-      ...nextPlugin.flatConfig.coreWebVitals.rules,
+      ...nextPlugin.configs["core-web-vitals"].rules,
     },
   },
   {
@@ -28,6 +28,6 @@ export default [
     },
   },
   {
-    ignores: [".next/**", "node_modules/**", "contracts/**"],
+    ignores: [".next/**", "node_modules/**", "contracts/**", "scripts/**"],
   },
 ];

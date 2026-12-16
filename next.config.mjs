@@ -2,6 +2,10 @@
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  agentRules: false,
+  experimental: {
+    agentUpgrade: false,
+  },
   outputFileTracingRoot: process.cwd(),
   async headers() {
     return [

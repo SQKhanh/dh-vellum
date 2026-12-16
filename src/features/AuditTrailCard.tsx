@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { buildAuditPackCsv, buildAuditPackJson } from "@/domain/auditExport";
+import { buildErpAccountingCsv } from "@/domain/erpExport";
 import { explorerTxUrl } from "@/domain/links";
 import { formatTokens, shortenAddr } from "@/domain/policyMath";
 import { filterLedgerEvents } from "@/domain/treasuryAnalytics";
@@ -75,6 +76,19 @@ export function AuditTrailCard({ vault }: { vault: VaultState }) {
               className="btn-secondary min-h-[44px] px-4 text-xs font-medium"
             >
               Export Audit JSON
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                triggerDownload(
+                  `vellum-erp-journal-${vault.vaultId.slice(0, 8)}.csv`,
+                  buildErpAccountingCsv(vault),
+                  "text/csv;charset=utf-8",
+                )
+              }
+              className="btn-secondary min-h-[44px] px-4 text-xs font-medium"
+            >
+              Export ERP Journal CSV
             </button>
           </div>
         </div>

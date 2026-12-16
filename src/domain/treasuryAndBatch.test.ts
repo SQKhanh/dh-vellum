@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evaluateBatchPreFlight, parseBatchCsvRows } from "./batchMath";
+import { buildDefaultBatchRows, evaluateBatchPreFlight, parseBatchCsvRows } from "./batchMath";
 import { makeMockLane, makeMockVaultState } from "./testFixtures";
 import { computeTreasuryAnalytics, filterLedgerEvents } from "./treasuryAnalytics";
 
@@ -249,5 +249,28 @@ describe("treasuryAnalytics and filterLedgerEvents", () => {
     expect(filterLedgerEvents(evs, { query: "GPU", laneId: 101, asset: "USDC", kind: "Policy Transfer" })).toHaveLength(1);
     expect(filterLedgerEvents(evs, { query: "", laneId: 102, asset: "ALL", kind: "ALL" })).toHaveLength(0);
     expect(filterLedgerEvents(evs, { query: "", laneId: null, asset: "XLM", kind: "Batch Settled" })).toHaveLength(1);
+  });
+
+  it("coalesces multiple same-ledger cashflow events into one unique bucket ([MINOR-2])", () => {
+    const v = makeMockVaultState({
+      recentEvents: [
+        { id: "a", ledger: 4905, txHash: "aa", kind: "Muxed Deposit", laneId: 101, muxedAddress: null, assetCode: "XLM", amountStroops: "1000000000", detail: "Dep 1" },
+        { id: "b", ledger: 4905, txHash: "bb", kind: "Policy Transfer", laneId: 101, muxedAddress: null, assetCode: "USDC", amountStroops: "50000000", detail: "Pay 1" },
+        { id: "c", ledger: 4905, txHash: "cc", kind: "Muxed Deposit", laneId: 102, muxedAddress: null, assetCode: "USDC", amountStroops: "20000000", detail: "Dep 2" },
+        { id: "d", ledger: 4910, txHash: "dd", kind: "Batch Settled", laneId: null, muxedAddress: null, assetCode: "XLM", amountStroops: null, usdCents: 350, detail: "Batch" },
+      ],
+    });
+    const res = computeTreasuryAnalytics(v);
+    const l4905 = res.cashflowSeries.filter((b) => b.ledger === 4905);
+    expect(l4905).toHaveLength(1);
+    expect(l4905[0].inflowUsdCents).toBe(1400);
+    expect(l4905[0].outflowUsdCents).toBe(500);
+    expect(res.cashflowSeries.map((b) => b.ledger)).toEqual([4905, 4910]);
+  });
+
+  it("builds 2 default batch draft rows matching vault lanes", () => {
+    const rows = buildDefaultBatchRows(makeMockVaultState());
+    expect(rows.length).toBeGreaterThanOrEqual(2);
+    expect(rows[0].laneId).toBe(101);
   });
 });

@@ -1,38 +1,21 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState, type Dispatch, type SetStateAction } from "react";
 import {
-  evaluateBatchPreFlight,
+  buildDefaultBatchRows,
   parseBatchCsvRows,
   type BatchDraftRow,
+  type BatchPreFlightResult,
 } from "@/domain/batchMath";
-import { formatUsdCents } from "@/domain/policyMath";
 import type { AssetCode, VaultState } from "@/domain/types";
 import type { SandboxSignerSet } from "@/services/txBuilder";
 import { submitCreateBatchProposal } from "@/services/txBuilderV4";
-import { StatusLabel } from "./shared/StatusHelpers";
-
-function defaultRowsForVault(vault: VaultState): BatchDraftRow[] {
-  const l1 = vault.lanes[0];
-  const l2 = vault.lanes[1] ?? vault.lanes[0];
-  return [
-    {
-      laneId: l1?.laneId ?? 101,
-      assetCode: "XLM",
-      to: l1?.allowedRecipients[0] ?? "",
-      amountStr: "15",
-    },
-    {
-      laneId: l2?.laneId ?? 102,
-      assetCode: Number(l2?.usdcBalanceStroops ?? "0") > 0 ? "USDC" : "XLM",
-      to: l2?.allowedRecipients[0] ?? l1?.allowedRecipients[0] ?? "",
-      amountStr: Number(l2?.usdcBalanceStroops ?? "0") > 0 ? "2.00" : "20",
-    },
-  ];
-}
 
 export function BatchPayrollCard({
   vault,
+  rows,
+  onChangeRows,
+  preFlight,
   canOperateProposer,
   signers,
   freighterAddr,
@@ -41,6 +24,9 @@ export function BatchPayrollCard({
   onError,
 }: {
   vault: VaultState;
+  rows: BatchDraftRow[];
+  onChangeRows: Dispatch<SetStateAction<BatchDraftRow[]>>;
+  preFlight: BatchPreFlightResult;
   canOperateProposer: boolean;
   signers: SandboxSignerSet | null;
   freighterAddr: string | null;
@@ -48,29 +34,13 @@ export function BatchPayrollCard({
   onTxSuccess: (label: string, hash: string) => Promise<void> | void;
   onError: (msg: string) => void;
 }) {
-  const [rows, setRows] = useState<BatchDraftRow[]>(() => defaultRowsForVault(vault));
   const [csvOpen, setCsvOpen] = useState(false);
   const [csvInput, setCsvInput] = useState("");
   const [memo, setMemo] = useState("Bi-weekly Engineering & Ops Payroll Run");
   const [busy, setBusy] = useState(false);
 
-  const preFlight = useMemo(
-    () =>
-      evaluateBatchPreFlight({
-        rows,
-        lanes: vault.lanes,
-        xlmSac: vault.config.xlmSac,
-        usdcSac: vault.config.usdcSac,
-        xlmPriceMicro: vault.xlmOracle.conservativeMicro,
-        usdcPriceMicro: vault.usdcOracle.conservativeMicro,
-        pqOnlyUsdCents: vault.config.pqOnlyUsdCents,
-        globalFrozen: vault.config.globalFrozen,
-      }),
-    [rows, vault],
-  );
-
   const updateRow = (idx: number, patch: Partial<BatchDraftRow>) => {
-    setRows((prev) => prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
+    onChangeRows((prev) => prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
   };
 
   const handleImportCsv = () => {
@@ -80,7 +50,7 @@ export function BatchPayrollCard({
         onError("CSV must parse into 2 to 10 valid rows (laneId,asset,recipient,amount).");
         return;
       }
-      setRows(parsed);
+      onChangeRows(parsed);
       setCsvOpen(false);
     } catch (e) {
       onError(e instanceof Error ? e.message : "Invalid CSV batch input");
@@ -146,7 +116,7 @@ export function BatchPayrollCard({
             type="button"
             disabled={rows.length >= 10}
             onClick={() =>
-              setRows((prev) => [...prev, defaultRowsForVault(vault)[0]])
+              onChangeRows((prev) => [...prev, buildDefaultBatchRows(vault)[0]])
             }
             className="btn-secondary min-h-[44px] px-3 text-xs disabled:opacity-45"
           >
@@ -233,8 +203,8 @@ export function BatchPayrollCard({
                 {rows.length > 2 && (
                   <button
                     type="button"
-                    onClick={() => setRows((prev) => prev.filter((_, i) => i !== idx))}
-                    className="btn-secondary min-h-[44px] px-2.5 text-xs"
+                    onClick={() => onChangeRows((prev) => prev.filter((_, i) => i !== idx))}
+                    className="btn-secondary min-h-[44px] min-w-[44px] px-2.5 text-xs sm:min-w-0"
                   >
                     Del
                   </button>
@@ -245,28 +215,11 @@ export function BatchPayrollCard({
         })}
       </div>
 
-      <div className="subtle-panel space-y-2 p-3 text-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="font-semibold">
-            Batch Pre-Flight Total: <span className="num-tabular">{formatUsdCents(preFlight.totalUsdCents)}</span>
-          </span>
-          <StatusLabel
-            tone={preFlight.valid ? "ok" : "danger"}
-            text={
-              !preFlight.valid
-                ? "Pre-Flight Blocked"
-                : preFlight.requiresPq
-                  ? "Requires ML-DSA-65 Tier"
-                  : "Passkey / M-of-N Tier Eligible"
-            }
-          />
+      {!preFlight.valid && (
+        <div className="rounded-md p-2.5 text-xs" style={{ backgroundColor: "var(--state-danger-bg)", color: "var(--state-danger)" }}>
+          {preFlight.errors[0]}
         </div>
-        {preFlight.errors.map((err, i) => (
-          <div key={i} style={{ color: "var(--state-danger)" }}>
-            {err}
-          </div>
-        ))}
-      </div>
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <input

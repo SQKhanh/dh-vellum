@@ -2,13 +2,13 @@
 
 **Live Production App:** [https://dh-vellum.vercel.app](https://dh-vellum.vercel.app)  
 **Track:** Stellar Hacks: Full Orbit (Stellar Testnet `protocolVersion: 30`)  
-**Stack:** Rust Soroban (`soroban-sdk 30.0.0`) + TypeScript Next.js 15 (`@stellar/stellar-sdk 17.5.0`)
+**Stack:** Rust Soroban (`soroban-sdk 30.0.0`) + TypeScript Next.js 16 (`@stellar/stellar-sdk 17.5.0`)
 
 ---
 
 ## Executive Summary
 
-**Vellum V4** turns a single audited Soroban smart account (`VellumVault`) into a full-stack corporate treasury operating system supporting **CAP-84 `W...` sub-accounts**, **multi-asset reserves (native XLM + Circle Testnet USDC)**, **Atomic Multi-Lane Batch Payroll (2–10 payouts)**, **Weighted M-of-N Quorum Governance** (**FIPS 204 ML-DSA-65** + **CAP-51 WebAuthn P-256 with `rpIdHash` + `UV`** + **Hardware Cosigners**), **CFO Inter-Lane Liquidity Rebalance**, **Policy-as-Code JSON Diffs**, **Dual-Oracle Circuit Breakers (Reflector + RedStone + Chainlink)**, an **x402 AI Agent CLI / SDK (`npm run agent:pay`)**, and **Offline Post-Quantum Emergency Recovery (`npm run verify:recovery`)**.
+**Vellum** turns a single audited Soroban smart account (`VellumVault`) into a full-stack corporate treasury operating system supporting **CAP-84 `W...` sub-accounts**, **multi-asset reserves (native XLM + Circle Testnet USDC)**, **Atomic Multi-Lane Batch Payroll (2–10 payouts)** with synced Batch Pre-Flight analysis, **Weighted M-of-N Quorum Governance** (**FIPS 204 ML-DSA-65** + **CAP-51 WebAuthn P-256 with `rpIdHash` + `UV`** + **Hardware Cosigners**), **CFO Inter-Lane Liquidity Rebalance**, **Policy-as-Code JSON Diffs**, **Dual-Oracle Circuit Breakers (Reflector + RedStone + Chainlink)**, a live **HTTP `402` AI Agent Gateway (`POST /api/x402/compute` + `npm run agent:pay`)**, **Double-Entry ERP Journal CSV export**, and **Offline Post-Quantum Emergency Recovery (`npm run verify:recovery -- --build-emergency-xdr`)**.
 
 Judges and operators can inspect the live pre-seeded **Reference Showcase Vault** immediately or click **`Launch Isolated Sandbox Vault`** to deploy a private `VellumVault` clone via **`VaultFactory`** with funded XLM and SDEX-swapped Circle Testnet USDC, and sign live transactions across all four roles without browser extension lock-in.
 
@@ -51,11 +51,12 @@ Open **`http://localhost:3003`**.
 ### Headless CLI & Offline Tools
 
 ```powershell
-# Simulate or broadcast x402 / AI Agent fast transfers from Lane #103 (AI Compute)
+# Simulate or settle live x402 compute calls via POST /api/x402/compute from Lane #103 (AI Compute)
 npm run agent:pay -- --dry-run
+npm run agent:pay -- --dry-run --x402-url http://localhost:3003/api/x402/compute
 
-# Verify offline FIPS 204 ML-DSA-65 recovery bundles with 0 network calls
-npm run verify:recovery -- --self-test
+# Verify offline FIPS 204 ML-DSA-65 recovery bundles & build standalone emergency Soroban govern XDR
+npm run verify:recovery -- --self-test --build-emergency-xdr --action GlobalFreeze
 ```
 
 ---
@@ -81,8 +82,8 @@ flowchart LR
    Combines weighted signers (**ML-DSA-65** `w=2`, **CAP-51 WebAuthn / P-256** `w=1`, **Hardware Address Cosigners** `w=1`), verifies WebAuthn `sha256(rpId)` + optional `UV (0x04)` biometric flag, prevents duplicate approvals, and enforces Proposer/Auditor disjointness from Delegates.
 3. **Dual-Oracle Circuit Breaker & 98.3% PQ Footprint Reduction:**  
    Normalizes Reflector (14 dec, s) + RedStone (8 dec, ms / 1000) with Circle USDC depeg defense (`$0.985–$1.015`), and persists only a **32-byte SHA-256 digest** of the 1,952-byte FIPS 204 key.
-4. **Sponsor Relay Firewall & Dynamic Nonce CSP:**  
-   `middleware.ts` enforces per-request cryptographic CSP nonces. `/api/testnet/relay` locks trusted RP IDs, checks `403`/`413`/`429` bounds, verifies vaults via `VaultFactory.is_vault`, and blocks `FeeBump`, WASM upgrades, or sponsor impersonation.
+4. **Sponsor Relay Firewall, Dynamic Nonce CSP & Live x402 Gateway:**  
+   `src/proxy.ts` enforces per-request cryptographic CSP nonces (`'nonce-...' 'strict-dynamic'` in production). `/api/testnet/relay` locks trusted RP IDs, checks `403`/`413`/`429` bounds, verifies vaults via `VaultFactory.is_vault`, and blocks `FeeBump`, WASM upgrades, or sponsor impersonation. `/api/x402/compute` issues HTTP `402` (`X-PAYMENT-402`) challenges and grants receipts after verifying confirmed `delegate_fast_transfer` envelopes on Stellar Testnet.
 
 ---
 
@@ -110,11 +111,13 @@ node scripts/build_contracts.mjs
 cargo test --manifest-path contracts/vellum-vault/Cargo.toml
 cargo test --manifest-path contracts/vault-factory/Cargo.toml
 
-# Frontend Architecture, 176 TypeScript Unit/Integration Tests & Production Build
+# Frontend Architecture, TypeScript Unit/Integration Tests, Dual-Mode E2E & Production Build
 npx tsc --noEmit
 npm run check:arch
 npm test
+npm run test:e2e
 npm run build
+npm audit --omit=dev
 ```
 
 ---

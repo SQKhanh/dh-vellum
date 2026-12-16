@@ -14,8 +14,10 @@ import {
   submitProposeTransfer,
   type SandboxSignerSet,
 } from "@/services/txBuilder";
+import { buildDefaultBatchRows, evaluateBatchPreFlight, type BatchDraftRow } from "@/domain/batchMath";
 import { AgentCliCard } from "./AgentCliCard";
 import { BatchPayrollCard } from "./BatchPayrollCard";
+import { BatchPreFlightCard } from "./BatchPreFlightCard";
 import { BatchQueueSection } from "./BatchQueueSection";
 import { PreFlightCard } from "./PreFlightCard";
 import { ProposalQueueCard } from "./ProposalQueueCard";
@@ -46,8 +48,13 @@ export function TransfersPanel({
   const [memo, setMemo] = useState<string>("Cloud infrastructure settlement");
   const [useFreighter, setUseFreighter] = useState<boolean>(false);
   const [transferMode, setTransferMode] = useState<"single" | "batch">("single");
+  const [batchRows, setBatchRows] = useState<BatchDraftRow[]>(() => buildDefaultBatchRows(vault));
   const [busy, setBusy] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    setBatchRows(buildDefaultBatchRows(vault));
+  }, [vault.vaultId]);
 
   useEffect(() => {
     const id = setInterval(() => setNowMs(Date.now()), 1000);
@@ -79,6 +86,21 @@ export function TransfersPanel({
       globalFrozen: vault.config.globalFrozen,
     });
   }, [selectedLane, amountStroops, laneBalStroops, recipient, priceMicro, vault]);
+
+  const batchPreFlight = useMemo(
+    () =>
+      evaluateBatchPreFlight({
+        rows: batchRows,
+        lanes: vault.lanes,
+        xlmSac: vault.config.xlmSac,
+        usdcSac: vault.config.usdcSac,
+        xlmPriceMicro: vault.xlmOracle.conservativeMicro,
+        usdcPriceMicro: vault.usdcOracle.conservativeMicro,
+        pqOnlyUsdCents: vault.config.pqOnlyUsdCents,
+        globalFrozen: vault.config.globalFrozen,
+      }),
+    [batchRows, vault],
+  );
 
   const canWriteSandbox = Boolean(signers) && !vault.isShowcase;
   const canSignExternal = Boolean(freighterAddr && useFreighter) && !vault.isShowcase;
@@ -157,6 +179,11 @@ export function TransfersPanel({
     }
   };
 
+  const queueProps = {
+    vault, activeRole, signers, freighterAddr, loadedAtMs,
+    nowMs, canWriteSandbox, onTxSuccess, onError,
+  };
+
   return (
     <div className="space-y-6">
       <div className="surface-panel flex flex-wrap items-center justify-between gap-3 p-3.5">
@@ -192,85 +219,48 @@ export function TransfersPanel({
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {transferMode === "batch" ? (
           <BatchPayrollCard
-            vault={vault}
-            canOperateProposer={canOperateProposer}
-            signers={signers}
-            freighterAddr={freighterAddr}
-            useFreighter={useFreighter}
-            onTxSuccess={onTxSuccess}
-            onError={onError}
+            vault={vault} rows={batchRows} onChangeRows={setBatchRows} preFlight={batchPreFlight}
+            canOperateProposer={canOperateProposer} signers={signers} freighterAddr={freighterAddr}
+            useFreighter={useFreighter} onTxSuccess={onTxSuccess} onError={onError}
           />
         ) : (
           <SingleTransferCard
-            vault={vault}
-            selectedLane={selectedLane}
-            laneId={laneId}
+            vault={vault} selectedLane={selectedLane} laneId={laneId}
             onLaneChange={(id) => {
               setLaneId(id);
               const found = vault.lanes.find((l) => l.laneId === id);
               setRecipient(found?.allowedRecipients[0] ?? "");
             }}
-            assetCode={assetCode}
-            onAssetChange={setAssetCode}
-            recipient={recipient}
-            onRecipientChange={setRecipient}
-            amountStr={amountStr}
-            onAmountChange={setAmountStr}
-            invoiceRef={invoiceRef}
-            onInvoiceRefChange={setInvoiceRef}
-            memo={memo}
-            onMemoChange={setMemo}
-            freighterAddr={freighterAddr}
-            useFreighter={useFreighter}
-            onUseFreighterChange={setUseFreighter}
-            activeRole={activeRole}
-            preFlight={preFlight}
-            validDecimal={validDecimal}
-            laneBalStroops={laneBalStroops}
-            amountStroops={amountStroops}
-            canOperateDelegate={canOperateDelegate}
-            canOperateProposer={canOperateProposer}
-            busy={busy}
-            onFastTransfer={() => void handleFastTransfer()}
-            onPropose={() => void handlePropose()}
+            assetCode={assetCode} onAssetChange={setAssetCode}
+            recipient={recipient} onRecipientChange={setRecipient}
+            amountStr={amountStr} onAmountChange={setAmountStr}
+            invoiceRef={invoiceRef} onInvoiceRefChange={setInvoiceRef}
+            memo={memo} onMemoChange={setMemo}
+            freighterAddr={freighterAddr} useFreighter={useFreighter} onUseFreighterChange={setUseFreighter}
+            activeRole={activeRole} preFlight={preFlight} validDecimal={validDecimal}
+            laneBalStroops={laneBalStroops} amountStroops={amountStroops}
+            canOperateDelegate={canOperateDelegate} canOperateProposer={canOperateProposer}
+            busy={busy} onFastTransfer={() => void handleFastTransfer()} onPropose={() => void handlePropose()}
           />
         )}
-        <PreFlightCard preFlight={preFlight} selectedLane={selectedLane} />
+        {transferMode === "batch" ? (
+          <BatchPreFlightCard
+            preFlight={batchPreFlight} rows={batchRows} lanes={vault.lanes}
+            pqOnlyUsdCents={vault.config.pqOnlyUsdCents} globalFrozen={vault.config.globalFrozen}
+          />
+        ) : (
+          <PreFlightCard preFlight={preFlight} selectedLane={selectedLane} />
+        )}
       </div>
 
       <AgentCliCard
-        vaultId={vault.vaultId}
-        laneId={selectedLane?.laneId ?? 103}
-        assetCode={assetCode}
-        assetAddr={assetAddr}
+        vaultId={vault.vaultId} laneId={selectedLane?.laneId ?? 103} assetCode={assetCode}
+        assetAddr={assetAddr} amountDisplay={amountStr || "1.0"} amountStroops={amountStroops}
         recipient={recipient.trim() || vault.lanes[0]?.allowedRecipients[0] || "G..."}
-        amountDisplay={amountStr || "1.0"}
-        amountStroops={amountStroops}
       />
 
-      <BatchQueueSection
-        vault={vault}
-        activeRole={activeRole}
-        signers={signers}
-        freighterAddr={freighterAddr}
-        loadedAtMs={loadedAtMs}
-        nowMs={nowMs}
-        canWriteSandbox={canWriteSandbox}
-        onTxSuccess={onTxSuccess}
-        onError={onError}
-      />
-
-      <ProposalQueueCard
-        vault={vault}
-        activeRole={activeRole}
-        signers={signers}
-        freighterAddr={freighterAddr}
-        loadedAtMs={loadedAtMs}
-        nowMs={nowMs}
-        canWriteSandbox={canWriteSandbox}
-        onTxSuccess={onTxSuccess}
-        onError={onError}
-      />
+      <BatchQueueSection {...queueProps} />
+      <ProposalQueueCard {...queueProps} />
     </div>
   );
 }

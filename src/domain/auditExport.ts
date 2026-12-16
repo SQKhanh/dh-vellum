@@ -21,7 +21,7 @@ export function canonicalInvoiceString(meta: InvoiceMetadata): string {
   });
 }
 
-function escapeCsvCell(raw: string | number | boolean | null): string {
+export function escapeCsvCell(raw: string | number | boolean | null): string {
   const s = raw === null ? "Not Applicable" : String(raw);
   const trimmed = s.replace(/^\s+/, "");
   const dangerous = /^[=+\-@\t\r]/.test(s) || /^[=+\-@]/.test(trimmed);

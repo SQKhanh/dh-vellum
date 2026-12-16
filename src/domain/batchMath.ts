@@ -1,5 +1,24 @@
 import { isValidPositiveDecimal, stroopsToUsdCentsCeil, tokensToStroops } from "./policyMath";
-import type { AssetCode, SubAccountLane } from "./types";
+import type { AssetCode, SubAccountLane, VaultState } from "./types";
+
+export function buildDefaultBatchRows(vault: VaultState): BatchDraftRow[] {
+  const l1 = vault.lanes[0];
+  const l2 = vault.lanes[1] ?? vault.lanes[0];
+  return [
+    {
+      laneId: l1?.laneId ?? 101,
+      assetCode: "XLM",
+      to: l1?.allowedRecipients[0] ?? "",
+      amountStr: "15",
+    },
+    {
+      laneId: l2?.laneId ?? 102,
+      assetCode: Number(l2?.usdcBalanceStroops ?? "0") > 0 ? "USDC" : "XLM",
+      to: l2?.allowedRecipients[0] ?? l1?.allowedRecipients[0] ?? "",
+      amountStr: Number(l2?.usdcBalanceStroops ?? "0") > 0 ? "2.00" : "20",
+    },
+  ];
+}
 
 export interface BatchDraftRow {
   laneId: number;

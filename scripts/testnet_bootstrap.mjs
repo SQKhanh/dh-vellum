@@ -572,6 +572,7 @@ async function main() {
     vaultWasmBytes: vaultWasm.length,
     factoryId,
     showcaseVaultId,
+    showcasePqPublicKeyHex: Buffer.from(pqKp.publicKey).toString("hex"),
     xlmSac: XLM_SAC,
     usdcSac: USDC_SAC,
     usdcIssuer: USDC_ISSUER,

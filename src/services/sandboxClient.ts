@@ -213,11 +213,15 @@ export async function generateAndVerifyRecoveryBundle(
   bundleJson: string;
   verification: Awaited<ReturnType<typeof verifyRecoveryBundleLocal>>;
 }> {
+  const showcasePk =
+    vault.isShowcase && "showcasePqPublicKeyHex" in deployment
+      ? String((deployment as { showcasePqPublicKeyHex?: string }).showcasePqPublicKeyHex || "") || null
+      : null;
   const payload = buildRecoveryPayloadObject({
     vault,
     factoryId: deployment.factoryId,
     networkPassphrase: TESTNET_PASSPHRASE,
-    cfoPqPublicKeyHex: signers?.cfoPq.publicKeyHex ?? null,
+    cfoPqPublicKeyHex: signers?.cfoPq.publicKeyHex ?? showcasePk,
     sandboxTestnetPqSecretHex: signers?.cfoPq.secretKeyHex ?? null,
   });
   const bundle = await finalizeRecoveryBundle(payload);

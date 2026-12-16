@@ -2,8 +2,10 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
+import { Address, Contract, Operation, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 
 const VELLUM_CONTEXT = new TextEncoder().encode("vellum:v1");
+const VELLUM_GOV_DOMAIN = new TextEncoder().encode("vellum:gov:v1");
 
 function canonicalRecoveryPayload(b) {
   return JSON.stringify({
@@ -35,7 +37,87 @@ function sha256(bytes) {
   return Uint8Array.from(createHash("sha256").update(bytes).digest());
 }
 
-function verifyBundle(rawJson) {
+function u64Be(v) {
+  const b = Buffer.alloc(8);
+  b.writeBigUInt64BE(BigInt(v), 0);
+  return b;
+}
+
+function u32Be(v) {
+  const b = Buffer.alloc(4);
+  b.writeUInt32BE(v >>> 0, 0);
+  return b;
+}
+
+function buildEmergencyActionScVal(actionName, laneId) {
+  if (actionName === "UnfreezeLane") {
+    if (!Number.isInteger(laneId) || laneId <= 0) {
+      throw new Error("--lane <positive integer> is required for --action UnfreezeLane");
+    }
+    return xdr.ScVal.scvVec([
+      xdr.ScVal.scvSymbol("SetLaneFrozen"),
+      nativeToScVal(BigInt(laneId), { type: "u64" }),
+      xdr.ScVal.scvBool(false),
+    ]);
+  }
+  return xdr.ScVal.scvVec([
+    xdr.ScVal.scvSymbol("SetGlobalFreeze"),
+    xdr.ScVal.scvBool(true),
+  ]);
+}
+
+function buildEmergencyGovernXdr(parsed, opts) {
+  const actionScVal = buildEmergencyActionScVal(opts.action, opts.lane);
+  const netId = sha256(Buffer.from(parsed.networkPassphrase, "utf8"));
+  const expiryLedger = opts.expiryLedger;
+  const preimage = Buffer.concat([
+    Buffer.from(VELLUM_GOV_DOMAIN),
+    Buffer.from(netId),
+    new Address(parsed.vaultId).toScVal().toXDR(),
+    u64Be(parsed.govNonce),
+    u32Be(expiryLedger),
+    actionScVal.toXDR(),
+  ]);
+  const digest = sha256(preimage);
+  const pkBytes = parsed.cfoPqPublicKeyHex ? parseHex(parsed.cfoPqPublicKeyHex) : new Uint8Array(0);
+
+  let sigBytes = new Uint8Array(0);
+  let signedByMlDsa65 = false;
+  if (parsed.sandboxTestnetPqSecretHex && pkBytes.length === 1952) {
+    const skBytes = parseHex(parsed.sandboxTestnetPqSecretHex);
+    sigBytes = ml_dsa65.sign(digest, skBytes, { context: VELLUM_CONTEXT });
+    signedByMlDsa65 = ml_dsa65.verify(sigBytes, digest, pkBytes, { context: VELLUM_CONTEXT });
+    if (!signedByMlDsa65) {
+      throw new Error("Offline FIPS 204 signature verification failed on emergency govern digest");
+    }
+  }
+
+  const op = new Contract(parsed.vaultId).call(
+    "govern",
+    nativeToScVal(BigInt(parsed.govNonce), { type: "u64" }),
+    nativeToScVal(expiryLedger, { type: "u32" }),
+    actionScVal,
+    xdr.ScVal.scvBytes(Buffer.from(pkBytes)),
+    xdr.ScVal.scvBytes(Buffer.from(sigBytes)),
+  );
+  const opXdrBase64 = op.toXDR("base64");
+  const decoded = Operation.fromXDRObject(xdr.Operation.fromXDR(opXdrBase64, "base64"));
+
+  return {
+    action: opts.action,
+    laneId: opts.action === "UnfreezeLane" ? opts.lane : null,
+    govNonce: parsed.govNonce,
+    expiryLedger,
+    govDigestHex: Buffer.from(digest).toString("hex"),
+    signedByMlDsa65,
+    unsignedTemplate: !signedByMlDsa65,
+    pqSigBytes: sigBytes.length,
+    decodedOpType: decoded.type,
+    operationXdrBase64: opXdrBase64,
+  };
+}
+
+function verifyBundle(rawJson, emergencyOpts = null) {
   const parsed = JSON.parse(rawJson);
   if (parsed.schema !== "vellum.recovery.v1") {
     throw new Error(`Unsupported schema: ${parsed.schema}`);
@@ -48,8 +130,13 @@ function verifyBundle(rawJson) {
 
   let pqHashMatched = false;
   let fips204Verified = false;
+  let pkLengthBytes = 0;
   if (parsed.cfoPqPublicKeyHex) {
     const pkBytes = parseHex(parsed.cfoPqPublicKeyHex);
+    if (pkBytes.length !== 1952) {
+      throw new Error(`Invalid FIPS 204 ML-DSA-65 public key length: expected 1952 bytes, got ${pkBytes.length}`);
+    }
+    pkLengthBytes = pkBytes.length;
     const derivedHash = Buffer.from(sha256(pkBytes)).toString("hex");
     if (derivedHash !== parsed.cfoPqPkHashHex) {
       throw new Error("ML-DSA-65 public key digest does not match on-chain cfoPqPkHashHex");
@@ -76,9 +163,11 @@ function verifyBundle(rawJson) {
     govNonce: parsed.govNonce,
     checksumVerified: true,
     pqHashMatched,
+    pkLengthBytes,
     fips204Verified,
     signerCount: Array.isArray(parsed.cfoSigners) ? parsed.cfoSigners.length : 0,
     laneCount: Array.isArray(parsed.laneSummaries) ? parsed.laneSummaries.length : 0,
+    ...(emergencyOpts ? { emergencyGovernXdr: buildEmergencyGovernXdr(parsed, emergencyOpts) } : {}),
   };
 }
 
@@ -122,6 +211,19 @@ function main() {
   const args = process.argv.slice(2);
   const selfTest = args.includes("--self-test");
   const bundleIdx = args.indexOf("--bundle");
+  const buildXdr = args.includes("--build-emergency-xdr");
+  const actionIdx = args.indexOf("--action");
+  const laneIdx = args.indexOf("--lane");
+  const expIdx = args.indexOf("--expiry-ledger");
+
+  const emergencyOpts = buildXdr
+    ? {
+        action: actionIdx >= 0 && args[actionIdx + 1] ? args[actionIdx + 1] : "GlobalFreeze",
+        lane: laneIdx >= 0 && args[laneIdx + 1] ? Number(args[laneIdx + 1]) : 101,
+        expiryLedger: expIdx >= 0 && args[expIdx + 1] ? Number(args[expIdx + 1]) : 9_999_999,
+      }
+    : null;
+
   const raw = selfTest
     ? buildSelfTestBundle()
     : bundleIdx >= 0 && args[bundleIdx + 1]
@@ -129,10 +231,12 @@ function main() {
       : null;
 
   if (!raw) {
-    console.error("Usage: node scripts/verify_recovery.mjs --self-test | --bundle <path/to/bundle.json>");
+    console.error(
+      "Usage: node scripts/verify_recovery.mjs --self-test | --bundle <path/to/bundle.json> [--build-emergency-xdr --action <GlobalFreeze|UnfreezeLane> [--lane 101] [--expiry-ledger <u32>]]",
+    );
     process.exit(1);
   }
-  const result = verifyBundle(raw);
+  const result = verifyBundle(raw, emergencyOpts);
   console.log("=== Vellum Offline PQ Recovery Verifier (0-Network) ===");
   console.log(JSON.stringify(result, null, 2));
 }

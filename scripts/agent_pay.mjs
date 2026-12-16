@@ -50,19 +50,44 @@ function toStroops(amountStr) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const rpcUrl = String(args.rpc || deployment.rpcUrl);
-  const vaultId = String(args.vault || deployment.showcaseVaultId);
-  const laneId = Number(args.lane ?? 103);
-  const assetCode = String(args.asset || "XLM").toUpperCase();
-  const assetAddr = assetCode === "USDC" ? deployment.usdcSac : deployment.xlmSac;
+  const x402Url = typeof args["x402-url"] === "string" ? args["x402-url"] : null;
+  let vaultId = String(args.vault || deployment.showcaseVaultId);
+  let laneId = Number(args.lane ?? 103);
+  let assetCode = String(args.asset || "XLM").toUpperCase();
+  let assetAddr = assetCode === "USDC" ? deployment.usdcSac : deployment.xlmSac;
   const fallbackVendor = deployment.showcaseLanes?.[2]?.recipients?.[0];
-  const to = String(args.to || fallbackVendor);
-  const amountStr = String(args.amount || "1.0");
-  const amountStroops = toStroops(amountStr);
+  let to = String(args.to || fallbackVendor);
+  let amountStr = String(args.amount || "1.0");
+  let amountStroops = toStroops(amountStr);
   const memo = String(args.memo || "Autonomous AI Agent x402 Compute Settlement");
   const secret = typeof args.secret === "string"
     ? args.secret
     : process.env.VELLUM_DELEGATE_SECRET;
   const dryRun = Boolean(args["dry-run"]) || !secret;
+
+  if (x402Url) {
+    const chRes = await fetch(x402Url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ vaultId, laneId, assetCode, recipient: to }),
+    });
+    const chBody = await chRes.json();
+    console.log("HTTP 402 Challenge Received:", JSON.stringify({
+      status: chRes.status,
+      header: chRes.headers.get("x-payment-402"),
+      amountDisplay: chBody.amountDisplay,
+      amountStroops: chBody.amountStroops,
+    }));
+    if (chRes.status === 402 && chBody.vaultId) {
+      vaultId = String(chBody.vaultId);
+      laneId = Number(chBody.laneId ?? laneId);
+      assetCode = String(chBody.assetCode ?? assetCode).toUpperCase();
+      assetAddr = String(chBody.assetAddress ?? assetAddr);
+      to = String(chBody.recipient ?? to);
+      amountStr = String(chBody.amountDisplay ?? amountStr);
+      amountStroops = BigInt(chBody.amountStroops ?? amountStroops);
+    }
+  }
 
   const metaJson = JSON.stringify({
     invoiceId: `AGENT-${Date.now()}`,
@@ -168,6 +193,21 @@ async function main() {
     if (tx.status === "SUCCESS") {
       console.log(`Confirmed Testnet TX: ${sent.hash}`);
       console.log(`Explorer: https://stellar.expert/explorer/testnet/tx/${sent.hash}`);
+      if (x402Url) {
+        const settleRes = await fetch(x402Url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-PAYMENT-402": sent.hash,
+          },
+          body: JSON.stringify({ vaultId, laneId, assetCode, txHash: sent.hash }),
+        });
+        const receipt = await settleRes.json();
+        console.log("x402 Compute Settlement Receipt:", JSON.stringify({ status: settleRes.status, ...receipt }, null, 2));
+        if (settleRes.status !== 200) {
+          throw new Error(`x402 gateway returned ${settleRes.status}`);
+        }
+      }
       return;
     }
     if (tx.status === "FAILED") {
