@@ -115,6 +115,7 @@ pub struct TestFixture<'a> {
     pub pq_sk: ExpandedSigningKey<MlDsa65>,
     pub pq_pk: BytesN<1952>,
     pub p256_sk: P256Key,
+    pub p256_pk: BytesN<65>,
     pub vendor1: Address,
     pub depositor: Address,
 }
@@ -163,6 +164,7 @@ pub fn sign_approval_p256(
     env: &Env,
     vault_id: &Address,
     sk: &P256Key,
+    pk: &BytesN<65>,
     proposal_id: u64,
     expiry_ledger: u32,
 ) -> ApprovalAuth {
@@ -171,8 +173,9 @@ pub fn sign_approval_p256(
         env.crypto().sha256(&pre).into()
     });
     let sig: P256Sig = sk.sign_prehash(&digest.to_array()).unwrap();
-    let bytes: [u8; 64] = sig.to_bytes().into();
-    ApprovalAuth::Secp256r1(BytesN::from_array(env, &bytes))
+    let norm = sig.normalize_s().unwrap_or(sig);
+    let bytes: [u8; 64] = norm.to_bytes().into();
+    ApprovalAuth::Secp256r1(pk.clone(), BytesN::from_array(env, &bytes))
 }
 
 pub fn sign_gov(
@@ -223,74 +226,38 @@ pub fn setup_fixture<'a>(env: &'a Env) -> TestFixture<'a> {
     StellarAssetClient::new(env, &usdc_sac).mint(&depositor, &50_000_000_000);
 
     let oracle_cfg = OracleCfg {
-        reflector: refl_id,
-        redstone: rs_id,
-        max_reflector_age_secs: 1800,
-        max_redstone_age_secs: 3600,
-        max_deviation_bps: 200,
-        min_usdc_micro: 98_500_000,
-        max_usdc_micro: 101_500_000,
-        strict_dual_oracle: false,
+        reflector: refl_id, redstone: rs_id, max_reflector_age_secs: 1800,
+        max_redstone_age_secs: 3600, max_deviation_bps: 200, min_usdc_micro: 98_500_000,
+        max_usdc_micro: 101_500_000, strict_dual_oracle: false,
     };
 
     let lane1 = LaneInit {
         config: LaneConfig {
-            lane_id: 101,
-            label: String::from_str(env, "AI Compute"),
-            delegate: delegate1.clone(),
-            single_tx_cap_usd_cents: 1_000, // $10.00
-            daily_cap_usd_cents: 1_500,     // $15.00
-            max_tx_per_day: 3,
-            expires_at_ledger: 50_000,
-            auto_trip: true,
-            frozen: false,
+            lane_id: 101, label: String::from_str(env, "AI Compute"), delegate: delegate1.clone(),
+            single_tx_cap_usd_cents: 1_000, daily_cap_usd_cents: 1_500, max_tx_per_day: 3,
+            expires_at_ledger: 50_000, auto_trip: true, frozen: false,
         },
         recipients: vec![env, vendor1.clone()],
     };
     let lane2 = LaneInit {
         config: LaneConfig {
-            lane_id: 102,
-            label: String::from_str(env, "Operations"),
-            delegate: delegate2.clone(),
-            single_tx_cap_usd_cents: 2_500,
-            daily_cap_usd_cents: 10_000,
-            max_tx_per_day: 10,
-            expires_at_ledger: 50_000,
-            auto_trip: true,
-            frozen: false,
+            lane_id: 102, label: String::from_str(env, "Operations"), delegate: delegate2.clone(),
+            single_tx_cap_usd_cents: 2_500, daily_cap_usd_cents: 10_000, max_tx_per_day: 10,
+            expires_at_ledger: 50_000, auto_trip: true, frozen: false,
         },
         recipients: vec![env, vendor1.clone()],
     };
 
-    let vault_id = env.register(
-        VellumVault,
-        (
-            pq_hash,
-            Some(p256_pk),
-            proposer.clone(),
-            auditor.clone(),
-            xlm_sac.clone(),
-            usdc_sac.clone(),
-            oracle_cfg,
-            45u64,
-            10_000i128, // $100.00 threshold -> > $100 requires ML-DSA-65
-            vec![env, lane1, lane2],
-        ),
-    );
+    let vault_id = env.register(VellumVault, (
+        pq_hash, Some(p256_pk.clone()), None::<BytesN<32>>, false, 1u32,
+        proposer.clone(), auditor.clone(), xlm_sac.clone(), usdc_sac.clone(),
+        oracle_cfg, 45u64, 10_000i128, vec![env, lane1, lane2],
+    ));
     let vault = VellumVaultClient::new(env, &vault_id);
 
     let _ = (TokenClient::new(env, &xlm_sac), Bytes::new(env), 0u8);
     TestFixture {
-        vault_id,
-        vault,
-        xlm_sac,
-        usdc_sac,
-        reflector,
-        redstone,
-        pq_sk,
-        pq_pk,
-        p256_sk,
-        vendor1,
-        depositor,
+        vault_id, vault, xlm_sac, usdc_sac, reflector, redstone,
+        pq_sk, pq_pk, p256_sk, p256_pk, vendor1, depositor,
     }
 }

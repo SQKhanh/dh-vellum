@@ -1,7 +1,7 @@
 # Product Requirements Document (PRD) — `Vellum`
 
 > **Product:** **Vellum** (`SQKhanh/dh-vellum`)  
-> **Category:** Programmable Corporate Treasury & Sub-Ledger OS for Stellar  
+> **Category:** Programmable Corporate Treasury & Sub-Ledger OS for Stellar (`V4` Multi-Asset + Weighted M-of-N + Atomic Batch Payouts)  
 > **Network:** Stellar Testnet (`protocolVersion: 30`, `soroban-sdk 30.0.0`, `@stellar/stellar-sdk 17.5.0`).
 
 ---
@@ -22,7 +22,7 @@ By late 2026, Stellar hosts `$5B+` in tokenized RWAs and institutional stablecoi
 |---|---|---|
 | **Proposer** | Submits transfer requests (`propose_transfer`) with `metadata_hash` (`SHA-256` of canonical invoice/memo JSON — zero PII on-chain). | Cannot self-approve, cannot execute, cannot change policy. |
 | **Operational Delegate** | Executes bounded fast-path payouts (`delegate_fast_transfer`) within department USD single-tx & daily caps to allowlisted vendors; uses `CAP-71` delegated auth for allowlisted external contracts. | Cannot bypass caps/allowlist, cannot transfer SAC directly via `__check_auth`, cannot unfreeze lanes or alter policies. |
-| **CFO Approver** | Approves queued proposals (`Secp256r1` Passkey below `pq_only_usd_cents`, **ML-DSA-65** required above threshold), executes after timelock, governs policy/oracle/freeze/reconciliation via **ML-DSA-65** (`32B` hash stored). | Cannot execute a timelocked proposal before `executable_after_ts` (`TimelockActive`). |
+| **CFO Quorum Approvers** | Weighted `M-of-N` quorum across hardware WebAuthn passkeys (`w=1`, strict `rpIdHash` + optional `UV`), Freighter/Address (`w=1`), Sandbox P-256 (`w=1`), and root **ML-DSA-65** (`w=2`, `32B` hash stored). Operations `> pq_only_usd_cents` and governance (`rebalance_lanes`, signer/quorum updates, policies) strictly require **ML-DSA-65**. Executes single or atomic `2–10` batch payouts after timelock. | Cannot double-vote on the same proposal/batch, cannot complete `> $100` approval without ML-DSA-65, cannot execute before `executable_after_ts` (`TimelockActive`), cannot brick quorum below active ML-DSA weight. |
 | **Auditor** | Read-only verification across all lanes, proposals, `Incident` logs, `to_muxed_id` 3-way deposit reconciliation, TTL watchdog, and **Audit Pack (CSV / JSON)** export. | Zero fund-movement or mutation authority on-chain. |
 
 ---
@@ -33,17 +33,17 @@ By late 2026, Stellar hosts `$5B+` in tokenized RWAs and institutional stablecoi
    - Total Treasury USD balance (priced live via Reflector + RedStone), segregated `W...` Sub-Accounts summary, `Action Required` queue (`Pending / Cooling` proposals & unallocated inflows), and compact Oracle + Ledger Rent status bar.
    - Loads **Reference Showcase Vault** immediately on first paint (`0` wallet required), with **`Launch Isolated Sandbox Vault`** calling `VaultFactory` to deploy an isolated personal Testnet vault (`?vault=C...`) in one click.
 2. **`Transfers & Queue`:**
-   - Create Proposal (`Proposer`) or Fast-Path Payout (`Operational Delegate`).
-   - **Pre-Flight Policy Diff Inspector:** Before signing, displays exact Dual-Oracle USD valuation, % of daily cap consumed, required route (`Fast-Path` vs `CFO Approval + Timelock`), and Soroban firewall status.
-   - **Proposal State Machine (`Pending -> Approved [Cooling] -> Executed / Cancelled`):** Supports **`45s` Sandbox Timelock** (and **`86,400s` Production preset**) so judges can intentionally test `TimelockActive` rejection on early execute, watch the live countdown, and execute cleanly after 45s.
+   - Create Proposal (`Proposer`), create **Atomic Batch Payroll Proposal** (`create_batch_proposal`, `2–10` allowlisted payouts across XLM/USDC lanes settled atomically after quorum & timelock), or Fast-Path Payout (`Operational Delegate`).
+   - **Pre-Flight Policy Diff Inspector:** Before signing, displays exact Dual-Oracle USD valuation (XLM + Circle Testnet USDC), % of combined daily USD cap consumed, required route (`Fast-Path` vs `Weighted CFO M-of-N + Timelock`), and Soroban firewall status.
+   - **Proposal State Machine (`Pending [weight/threshold] -> Approved [Cooling] -> Executed / Cancelled`):** Supports **`45s` Sandbox Timelock** (and **`86,400s` Production preset**) so judges can intentionally test `TimelockActive` rejection on early execute, watch the live countdown, and execute cleanly after 45s.
 3. **`Sub-Accounts` (`CAP-84 W...` Department Lanes):**
-   - Each cost center (`Engineering`, `Operations`, `AI Compute`, etc.) owns a deterministic **`W...` Muxed Contract Address** with QR code & copy action.
-   - Strict `INV-1` solvency ($\sum \text{LaneBalance} = \text{TotalAllocated} \le \text{SAC.balance}$).
+   - Each cost center (`Engineering`, `Operations`, `AI Compute`, etc.) owns a deterministic **`W...` Muxed Contract Address** holding both **XLM** and **Official Circle Testnet USDC** balances with shared USD daily caps.
+   - Strict multi-asset `INV-1` solvency ($\sum \text{LaneBalance}_{k,a} = \text{TotalAllocated}_a \le \text{SAC}_a.\text{balance}$), plus CFO **Inter-Lane Rebalance** (`rebalance_lanes`) shifting budgets across departments atomically on-chain.
    - **3-Way Reconciliation:** Queries Soroban `getEvents` (clamped via `getHealth().oldestLedger` to prevent `-32600` errors) + Horizon fallback to attribute external `to_muxed_id` deposits and expose `reconcile_deposit` for CFO approval.
 4. **`Governance & Audit`:**
-   - 4-role address & signer management (`32-byte SHA-256(ml_dsa_pk)` vs `1,952 B` raw key rent savings visualization + optional `secp256r1` Passkey registration).
-   - **Dual-Oracle Guard Panel:** Reflector CEX + RedStone MultiFeed live prices, spread %, resilient haircut mode vs `StrictDualOracle`, USDC depeg bounds (`$0.985–$1.015`), plus Chainlink & CAP-88 `close_time_ms` telemetry.
-   - **TTL/Rent Watchdog:** Queries live `liveUntilLedgerSeq` via `getLedgerEntries` for sharded Persistent keys and triggers `bump_ttl`.
+   - **Weighted M-of-N CFO Roster & Policy Controls:** Displays active ML-DSA-65, WebAuthn FIDO2 (`rpIdHash` + `UV` enforced), and Freighter cosigner weights, quorum threshold, `32B` vs `1,952 B` PQ rent savings, and proposer/auditor role separation.
+   - **Dual-Oracle Guard Panel:** Reflector CEX + RedStone MultiFeed live prices, spread %, resilient haircut mode vs `StrictDualOracle`, real **Circle USDC depeg corridor (`$0.985–$1.015`)**, plus Chainlink & CAP-88 `close_time_ms` telemetry.
+   - **TTL/Rent Watchdog:** Queries live `liveUntilLedgerSeq` via `getLedgerEntries` for sharded Persistent keys and triggers `bump_ttl` across lanes, proposals, batches, historical/active signer approvals, and incidents.
    - **Audit Pack Export:** One-click CSV and canonical JSON export containing `metadata_hash` verification, TX hashes, and incident logs.
 
 ---

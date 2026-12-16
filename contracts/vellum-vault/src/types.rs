@@ -1,7 +1,13 @@
 use soroban_sdk::{contracterror, contracttype, Address, Bytes, BytesN, String, Vec};
 
+pub use crate::batch_types::{
+    BatchItem, BatchProposalRecord, CfoSignerInput, CfoSignerRecord, MAX_BATCH_ITEMS,
+    MIN_BATCH_ITEMS, SIGNER_KIND_ADDRESS, SIGNER_KIND_MLDSA65, SIGNER_KIND_P256,
+};
+
 pub const DOMAIN_GOV_TAG: &[u8] = b"vellum:gov:v1";
 pub const DOMAIN_APPROVE_TAG: &[u8] = b"vellum:approve:v1";
+pub const DOMAIN_BATCH_APPROVE_TAG: &[u8] = b"vellum:batch_approve:v1";
 pub const DOMAIN_AUTH_CTX: &[u8] = b"vellum:v1";
 pub const MAX_DEVIATION_BPS: u32 = 5_000;
 pub const MAX_CLOCK_SKEW_SECS: u64 = 300;
@@ -49,6 +55,12 @@ pub enum VellumError {
     PqApprovalRequired = 32,
     ProposalExpired = 33,
     RoleConflict = 34,
+    AlreadyApproved = 35,
+    SignerNotFound = 36,
+    QuorumUnreachable = 37,
+    SameLaneRebalance = 38,
+    BatchTooLargeOrEmpty = 39,
+    UnauthorizedQuorumSigner = 40,
 }
 
 #[contracttype]
@@ -67,6 +79,10 @@ pub enum DataKey {
     Proposal(u64),
     Approval(u64, BytesN<32>),
     Incident(u64),
+    CfoSigner(BytesN<32>),
+    CfoSignerAt(u64),
+    BatchProposal(u64),
+    BatchApproval(u64, BytesN<32>),
 }
 
 #[contracttype]
@@ -74,6 +90,9 @@ pub enum DataKey {
 pub struct Config {
     pub cfo_pq_pk_hash: BytesN<32>,
     pub cfo_passkey_pk: Option<BytesN<65>>,
+    pub webauthn_rp_id_hash: Option<BytesN<32>>,
+    pub require_webauthn_uv: bool,
+    pub quorum_threshold: u32,
     pub proposer: Address,
     pub auditor: Address,
     pub xlm_sac: Address,
@@ -101,8 +120,10 @@ pub struct OracleCfg {
 pub struct Counters {
     pub lane_count: u64,
     pub next_proposal_id: u64,
+    pub next_batch_id: u64,
     pub next_incident_id: u64,
     pub gov_nonce: u64,
+    pub signer_count: u64,
     pub last_ttl_bump_ledger: u32,
 }
 
@@ -149,6 +170,8 @@ pub struct ProposalRecord {
     pub executable_after_ts: u64,
     pub expires_at_ts: u64,
     pub status: u32,
+    pub approval_weight: u32,
+    pub pq_approved: bool,
     pub approval_kind: u32,
 }
 
@@ -178,8 +201,9 @@ pub struct IncidentRecord {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ApprovalAuth {
     MlDsa65(BytesN<1952>, BytesN<3309>),
-    Secp256r1(BytesN<64>),
-    WebAuthn(Bytes, Bytes, BytesN<64>),
+    Secp256r1(BytesN<65>, BytesN<64>),
+    WebAuthn(BytesN<65>, Bytes, Bytes, BytesN<64>),
+    AddressSigner(Address),
 }
 
 #[contracttype]
@@ -200,6 +224,12 @@ pub enum GovernanceAction {
     ReconcileDeposit(u64, Address, i128),
     CancelProposal(u64),
     UpgradeWasm(BytesN<32>),
+    RebalanceLanes(u64, u64, Address, i128),
+    UpsertCfoSigner(CfoSignerInput),
+    RemoveCfoSigner(BytesN<32>),
+    SetQuorumThreshold(u32),
+    SetWebAuthnPolicy(Option<BytesN<32>>, bool),
+    CancelBatchProposal(u64),
 }
 
 #[contracttype]
@@ -239,5 +269,7 @@ pub struct TtlStatus {
     pub last_ttl_bump_ledger: u32,
     pub lane_count: u64,
     pub next_proposal_id: u64,
+    pub next_batch_id: u64,
     pub next_incident_id: u64,
+    pub signer_count: u64,
 }

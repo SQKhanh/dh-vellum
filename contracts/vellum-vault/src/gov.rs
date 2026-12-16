@@ -1,31 +1,37 @@
 use soroban_sdk::{token::TokenClient, Address, ContractExecutable, Env, Vec};
 
 use crate::events;
-use crate::fast_path;
+use crate::fast_path::validate_lane_cfg;
+use crate::gov_ops;
 use crate::oracle;
-use crate::proposals::STATUS_CANCELLED;
-use crate::proposals::STATUS_EXECUTED;
+use crate::proposals::{STATUS_CANCELLED, STATUS_EXECUTED};
 use crate::storage;
+use crate::storage_ext;
 use crate::types::{GovernanceAction, LaneConfig, VellumError, MIN_TIMELOCK_SECS};
 
-pub fn check_delegate_distinct(env: &Env, delegate: &Address) -> Result<(), VellumError> {
-    let sys = storage::get_config(env)?;
-    if *delegate == sys.proposer || *delegate == sys.auditor {
+fn check_delegate_distinct(env: &Env, delegate: &Address) -> Result<(), VellumError> {
+    let cfg = storage::get_config(env)?;
+    if *delegate == cfg.proposer
+        || *delegate == cfg.auditor
+        || storage_ext::is_address_cfo_signer(env, delegate)
+    {
         return Err(VellumError::RoleConflict);
     }
     Ok(())
 }
 
-pub fn check_role_distinct_from_delegates(
-    env: &Env,
-    candidate: &Address,
-) -> Result<(), VellumError> {
-    let cnt = storage::get_counters(env)?;
-    for idx in 0..cnt.lane_count {
-        let lid = storage::get_lane_id_at(env, idx)?;
-        let lcfg = storage::get_lane_cfg(env, lid)?;
-        if lcfg.delegate == *candidate {
-            return Err(VellumError::RoleConflict);
+fn check_role_distinct_from_delegates(env: &Env, candidate: &Address) -> Result<(), VellumError> {
+    if storage_ext::is_address_cfo_signer(env, candidate) {
+        return Err(VellumError::RoleConflict);
+    }
+    let counters = storage::get_counters(env)?;
+    for idx in 0..counters.lane_count {
+        if let Ok(lane_id) = storage::get_lane_id_at(env, idx) {
+            if let Ok(lane) = storage::get_lane_cfg(env, lane_id) {
+                if lane.delegate == *candidate {
+                    return Err(VellumError::RoleConflict);
+                }
+            }
         }
     }
     Ok(())
@@ -36,22 +42,20 @@ pub fn init_lane_internal(
     cfg: &LaneConfig,
     recipients: &Vec<Address>,
 ) -> Result<(), VellumError> {
-    fast_path::validate_lane_cfg(cfg)?;
+    validate_lane_cfg(cfg)?;
     check_delegate_distinct(env, &cfg.delegate)?;
     if storage::has_lane(env, cfg.lane_id) {
         return Err(VellumError::LaneAlreadyExists);
     }
-
     let mut counters = storage::get_counters(env)?;
     let idx = counters.lane_count;
     counters.lane_count = idx.checked_add(1).ok_or(VellumError::MathOverflow)?;
     storage::set_counters(env, &counters);
-
-    storage::set_lane_cfg(env, cfg);
     storage::set_lane_index(env, idx, cfg.lane_id);
+    storage::set_lane_cfg(env, cfg);
 
-    for r in recipients.iter() {
-        storage::set_allowed_recipient(env, cfg.lane_id, &r, true);
+    for addr in recipients.iter() {
+        storage::set_allowed_recipient(env, cfg.lane_id, &addr, true);
     }
 
     events::LaneCreated {
@@ -75,7 +79,7 @@ pub fn apply_governance_action(
             1
         }
         GovernanceAction::UpdateLanePolicy(cfg) => {
-            fast_path::validate_lane_cfg(&cfg)?;
+            validate_lane_cfg(&cfg)?;
             check_delegate_distinct(env, &cfg.delegate)?;
             if !storage::has_lane(env, cfg.lane_id) {
                 return Err(VellumError::LaneNotFound);
@@ -146,14 +150,12 @@ pub fn apply_governance_action(
         }
         GovernanceAction::RotateCfoPqHash(new_hash) => {
             let mut cfg = storage::get_config(env)?;
-            cfg.cfo_pq_pk_hash = new_hash;
-            storage::set_config(env, &cfg);
+            gov_ops::sync_primary_pq_rotation(env, &mut cfg, new_hash)?;
             11
         }
         GovernanceAction::SetCfoPasskey(passkey_pk) => {
             let mut cfg = storage::get_config(env)?;
-            cfg.cfo_passkey_pk = passkey_pk;
-            storage::set_config(env, &cfg);
+            gov_ops::sync_primary_passkey_rotation(env, &mut cfg, passkey_pk)?;
             12
         }
         GovernanceAction::ReconcileDeposit(lane_id, asset, amount) => {
@@ -178,6 +180,44 @@ pub fn apply_governance_action(
             env.deployer()
                 .update_current_contract(ContractExecutable::Wasm(wasm_hash));
             15
+        }
+        GovernanceAction::RebalanceLanes(from_lane, to_lane, asset, amount) => {
+            gov_ops::rebalance_lanes_internal(env, from_lane, to_lane, &asset, amount)?;
+            16
+        }
+        GovernanceAction::UpsertCfoSigner(input) => {
+            let cfg = storage::get_config(env)?;
+            gov_ops::upsert_cfo_signer_gov(env, &cfg, input)?;
+            17
+        }
+        GovernanceAction::RemoveCfoSigner(signer_hash) => {
+            let mut cfg = storage::get_config(env)?;
+            gov_ops::remove_cfo_signer_gov(env, &mut cfg, signer_hash)?;
+            18
+        }
+        GovernanceAction::SetQuorumThreshold(threshold) => {
+            gov_ops::check_quorum_reachable(env, threshold)?;
+            let mut cfg = storage::get_config(env)?;
+            cfg.quorum_threshold = threshold;
+            storage::set_config(env, &cfg);
+            19
+        }
+        GovernanceAction::SetWebAuthnPolicy(rp_id_hash, require_uv) => {
+            let mut cfg = storage::get_config(env)?;
+            cfg.webauthn_rp_id_hash = rp_id_hash;
+            cfg.require_webauthn_uv = require_uv;
+            storage::set_config(env, &cfg);
+            20
+        }
+        GovernanceAction::CancelBatchProposal(batch_id) => {
+            let mut prop = storage_ext::get_batch_proposal(env, batch_id)?;
+            if prop.status == STATUS_EXECUTED || prop.status == STATUS_CANCELLED {
+                return Err(VellumError::InvalidProposalState);
+            }
+            prop.status = STATUS_CANCELLED;
+            storage_ext::set_batch_proposal(env, &prop);
+            events::BatchProposalCancelled { batch_id }.publish(env);
+            21
         }
     };
 

@@ -4,6 +4,7 @@ use crate::auth;
 use crate::events;
 use crate::oracle;
 use crate::storage;
+use crate::storage_ext;
 use crate::types::{
     ApprovalAuth, ApprovalRecord, ProposalRecord, VellumError, DEFAULT_PROPOSAL_TTL_SECS,
 };
@@ -67,6 +68,8 @@ pub fn create_proposal(
         executable_after_ts: 0,
         expires_at_ts,
         status: STATUS_PENDING,
+        approval_weight: 0,
+        pq_approved: false,
         approval_kind: 0,
     };
     storage::set_proposal(env, &prop);
@@ -106,29 +109,44 @@ pub fn approve_proposal(
         return Err(VellumError::ProposalExpired);
     }
 
-    // Re-evaluate live USD value at approval time so stale lower XLM quotes cannot bypass ML-DSA-65.
     let snap = oracle::read_validated_oracle(env, &prop.asset)?;
     let usd_now = oracle::price_to_usd_cents_ceil(prop.amount, snap.conservative_micro)?;
     let worst_usd = prop.usd_cents_at_proposal.max(usd_now);
 
-    let (signer_hash, auth_kind) = auth::verify_proposal_approval(
-        env,
-        proposal_id,
-        expiry_ledger,
+    let preimage = auth::build_approval_preimage(env, proposal_id, expiry_ledger);
+    let digest = env.crypto().sha256(&preimage);
+    let (signer_hash, auth_kind, weight, is_pq) =
+        auth::verify_weighted_approval(env, &digest, expiry_ledger, cfo_auth)?;
+
+    if storage_ext::has_approval(env, proposal_id, &signer_hash) {
+        return Err(VellumError::AlreadyApproved);
+    }
+
+    let (next_weight, next_pq, quorum_reached) = auth::evaluate_quorum_step(
+        &sys_cfg,
         worst_usd,
-        cfo_auth,
+        prop.approval_weight,
+        prop.pq_approved,
+        weight,
+        is_pq,
     )?;
 
-    let exec_after = now_s
-        .checked_add(sys_cfg.timelock_secs)
-        .ok_or(VellumError::MathOverflow)?;
-    let exec_deadline = exec_after
-        .checked_add(DEFAULT_PROPOSAL_TTL_SECS)
-        .ok_or(VellumError::MathOverflow)?;
-    prop.status = STATUS_APPROVED;
-    prop.executable_after_ts = exec_after;
-    prop.expires_at_ts = exec_deadline;
-    prop.approval_kind = auth_kind;
+    prop.approval_weight = next_weight;
+    prop.pq_approved = next_pq;
+    prop.approval_kind = if next_pq { 1 } else { auth_kind };
+
+    let mut exec_after = 0u64;
+    if quorum_reached {
+        exec_after = now_s
+            .checked_add(sys_cfg.timelock_secs)
+            .ok_or(VellumError::MathOverflow)?;
+        let exec_deadline = exec_after
+            .checked_add(DEFAULT_PROPOSAL_TTL_SECS)
+            .ok_or(VellumError::MathOverflow)?;
+        prop.status = STATUS_APPROVED;
+        prop.executable_after_ts = exec_after;
+        prop.expires_at_ts = exec_deadline;
+    }
     storage::set_proposal(env, &prop);
 
     let approval = ApprovalRecord {
@@ -142,6 +160,8 @@ pub fn approve_proposal(
     events::ProposalApproved {
         proposal_id,
         auth_kind,
+        approval_weight: next_weight,
+        quorum_reached,
         executable_after_ts: exec_after,
     }
     .publish(env);
@@ -164,7 +184,6 @@ pub fn execute_proposal(env: &Env, proposal_id: u64) -> Result<(), VellumError> 
     if now_s > prop.expires_at_ts {
         return Err(VellumError::ProposalExpired);
     }
-    // Re-check oracle before disbursement to block execution during USDC depeg or dual-oracle halt.
     let _ = oracle::read_validated_oracle(env, &prop.asset)?;
 
     let lane = storage::get_lane_cfg(env, prop.lane_id)?;

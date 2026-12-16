@@ -66,7 +66,7 @@ fn test_h3_proposal_solvency_reprice_depeg_and_expiry() {
         .set_price(&Symbol::new(&env, "XLM"), &15_000_000_000_000, &1_797_379_950);
     f.redstone
         .set_price(&String::from_str(&env, "XLM"), &15_000_000, &1_797_379_950_000);
-    let passkey_auth = sign_approval_p256(&env, &f.vault_id, &f.p256_sk, pid, 500);
+    let passkey_auth = sign_approval_p256(&env, &f.vault_id, &f.p256_sk, &f.p256_pk, pid, 500);
     assert_eq!(
         f.vault.try_approve_proposal(&pid, &500, &passkey_auth),
         Err(Ok(VellumError::PqApprovalRequired))
@@ -92,7 +92,7 @@ fn test_h3_proposal_solvency_reprice_depeg_and_expiry() {
     let pid_usdc = f
         .vault
         .propose_transfer(&102, &f.usdc_sac, &f.vendor1, &500_000_000, &meta);
-    let pass_usdc = sign_approval_p256(&env, &f.vault_id, &f.p256_sk, pid_usdc, 500);
+    let pass_usdc = sign_approval_p256(&env, &f.vault_id, &f.p256_sk, &f.p256_pk, pid_usdc, 500);
     f.vault.approve_proposal(&pid_usdc, &500, &pass_usdc);
 
     env.ledger().set_timestamp(1_797_380_050);
@@ -139,8 +139,12 @@ fn test_oracle_future_skew_usdc_mode1_zero_stale_and_recipients() {
 
     // get_lane_recipients returns live allowlist + bump_ttl works
     assert_eq!(f.vault.get_lane_recipients(&101).len(), 1);
-    f.vault
-        .bump_ttl(&vec![&env, 101, 102], &vec![&env]);
+    f.vault.bump_ttl(
+        &vec![&env, 101, 102],
+        &vec![&env],
+        &vec![&env],
+        &vec![&env],
+    );
 }
 
 #[test]
@@ -180,6 +184,9 @@ fn test_constructor_rejects_zero_lane_and_role_conflict() {
         (
             pq_hash,
             None::<BytesN<65>>,
+            None::<BytesN<32>>,
+            false,
+            1u32,
             same.clone(),
             same,
             other.clone(),

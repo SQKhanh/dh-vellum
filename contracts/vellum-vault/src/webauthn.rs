@@ -1,6 +1,6 @@
 use soroban_sdk::{Bytes, BytesN, Env};
 
-use crate::types::VellumError;
+use crate::types::{Config, VellumError};
 
 const B64U: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
@@ -19,7 +19,6 @@ pub fn base64url_encode_32(input: &[u8; 32]) -> [u8; 43] {
         i += 3;
         o += 4;
     }
-    // 32 mod 3 == 2 remaining bytes -> 3 base64url chars
     let b0 = input[30] as usize;
     let b1 = input[31] as usize;
     out[40] = B64U[b0 >> 2];
@@ -28,25 +27,190 @@ pub fn base64url_encode_32(input: &[u8; 32]) -> [u8; 43] {
     out
 }
 
-fn contains_slice(haystack: &[u8], needle: &[u8]) -> bool {
-    if needle.is_empty() || haystack.len() < needle.len() {
+fn skip_ws(b: &[u8], i: &mut usize) {
+    while *i < b.len() && matches!(b[*i], b' ' | b'\t' | b'\r' | b'\n') {
+        *i += 1;
+    }
+}
+
+fn parse_json_string(
+    b: &[u8],
+    i: &mut usize,
+    buf: &mut [u8],
+) -> Result<usize, VellumError> {
+    if *i >= b.len() || b[*i] != b'"' {
+        return Err(VellumError::UnauthorizedPasskey);
+    }
+    *i += 1;
+    let mut len = 0usize;
+    while *i < b.len() {
+        let ch = b[*i];
+        *i += 1;
+        if ch == b'"' {
+            return Ok(len);
+        }
+        let val = if ch == b'\\' {
+            if *i >= b.len() {
+                return Err(VellumError::UnauthorizedPasskey);
+            }
+            let esc = b[*i];
+            *i += 1;
+            match esc {
+                b'"' => b'"',
+                b'\\' => b'\\',
+                b'/' => b'/',
+                _ => return Err(VellumError::UnauthorizedPasskey),
+            }
+        } else {
+            ch
+        };
+        if len < buf.len() {
+            buf[len] = val;
+            len += 1;
+        } else {
+            // Track truncated length cleanly while finishing string scan; key/field comparisons reject oversized targets.
+            len = usize::MAX;
+        }
+    }
+    Err(VellumError::UnauthorizedPasskey)
+}
+
+fn skip_json_value(b: &[u8], i: &mut usize) -> Result<(), VellumError> {
+    skip_ws(b, i);
+    if *i >= b.len() {
+        return Err(VellumError::UnauthorizedPasskey);
+    }
+    let mut scratch = [0u8; 0];
+    match b[*i] {
+        b'"' => {
+            let _ = parse_json_string(b, i, &mut scratch)?;
+            Ok(())
+        }
+        b'{' | b'[' => {
+            let mut depth = 0u32;
+            while *i < b.len() {
+                let c = b[*i];
+                if c == b'"' {
+                    let _ = parse_json_string(b, i, &mut scratch)?;
+                    continue;
+                }
+                *i += 1;
+                if c == b'{' || c == b'[' {
+                    depth += 1;
+                } else if c == b'}' || c == b']' {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Ok(());
+                    }
+                }
+            }
+            Err(VellumError::UnauthorizedPasskey)
+        }
+        _ => {
+            let start = *i;
+            while *i < b.len() && !matches!(b[*i], b',' | b'}' | b' ' | b'\t' | b'\r' | b'\n') {
+                *i += 1;
+            }
+            if *i == start {
+                return Err(VellumError::UnauthorizedPasskey);
+            }
+            Ok(())
+        }
+    }
+}
+
+fn is_valid_origin(o: &[u8]) -> bool {
+    if o.len() < 10 || o.contains(&b' ') || o.contains(&b'\t') {
         return false;
     }
-    let limit = haystack.len() - needle.len();
+    o.starts_with(b"https://")
+        || o.starts_with(b"http://localhost")
+        || o.starts_with(b"http://127.0.0.1")
+}
+
+/// Strictly parses top-level RFC 8259 JSON fields in clientDataJSON without substring spoofing ([RT-LOW-3]).
+fn verify_client_data_json(json: &[u8], expected_b64: &[u8; 43]) -> Result<(), VellumError> {
     let mut i = 0usize;
-    while i <= limit {
-        if &haystack[i..i + needle.len()] == needle {
-            return true;
+    skip_ws(json, &mut i);
+    if i >= json.len() || json[i] != b'{' {
+        return Err(VellumError::UnauthorizedPasskey);
+    }
+    i += 1;
+    let (mut seen_type, mut seen_chal, mut seen_orig) = (false, false, false);
+    let mut key_buf = [0u8; 32];
+    let mut val_buf = [0u8; 160];
+
+    loop {
+        skip_ws(json, &mut i);
+        if i >= json.len() {
+            return Err(VellumError::UnauthorizedPasskey);
+        }
+        if json[i] == b'}' {
+            i += 1;
+            skip_ws(json, &mut i);
+            break;
+        }
+        let klen = parse_json_string(json, &mut i, &mut key_buf)?;
+        skip_ws(json, &mut i);
+        if i >= json.len() || json[i] != b':' {
+            return Err(VellumError::UnauthorizedPasskey);
         }
         i += 1;
+        skip_ws(json, &mut i);
+
+        let key = if klen <= key_buf.len() { &key_buf[..klen] } else { b"" };
+        if key == b"type" || key == b"challenge" || key == b"origin" {
+            let vlen = parse_json_string(json, &mut i, &mut val_buf)?;
+            if vlen > val_buf.len() {
+                return Err(VellumError::UnauthorizedPasskey);
+            }
+            let val = &val_buf[..vlen];
+            if key == b"type" {
+                if seen_type || val != b"webauthn.get" {
+                    return Err(VellumError::UnauthorizedPasskey);
+                }
+                seen_type = true;
+            } else if key == b"challenge" {
+                if seen_chal || val != expected_b64 {
+                    return Err(VellumError::UnauthorizedPasskey);
+                }
+                seen_chal = true;
+            } else {
+                if seen_orig || !is_valid_origin(val) {
+                    return Err(VellumError::UnauthorizedPasskey);
+                }
+                seen_orig = true;
+            }
+        } else {
+            skip_json_value(json, &mut i)?;
+        }
+
+        skip_ws(json, &mut i);
+        if i >= json.len() {
+            return Err(VellumError::UnauthorizedPasskey);
+        }
+        if json[i] == b',' {
+            i += 1;
+        } else if json[i] == b'}' {
+            i += 1;
+            skip_ws(json, &mut i);
+            break;
+        } else {
+            return Err(VellumError::UnauthorizedPasskey);
+        }
     }
-    false
+
+    if i != json.len() || !seen_type || !seen_chal || !seen_orig {
+        return Err(VellumError::UnauthorizedPasskey);
+    }
+    Ok(())
 }
 
 pub fn verify_webauthn_secp256r1(
     env: &Env,
     passkey_pk: &BytesN<65>,
     expected_challenge: &BytesN<32>,
+    cfg: &Config,
     auth_data: &Bytes,
     client_data_json: &Bytes,
     sig: &BytesN<64>,
@@ -54,28 +218,25 @@ pub fn verify_webauthn_secp256r1(
     if auth_data.len() < 37 || client_data_json.len() > 1024 {
         return Err(VellumError::UnauthorizedPasskey);
     }
-    let flags = auth_data.get(32).ok_or(VellumError::UnauthorizedPasskey)?;
-    if (flags & 0x01) == 0 {
+    let mut auth_head = [0u8; 37];
+    for (idx, slot) in auth_head.iter_mut().enumerate() {
+        *slot = auth_data.get(idx as u32).ok_or(VellumError::UnauthorizedPasskey)?;
+    }
+    if let Some(ref rp_hash) = cfg.webauthn_rp_id_hash {
+        if auth_head[..32] != rp_hash.to_array() {
+            return Err(VellumError::UnauthorizedPasskey);
+        }
+    }
+    let flags = auth_head[32];
+    if (flags & 0x01) == 0 || (cfg.require_webauthn_uv && (flags & 0x04) == 0) {
         return Err(VellumError::UnauthorizedPasskey);
     }
 
     let mut json_buf = [0u8; 1024];
     let len = client_data_json.len() as usize;
     client_data_json.copy_into_slice(&mut json_buf[..len]);
-    let json = &json_buf[..len];
-
-    if !contains_slice(json, b"\"type\":\"webauthn.get\"") {
-        return Err(VellumError::UnauthorizedPasskey);
-    }
-
     let b64 = base64url_encode_32(&expected_challenge.to_array());
-    let mut needle = [0u8; 57];
-    needle[..13].copy_from_slice(b"\"challenge\":\"");
-    needle[13..56].copy_from_slice(&b64);
-    needle[56] = b'"';
-    if !contains_slice(json, &needle) {
-        return Err(VellumError::UnauthorizedPasskey);
-    }
+    verify_client_data_json(&json_buf[..len], &b64)?;
 
     let client_hash = env.crypto().sha256(client_data_json);
     let mut signed_msg = auth_data.clone();

@@ -1,9 +1,11 @@
-use soroban_sdk::{xdr::ToXdr, Bytes, BytesN, Env};
+use soroban_sdk::{crypto::Hash, xdr::ToXdr, Bytes, BytesN, Env};
 
 use crate::storage;
+use crate::storage_ext;
 use crate::types::{
-    ApprovalAuth, GovernanceAction, VellumError, DOMAIN_APPROVE_TAG, DOMAIN_AUTH_CTX,
-    DOMAIN_GOV_TAG,
+    ApprovalAuth, Config, GovernanceAction, VellumError, DOMAIN_APPROVE_TAG, DOMAIN_AUTH_CTX,
+    DOMAIN_BATCH_APPROVE_TAG, DOMAIN_GOV_TAG, SIGNER_KIND_ADDRESS, SIGNER_KIND_MLDSA65,
+    SIGNER_KIND_P256,
 };
 use crate::webauthn;
 
@@ -22,17 +24,21 @@ pub fn compute_gov_digest(
     env.crypto().sha256(&preimage).into()
 }
 
-pub fn build_approval_preimage(
-    env: &Env,
-    proposal_id: u64,
-    expiry_ledger: u32,
-) -> Bytes {
-    let mut preimage = Bytes::from_slice(env, DOMAIN_APPROVE_TAG);
+fn build_id_preimage(env: &Env, tag: &[u8], id: u64, expiry_ledger: u32) -> Bytes {
+    let mut preimage = Bytes::from_slice(env, tag);
     preimage.append(&env.ledger().network_id().into());
     preimage.append(&env.current_contract_address().to_xdr(env));
-    preimage.append(&Bytes::from_slice(env, &proposal_id.to_be_bytes()));
+    preimage.append(&Bytes::from_slice(env, &id.to_be_bytes()));
     preimage.append(&Bytes::from_slice(env, &expiry_ledger.to_be_bytes()));
     preimage
+}
+
+pub fn build_approval_preimage(env: &Env, proposal_id: u64, expiry_ledger: u32) -> Bytes {
+    build_id_preimage(env, DOMAIN_APPROVE_TAG, proposal_id, expiry_ledger)
+}
+
+pub fn build_batch_approval_preimage(env: &Env, batch_id: u64, expiry_ledger: u32) -> Bytes {
+    build_id_preimage(env, DOMAIN_BATCH_APPROVE_TAG, batch_id, expiry_ledger)
 }
 
 pub fn verify_pq_pk_and_sig(
@@ -40,15 +46,16 @@ pub fn verify_pq_pk_and_sig(
     pk: &BytesN<1952>,
     msg: &Bytes,
     sig: &BytesN<3309>,
-) -> Result<BytesN<32>, VellumError> {
-    let cfg = storage::get_config(env)?;
+) -> Result<(BytesN<32>, u32), VellumError> {
     let pk_hash: BytesN<32> = env.crypto().sha256(&pk.clone().into()).into();
-    if pk_hash != cfg.cfo_pq_pk_hash {
+    let rec = storage_ext::get_cfo_signer(env, &pk_hash)
+        .ok_or(VellumError::UnauthorizedPqSigner)?;
+    if !rec.active || rec.kind != SIGNER_KIND_MLDSA65 {
         return Err(VellumError::UnauthorizedPqSigner);
     }
     let ctx = Bytes::from_slice(env, DOMAIN_AUTH_CTX);
     env.crypto().ml_dsa_65_verify(pk, msg, sig, &ctx);
-    Ok(pk_hash)
+    Ok((pk_hash, rec.weight))
 }
 
 pub fn verify_and_advance_gov(
@@ -68,7 +75,7 @@ pub fn verify_and_advance_gov(
     }
 
     let digest = compute_gov_digest(env, nonce, expiry_ledger, action);
-    verify_pq_pk_and_sig(env, pq_pk, &digest.into(), pq_sig)?;
+    let _ = verify_pq_pk_and_sig(env, pq_pk, &digest.into(), pq_sig)?;
 
     counters.gov_nonce = counters
         .gov_nonce
@@ -78,53 +85,79 @@ pub fn verify_and_advance_gov(
     Ok(())
 }
 
-pub fn verify_proposal_approval(
+/// Verifies CFO signer credentials and returns (signer_hash, auth_kind, weight, is_pq).
+pub fn verify_weighted_approval(
     env: &Env,
-    proposal_id: u64,
+    digest: &Hash<32>,
     expiry_ledger: u32,
-    usd_cents: i128,
     auth: &ApprovalAuth,
-) -> Result<(BytesN<32>, u32), VellumError> {
+) -> Result<(BytesN<32>, u32, u32, bool), VellumError> {
     if env.ledger().sequence() > expiry_ledger {
         return Err(VellumError::GovExpired);
     }
     let cfg = storage::get_config(env)?;
-    let preimage = build_approval_preimage(env, proposal_id, expiry_ledger);
-    let digest = env.crypto().sha256(&preimage);
-
+    let digest_b32: BytesN<32> = digest.clone().into();
     match auth {
         ApprovalAuth::MlDsa65(pk, sig) => {
-            let pk_hash = verify_pq_pk_and_sig(env, pk, &digest.into(), sig)?;
-            Ok((pk_hash, 1))
+            let (pk_hash, weight) = verify_pq_pk_and_sig(env, pk, &digest_b32.into(), sig)?;
+            Ok((pk_hash, 1, weight, true))
         }
-        ApprovalAuth::Secp256r1(sig) => {
-            if usd_cents > cfg.pq_only_usd_cents {
-                return Err(VellumError::PqApprovalRequired);
-            }
-            let passkey_pk = cfg
-                .cfo_passkey_pk
+        ApprovalAuth::Secp256r1(pk_65, sig) => {
+            let pk_hash: BytesN<32> = env.crypto().sha256(&pk_65.clone().into()).into();
+            let rec = storage_ext::get_cfo_signer(env, &pk_hash)
                 .ok_or(VellumError::UnauthorizedPasskey)?;
-            env.crypto().secp256r1_verify(&passkey_pk, &digest, sig);
-            let pk_hash: BytesN<32> = env.crypto().sha256(&passkey_pk.into()).into();
-            Ok((pk_hash, 2))
+            if !rec.active || rec.kind != SIGNER_KIND_P256 {
+                return Err(VellumError::UnauthorizedPasskey);
+            }
+            env.crypto().secp256r1_verify(pk_65, digest, sig);
+            Ok((pk_hash, 2, rec.weight, false))
         }
-        ApprovalAuth::WebAuthn(auth_data, client_data_json, sig) => {
-            if usd_cents > cfg.pq_only_usd_cents {
-                return Err(VellumError::PqApprovalRequired);
-            }
-            let passkey_pk = cfg
-                .cfo_passkey_pk
+        ApprovalAuth::WebAuthn(pk_65, auth_data, client_data_json, sig) => {
+            let pk_hash: BytesN<32> = env.crypto().sha256(&pk_65.clone().into()).into();
+            let rec = storage_ext::get_cfo_signer(env, &pk_hash)
                 .ok_or(VellumError::UnauthorizedPasskey)?;
+            if !rec.active || rec.kind != SIGNER_KIND_P256 {
+                return Err(VellumError::UnauthorizedPasskey);
+            }
             webauthn::verify_webauthn_secp256r1(
                 env,
-                &passkey_pk,
-                &digest.into(),
+                pk_65,
+                &digest_b32,
+                &cfg,
                 auth_data,
                 client_data_json,
                 sig,
             )?;
-            let pk_hash: BytesN<32> = env.crypto().sha256(&passkey_pk.into()).into();
-            Ok((pk_hash, 3))
+            Ok((pk_hash, 3, rec.weight, false))
+        }
+        ApprovalAuth::AddressSigner(addr) => {
+            addr.require_auth();
+            let addr_hash: BytesN<32> = env.crypto().sha256(&addr.to_xdr(env)).into();
+            let rec = storage_ext::get_cfo_signer(env, &addr_hash)
+                .ok_or(VellumError::UnauthorizedQuorumSigner)?;
+            if !rec.active || rec.kind != SIGNER_KIND_ADDRESS || rec.addr.as_ref() != Some(addr) {
+                return Err(VellumError::UnauthorizedQuorumSigner);
+            }
+            Ok((addr_hash, 4, rec.weight, false))
         }
     }
+}
+
+pub fn evaluate_quorum_step(
+    cfg: &Config,
+    worst_usd: i128,
+    cur_weight: u32,
+    cur_pq: bool,
+    add_weight: u32,
+    is_pq: bool,
+) -> Result<(u32, bool, bool), VellumError> {
+    let next_weight = cur_weight
+        .checked_add(add_weight)
+        .ok_or(VellumError::MathOverflow)?;
+    let next_pq = cur_pq || is_pq;
+    let reached = next_weight >= cfg.quorum_threshold;
+    if worst_usd > cfg.pq_only_usd_cents && reached && !next_pq {
+        return Err(VellumError::PqApprovalRequired);
+    }
+    Ok((next_weight, next_pq, reached))
 }

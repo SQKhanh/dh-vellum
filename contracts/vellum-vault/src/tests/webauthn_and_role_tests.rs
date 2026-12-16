@@ -15,6 +15,7 @@ fn make_webauthn_approval(
     env: &Env,
     vault_id: &soroban_sdk::Address,
     sk: &P256Key,
+    pk: &BytesN<65>,
     proposal_id: u64,
     expiry_ledger: u32,
     override_challenge_b64: Option<&str>,
@@ -47,6 +48,7 @@ fn make_webauthn_approval(
     let sig_bytes: [u8; 64] = norm.to_bytes().into();
 
     ApprovalAuth::WebAuthn(
+        pk.clone(),
         Bytes::from_slice(env, &auth_data),
         Bytes::from_slice(env, json_str.as_bytes()),
         BytesN::from_array(env, &sig_bytes),
@@ -74,6 +76,7 @@ fn test_webauthn_cap51_and_approval_kind_persistence() {
         &env,
         &f.vault_id,
         &f.p256_sk,
+        &f.p256_pk,
         pid,
         500,
         Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
@@ -84,7 +87,7 @@ fn test_webauthn_cap51_and_approval_kind_persistence() {
     );
 
     // Valid WebAuthn assertion approves and stores approval_kind = 3
-    let ok_wa = make_webauthn_approval(&env, &f.vault_id, &f.p256_sk, pid, 500, None);
+    let ok_wa = make_webauthn_approval(&env, &f.vault_id, &f.p256_sk, &f.p256_pk, pid, 500, None);
     f.vault.approve_proposal(&pid, &500, &ok_wa);
     let rec = f.vault.get_proposal(&pid);
     assert_eq!(rec.status, STATUS_APPROVED);
@@ -158,7 +161,7 @@ fn test_rt_med4_role_separation_and_rt_low6_frozen_lane_blocks_proposals() {
             .try_propose_transfer(&102, &f.xlm_sac, &f.vendor1, &100_000_000, &meta),
         Err(Ok(VellumError::LaneFrozen))
     );
-    let wa = make_webauthn_approval(&env, &f.vault_id, &f.p256_sk, pid, 500, None);
+    let wa = make_webauthn_approval(&env, &f.vault_id, &f.p256_sk, &f.p256_pk, pid, 500, None);
     assert_eq!(
         f.vault.try_approve_proposal(&pid, &500, &wa),
         Err(Ok(VellumError::LaneFrozen))

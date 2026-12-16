@@ -1,7 +1,8 @@
-use soroban_sdk::{token::TokenClient, Address, BytesN, Env, MuxedAddress, Vec};
+use soroban_sdk::{token::TokenClient, Address, Env, MuxedAddress, Vec};
 
 use crate::events;
 use crate::storage;
+use crate::storage_ext;
 use crate::types::{DataKey, TtlStatus, VellumError};
 
 pub fn deposit_to_lane_impl(
@@ -54,6 +55,8 @@ pub fn bump_ttl_impl(
     env: &Env,
     lane_ids: &Vec<u64>,
     proposal_ids: &Vec<u64>,
+    batch_ids: &Vec<u64>,
+    incident_ids: &Vec<u64>,
 ) -> Result<u32, VellumError> {
     let cfg = storage::get_config(env)?;
     let mut counters = storage::get_counters(env)?;
@@ -79,18 +82,34 @@ pub fn bump_ttl_impl(
         }
     }
 
-    let passkey_hash: Option<BytesN<32>> = cfg
-        .cfo_passkey_pk
-        .map(|pk| env.crypto().sha256(&pk.into()).into());
-    for pid in proposal_ids.iter() {
-        storage::bump_persistent(env, &DataKey::Proposal(pid));
-        storage::bump_persistent(env, &DataKey::Approval(pid, cfg.cfo_pq_pk_hash.clone()));
-        if let Some(ref ph) = passkey_hash {
-            storage::bump_persistent(env, &DataKey::Approval(pid, ph.clone()));
+    // Iterate ALL registered/historical signers in CfoSignerAt so Approvals from rotated keys also stay alive ([RT-LOW-7]).
+    for s_idx in 0..counters.signer_count {
+        storage::bump_persistent(env, &DataKey::CfoSignerAt(s_idx));
+        if let Ok(rec) = storage_ext::get_cfo_signer_at(env, s_idx) {
+            storage::bump_persistent(env, &DataKey::CfoSigner(rec.signer_hash.clone()));
+            for pid in proposal_ids.iter() {
+                storage::bump_persistent(env, &DataKey::Approval(pid, rec.signer_hash.clone()));
+            }
+            for bid in batch_ids.iter() {
+                storage::bump_persistent(
+                    env,
+                    &DataKey::BatchApproval(bid, rec.signer_hash.clone()),
+                );
+            }
         }
     }
 
-    let start_inc = counters.next_incident_id.saturating_sub(25);
+    for pid in proposal_ids.iter() {
+        storage::bump_persistent(env, &DataKey::Proposal(pid));
+    }
+    for bid in batch_ids.iter() {
+        storage::bump_persistent(env, &DataKey::BatchProposal(bid));
+    }
+
+    for iid in incident_ids.iter() {
+        storage::bump_persistent(env, &DataKey::Incident(iid));
+    }
+    let start_inc = counters.next_incident_id.saturating_sub(50);
     for iid in start_inc..counters.next_incident_id {
         storage::bump_persistent(env, &DataKey::Incident(iid));
     }
@@ -121,6 +140,8 @@ pub fn get_ttl_status_impl(env: &Env) -> Result<TtlStatus, VellumError> {
         last_ttl_bump_ledger: c.last_ttl_bump_ledger,
         lane_count: c.lane_count,
         next_proposal_id: c.next_proposal_id,
+        next_batch_id: c.next_batch_id,
         next_incident_id: c.next_incident_id,
+        signer_count: c.signer_count,
     })
 }

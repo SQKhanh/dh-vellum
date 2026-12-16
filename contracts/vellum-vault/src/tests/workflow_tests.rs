@@ -91,7 +91,7 @@ fn test_proposal_timelock_passkey_and_pq_threshold() {
     let pid0 = f.vault.propose_transfer(&102, &f.usdc_sac, &f.vendor1, &500_000_000, &meta);
     assert_eq!(f.vault.get_proposal(&pid0).status, STATUS_PENDING);
 
-    let passkey_auth = sign_approval_p256(&env, &f.vault_id, &f.p256_sk, pid0, 500);
+    let passkey_auth = sign_approval_p256(&env, &f.vault_id, &f.p256_sk, &f.p256_pk, pid0, 500);
     let exec_after = f.vault.approve_proposal(&pid0, &500, &passkey_auth);
     assert_eq!(exec_after, 1_797_380_045);
     assert_eq!(f.vault.get_proposal(&pid0).status, STATUS_APPROVED);
@@ -110,7 +110,7 @@ fn test_proposal_timelock_passkey_and_pq_threshold() {
 
     // Proposal #1: $250 USDC (> $100 pq_only_usd_cents -> Passkey rejected, ML-DSA-65 succeeds)
     let pid1 = f.vault.propose_transfer(&102, &f.usdc_sac, &f.vendor1, &2_500_000_000, &meta);
-    let passkey_high = sign_approval_p256(&env, &f.vault_id, &f.p256_sk, pid1, 500);
+    let passkey_high = sign_approval_p256(&env, &f.vault_id, &f.p256_sk, &f.p256_pk, pid1, 500);
     assert_eq!(
         f.vault.try_approve_proposal(&pid1, &500, &passkey_high),
         Err(Ok(VellumError::PqApprovalRequired))
@@ -142,6 +142,8 @@ fn test_reconcile_unallocated_and_ttl_watchdog() {
     env.ledger().set_sequence_number(250);
     let bumped = f.vault.bump_ttl(
         &soroban_sdk::vec![&env, 101, 102],
+        &soroban_sdk::vec![&env],
+        &soroban_sdk::vec![&env],
         &soroban_sdk::vec![&env],
     );
     assert_eq!(bumped, 250);
