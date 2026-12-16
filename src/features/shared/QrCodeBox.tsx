@@ -3,6 +3,18 @@
 import QRCode from "qrcode";
 import { useEffect, useState } from "react";
 
+export async function downloadHighResQrPng(value: string, filename = "vellum-pay-qr.png"): Promise<void> {
+  const url = await QRCode.toDataURL(value, { width: 768, margin: 2, color: { dark: "#0f172a", light: "#ffffff" } });
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+}
+
+export async function getHighResQrSvg(value: string): Promise<string> {
+  return QRCode.toString(value, { type: "svg", width: 512, margin: 2, color: { dark: "#0f172a", light: "#ffffff" } });
+}
+
 export function QrCodeBox({ value, size = 112 }: { value: string; size?: number }) {
   const [svgHtml, setSvgHtml] = useState<string>("");
 

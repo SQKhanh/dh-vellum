@@ -1,13 +1,15 @@
 "use client";
 
 import { useState } from "react";
+import { deriveGovernanceClearSign } from "@/domain/clearSign";
 import { formatContractErrorMessage, tokensToStroops } from "@/domain/policyMath";
 import type { DeficitRebalanceSuggestion } from "@/domain/runwayEngine";
 import type { AssetCode, VaultState } from "@/domain/types";
 import { generateRandomTestAddress, type SandboxSignerSet } from "@/services/sandboxClient";
-import { submitDepositToLane, submitGovernAction } from "@/services/txBuilder";
+import { submitDepositToLane, submitGovernAction, type GovActionInput } from "@/services/txBuilder";
 import type { ActiveRole } from "./CommandHeader";
 import { RebalanceLanesCard } from "./RebalanceLanesCard";
+import { ClearSignModal } from "./shared/ClearSignBox";
 import { Panel } from "./shared/StatusHelpers";
 import { SubAccountCards } from "./SubAccountCards";
 import { VendorDirectoryCard } from "./VendorDirectoryCard";
@@ -26,6 +28,7 @@ export function SubAccountsPanel({
   const [newSingleUsd, setNewSingleUsd] = useState("50");
   const [newDailyUsd, setNewDailyUsd] = useState("250");
   const [busy, setBusy] = useState<string | null>(null);
+  const [pendingGov, setPendingGov] = useState<{ action: GovActionInput; label: string; key: string } | null>(null);
 
   const canCfoWrite = !readOnlyInspect && Boolean(signers && !vault.isShowcase && activeRole === "cfo");
   const canDeposit = !readOnlyInspect && (Boolean(signers) || Boolean(freighterAddr)) && !vault.isShowcase && activeRole !== "auditor";
@@ -57,8 +60,8 @@ export function SubAccountsPanel({
     if (!signers) return;
     const nextId = Math.max(100, ...vault.lanes.map((l) => l.laneId)) + 1;
     const rec = signers.vendors[0]?.publicKey ?? generateRandomTestAddress();
-    void exec("create", () => submitGovernAction({
-      vaultId: vault.vaultId, nonce: vault.govNonce, currentLedger: vault.ledger.sequence, cfoPq: signers.cfoPq,
+    setPendingGov({
+      key: "create", label: `Created Sub-Account #${nextId}`,
       action: {
         type: "CreateLane", recipients: [rec],
         cfg: {
@@ -68,7 +71,7 @@ export function SubAccountsPanel({
           maxTxPerDay: 20, expiresAtLedger: vault.ledger.sequence + 100_000, autoTrip: true, frozen: false,
         },
       },
-    }), `Created Sub-Account #${nextId}`);
+    });
   };
 
   return (
@@ -95,18 +98,32 @@ export function SubAccountsPanel({
 
       <SubAccountCards
         vault={vault} canCfoWrite={canCfoWrite} busy={busy}
-        onToggleFreeze={(id, frz) => signers && void exec(`frz-${id}`, () => submitGovernAction({ vaultId: vault.vaultId, nonce: vault.govNonce, currentLedger: vault.ledger.sequence, cfoPq: signers.cfoPq, action: { type: "SetLaneFrozen", laneId: id, frozen: frz } }), `${frz ? "Froze" : "Unfroze"} Lane #${id}`)}
-        onSetAllowlist={(id, addr, allowed) => signers && void exec(`alw-${id}`, () => submitGovernAction({ vaultId: vault.vaultId, nonce: vault.govNonce, currentLedger: vault.ledger.sequence, cfoPq: signers.cfoPq, action: { type: "SetAllowedRecipient", laneId: id, addr, allowed } }), `${allowed ? "Added" : "Removed"} Allowlist #${id}`)}
-        onUpdatePolicy={(cfg) => signers && void exec(`pol-${cfg.laneId}`, () => submitGovernAction({ vaultId: vault.vaultId, nonce: vault.govNonce, currentLedger: vault.ledger.sequence, cfoPq: signers.cfoPq, action: { type: "UpdateLanePolicy", cfg } }), `Updated Policy #${cfg.laneId}`)}
+        onToggleFreeze={(id, frz) => signers && setPendingGov({ key: `frz-${id}`, label: `${frz ? "Froze" : "Unfroze"} Lane #${id}`, action: { type: "SetLaneFrozen", laneId: id, frozen: frz } })}
+        onSetAllowlist={(id, addr, allowed) => signers && setPendingGov({ key: `alw-${id}`, label: `${allowed ? "Added" : "Removed"} Allowlist #${id}`, action: { type: "SetAllowedRecipient", laneId: id, addr, allowed } })}
+        onUpdatePolicy={(cfg) => signers && setPendingGov({ key: `pol-${cfg.laneId}`, label: `Updated Policy #${cfg.laneId}`, action: { type: "UpdateLanePolicy", cfg } })}
       />
 
       <RebalanceLanesCard
         vault={vault} signers={signers} canCfoWrite={canCfoWrite} staged={stagedRebalance}
-        onGovern={(action, label) => signers && void exec("rebal", () => submitGovernAction({ vaultId: vault.vaultId, nonce: vault.govNonce, currentLedger: vault.ledger.sequence, cfoPq: signers.cfoPq, action }), label)}
+        onGovern={(action, label) => signers && setPendingGov({ key: "rebal", label, action })}
         onError={(m) => onToast(m, "error")}
       />
 
       <VendorDirectoryCard vault={vault} />
+      <ClearSignModal
+        plan={pendingGov ? deriveGovernanceClearSign(vault, pendingGov.action) : null}
+        busy={busy !== null}
+        onConfirm={() => {
+          if (!signers || !pendingGov) return;
+          const target = pendingGov;
+          void exec(target.key, async () => {
+            const r = await submitGovernAction({ vaultId: vault.vaultId, nonce: vault.govNonce, currentLedger: vault.ledger.sequence, cfoPq: signers.cfoPq, action: target.action });
+            setPendingGov(null);
+            return r;
+          }, target.label);
+        }}
+        onCancel={() => busy === null && setPendingGov(null)}
+      />
     </div>
   );
 }

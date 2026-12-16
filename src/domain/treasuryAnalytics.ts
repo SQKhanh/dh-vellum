@@ -1,5 +1,5 @@
 import { stroopsToUsdCentsCeil } from "./policyMath";
-import type { StorageAdapter } from "./storageAdapter";
+import { createBrowserStorageAdapter, type StorageAdapter } from "./storageAdapter";
 import type { AssetCode, LedgerEventItem, VaultState, VendorCategory } from "./types";
 
 export interface CashflowBucket { label: string; ledger: number; inflowUsdCents: number; outflowUsdCents: number; netUsdCents: number }
@@ -16,8 +16,8 @@ export const VENDOR_TAGS_EVENT = "vellum:vendor-tags-changed";
 const VALID_CATS = new Set<VendorCategory>(["AI API", "Cloud", "Payroll", "Security", "Treasury"]);
 const DEF_CATS: VendorCategory[] = ["AI API", "Cloud", "Security", "Payroll"];
 
-export function loadVendorTagsFromStorage(storage?: StorageAdapter): Record<string, VendorTag> {
-  const raw = storage ? storage.getItem(VENDOR_TAGS_STORAGE_KEY) : (typeof window !== "undefined" ? window.localStorage.getItem(VENDOR_TAGS_STORAGE_KEY) : null);
+export function loadVendorTagsFromStorage(storage: StorageAdapter = createBrowserStorageAdapter()): Record<string, VendorTag> {
+  const raw = storage.getItem(VENDOR_TAGS_STORAGE_KEY);
   if (!raw) return {};
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -35,10 +35,9 @@ export function loadVendorTagsFromStorage(storage?: StorageAdapter): Record<stri
 }
 
 export function saveVendorTagsToStorage(next: Record<string, VendorTag>, storage?: StorageAdapter): void {
-  if (storage) { storage.setItem(VENDOR_TAGS_STORAGE_KEY, JSON.stringify(next)); return; }
-  if (typeof window === "undefined") return;
-  window.localStorage.setItem(VENDOR_TAGS_STORAGE_KEY, JSON.stringify(next));
-  window.dispatchEvent(new Event(VENDOR_TAGS_EVENT));
+  const adapter = storage ?? createBrowserStorageAdapter();
+  adapter.setItem(VENDOR_TAGS_STORAGE_KEY, JSON.stringify(next));
+  if (!storage && typeof window !== "undefined") window.dispatchEvent(new Event(VENDOR_TAGS_EVENT));
 }
 
 export function computeTreasuryAnalytics(vault: VaultState, customTags: Record<string, VendorTag> = {}): TreasuryAnalyticsSummary {

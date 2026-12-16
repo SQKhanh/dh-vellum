@@ -68,25 +68,36 @@ export async function fetchHorizonSdexQuote(params: {
   sendAmount: string;
   oracleMidRate: number;
   network?: "testnet" | "mainnet";
+  quoteMode?: "exact_send" | "exact_receive";
 }): Promise<SdexQuoteResult> {
-  const sendNum = Number(params.sendAmount);
-  if (!Number.isFinite(sendNum) || sendNum <= 0) throw new Error("Send amount must be greater than zero");
+  const quoteMode = params.quoteMode ?? "exact_send";
+  const inputNum = Number(params.sendAmount);
+  if (!Number.isFinite(inputNum) || inputNum <= 0) throw new Error("Amount must be greater than zero");
   const network = params.network ?? "testnet";
   const { horizonUrl } = rpcConfigFor(network);
   const issuer = usdcIssuerFor(network);
   const srcQuery = params.fromAsset === "XLM"
     ? "source_asset_type=native"
     : `source_asset_type=credit_alphanum4&source_asset_code=USDC&source_asset_issuer=${issuer}`;
-  const dstQuery = params.toAsset === "XLM" ? "native" : `USDC:${issuer}`;
-  const url = `${horizonUrl}/paths/strict-send?${srcQuery}&source_amount=${encodeURIComponent(params.sendAmount)}&destination_assets=${encodeURIComponent(dstQuery)}`;
+  const srcCompact = params.fromAsset === "XLM" ? "native" : `USDC:${issuer}`;
+  const dstQuery = params.toAsset === "XLM"
+    ? "destination_asset_type=native"
+    : `destination_asset_type=credit_alphanum4&destination_asset_code=USDC&destination_asset_issuer=${issuer}`;
+  const url = quoteMode === "exact_receive"
+    ? `${horizonUrl}/paths/strict-receive?source_assets=${encodeURIComponent(srcCompact)}&${dstQuery}&destination_amount=${encodeURIComponent(params.sendAmount)}`
+    : `${horizonUrl}/paths/strict-send?${srcQuery}&source_amount=${encodeURIComponent(params.sendAmount)}&destination_assets=${encodeURIComponent(params.toAsset === "XLM" ? "native" : `USDC:${issuer}`)}`;
 
   const res = await withRpcRetry(() => fetch(url, { cache: "no-store" }));
   if (!res.ok) throw new Error(`SDEX Horizon HTTP ${res.status}`);
-  const body = (await res.json()) as { _embedded?: { records?: Array<{ destination_amount: string; path?: unknown[] }> } };
+  const body = (await res.json()) as { _embedded?: { records?: Array<{ source_amount?: string; destination_amount: string; path?: unknown[] }> } };
   const recs = body._embedded?.records ?? [];
   if (recs.length === 0) throw new Error(`No SDEX liquidity path found for ${params.fromAsset} -> ${params.toAsset}`);
-  const best = [...recs].sort((a, b) => Number(b.destination_amount) - Number(a.destination_amount))[0];
-  const recvNum = Number(best.destination_amount);
+  const best = quoteMode === "exact_receive"
+    ? [...recs].filter((r) => Number(r.source_amount) > 0).sort((a, b) => Number(a.source_amount) - Number(b.source_amount))[0]
+    : [...recs].sort((a, b) => Number(b.destination_amount) - Number(a.destination_amount))[0];
+  if (!best) throw new Error(`No valid SDEX liquidity path for ${params.fromAsset} -> ${params.toAsset}`);
+  const sendNum = quoteMode === "exact_receive" ? Number(best.source_amount) : inputNum;
+  const recvNum = quoteMode === "exact_receive" ? inputNum : Number(best.destination_amount);
   const effectiveRate = recvNum / sendNum;
   const slippageBps = params.oracleMidRate > 0
     ? Math.max(0, Math.round(((params.oracleMidRate - effectiveRate) / params.oracleMidRate) * 10_000))
@@ -96,6 +107,7 @@ export async function fetchHorizonSdexQuote(params: {
     : 0;
 
   return {
+    quoteMode,
     fromAsset: params.fromAsset,
     toAsset: params.toAsset,
     sendAmount: sendNum.toFixed(4),

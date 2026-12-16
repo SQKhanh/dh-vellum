@@ -12,9 +12,10 @@ import { CloseAndReconcileCard } from "./CloseAndReconcileCard";
 import { PanelErrorBoundary } from "./shared/PanelErrorBoundary";
 
 export function BillingClosePanel({
-  vault, onStageBatch, onStageSingle, onToast,
+  vault, openBoardKey = 0, onStageBatch, onStageSingle, onToast,
 }: {
   vault: VaultState;
+  openBoardKey?: number;
   onStageBatch: (rows: BatchDraftRow[]) => void;
   onStageSingle: (assetCode: AssetCode, amountStr: string) => void;
   onToast: (msg: string, tone: "ok" | "error") => void;
@@ -31,7 +32,7 @@ export function BillingClosePanel({
         <ApRecurringCard vault={vault} bills={apBills} onBillsChange={setApBills} onStageBatch={onStageBatch} onStageSingle={onStageSingle} onToast={onToast} />
       </PanelErrorBoundary>
       <PanelErrorBoundary panelName="Month-End Close & Reconciliation">
-        <CloseAndReconcileCard vault={vault} arInvoices={arInvoices} apBills={apBills} onToast={onToast} />
+        <CloseAndReconcileCard vault={vault} arInvoices={arInvoices} apBills={apBills} openBoardKey={openBoardKey} onToast={onToast} />
       </PanelErrorBoundary>
     </div>
   );

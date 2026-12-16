@@ -9,26 +9,24 @@ import { addressSha256Bytes } from "@/adapters/xdrCodec";
 import deployment from "@/config/testnet-deployment.json";
 import type { InvoiceMetadata } from "@/domain/exports";
 import { buildRecoveryPayloadObject, type OfflineRecoveryBundleV1 } from "@/domain/recoveryKit";
+import { createBrowserStorageAdapter, safeJsonParse, type StorageAdapter } from "@/domain/storageAdapter";
 import type { VaultState } from "@/domain/types";
 import type { SandboxSignerSet } from "./txBuilder";
 
 const INV_KEY = "vellum:invoice:v1:";
 const SB_KEY = "vellum:sandbox:v1:";
 
-export async function rememberInvoiceMetadata(canonicalJson: string, meta: InvoiceMetadata): Promise<void> {
-  if (typeof window === "undefined") return;
-  window.localStorage.setItem(`${INV_KEY}${bytesToHex(await sha256Bytes(new TextEncoder().encode(canonicalJson)))}`, JSON.stringify(meta));
+export async function rememberInvoiceMetadata(canonicalJson: string, meta: InvoiceMetadata, storage: StorageAdapter = createBrowserStorageAdapter()): Promise<void> {
+  storage.setItem(`${INV_KEY}${bytesToHex(await sha256Bytes(new TextEncoder().encode(canonicalJson)))}`, JSON.stringify(meta));
 }
-export function lookupInvoiceMetadata(hashHex: string): InvoiceMetadata | null {
-  if (typeof window === "undefined") return null;
-  try { const r = window.localStorage.getItem(`${INV_KEY}${hashHex}`); return r ? JSON.parse(r) as InvoiceMetadata : null; } catch { return null; }
+export function lookupInvoiceMetadata(hashHex: string, storage: StorageAdapter = createBrowserStorageAdapter()): InvoiceMetadata | null {
+  return safeJsonParse<InvoiceMetadata>(storage.getItem(`${INV_KEY}${hashHex}`));
 }
-export function loadSandboxSigners(vaultId: string): SandboxSignerSet | null {
-  if (typeof window === "undefined") return null;
-  try { const r = window.localStorage.getItem(`${SB_KEY}${vaultId}`); return r ? JSON.parse(r) as SandboxSignerSet : null; } catch { return null; }
+export function loadSandboxSigners(vaultId: string, storage: StorageAdapter = createBrowserStorageAdapter()): SandboxSignerSet | null {
+  return safeJsonParse<SandboxSignerSet>(storage.getItem(`${SB_KEY}${vaultId}`));
 }
-export function saveSandboxSigners(set: SandboxSignerSet): void {
-  if (typeof window !== "undefined") window.localStorage.setItem(`${SB_KEY}${set.vaultId}`, JSON.stringify(set));
+export function saveSandboxSigners(set: SandboxSignerSet, storage: StorageAdapter = createBrowserStorageAdapter()): void {
+  storage.setItem(`${SB_KEY}${set.vaultId}`, JSON.stringify(set));
 }
 
 export interface LaunchSandboxOptions {

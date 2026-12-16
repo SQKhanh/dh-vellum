@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, Download, History, Printer } from "lucide-react";
 import type { ApBillItem } from "@/domain/apPayroll";
 import { buildAuditPackCsv, buildErpAccountingCsv } from "@/domain/exports";
@@ -23,11 +23,12 @@ function dl(name: string, body: string) {
 }
 
 export function CloseAndReconcileCard({
-  vault, arInvoices, apBills, onToast,
+  vault, arInvoices, apBills, openBoardKey = 0, onToast,
 }: {
   vault: VaultState;
   arInvoices: ArInvoicePayload[];
   apBills: ApBillItem[];
+  openBoardKey?: number;
   onToast: (msg: string, tone: "ok" | "error") => void;
 }) {
   const network = useVaultNetwork();
@@ -35,6 +36,8 @@ export function CloseAndReconcileCard({
   const [filter, setFilter] = useState<"ALL" | "RECONCILED" | "NEEDS_CODING">("ALL");
   const [boardOpen, setBoardOpen] = useState(false);
   const [loadingHist, setLoadingHist] = useState(false);
+
+  useEffect(() => { if (openBoardKey > 0) setBoardOpen(true); }, [openBoardKey]);
 
   const recon = useMemo(() => reconcileTreasuryLedger(vault, arInvoices, apBills, stitched), [vault, arInvoices, apBills, stitched]);
   const rows = useMemo(() => recon.records.filter((r) =>
@@ -83,7 +86,7 @@ export function CloseAndReconcileCard({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-1">
-        <div className="flex gap-1.5">
+        <div className="flex flex-wrap gap-1.5">
           {(["ALL", "RECONCILED", "NEEDS_CODING"] as const).map((f) => (
             <button key={f} type="button" onClick={() => setFilter(f)} className={`min-h-[44px] px-3 font-medium ${filter === f ? "btn-primary" : "btn-secondary"}`}>
               {f === "ALL" ? `All (${recon.records.length})` : f === "RECONCILED" ? `Reconciled (${recon.reconciledCount})` : `Needs Coding (${recon.needsCodingCount})`}

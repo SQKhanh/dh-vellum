@@ -2,10 +2,12 @@
 
 import { useEffect, useState } from "react";
 import { ArrowRightLeft } from "lucide-react";
+import { deriveRebalanceClearSign } from "@/domain/clearSign";
 import { isValidPositiveDecimal, tokensToStroops } from "@/domain/policyMath";
 import type { DeficitRebalanceSuggestion } from "@/domain/runwayEngine";
 import type { AssetCode, VaultState } from "@/domain/types";
 import type { SandboxSignerSet } from "@/services/txBuilder";
+import { ClearSignBox } from "./shared/ClearSignBox";
 import { Panel } from "./shared/StatusHelpers";
 
 export function RebalanceLanesCard({
@@ -69,6 +71,7 @@ export function RebalanceLanesCard({
           </button>
         </div>
       </div>
+      <ClearSignBox plan={deriveRebalanceClearSign(vault, fromLane, toLane, assetCode, amountStr)} />
     </Panel>
   );
 }

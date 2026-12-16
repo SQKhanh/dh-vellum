@@ -40,6 +40,7 @@ export async function quoteSdexWithSwiftComparison(params: {
   xlmUsdPrice: number;
   usdcUsdPrice: number;
   network?: NetworkId;
+  quoteMode?: "exact_send" | "exact_receive";
 }): Promise<{ quote: SdexQuoteResult; comparison: SwiftSavingsComparison }> {
   const mid = params.fromAsset === params.toAsset
     ? 1
@@ -53,9 +54,10 @@ export async function quoteSdexWithSwiftComparison(params: {
     sendAmount: params.sendAmount,
     oracleMidRate: mid,
     network: params.network,
+    quoteMode: params.quoteMode,
   });
   const principalUsdCents = Math.round(
-    Number(params.sendAmount) * (params.fromAsset === "XLM" ? params.xlmUsdPrice : params.usdcUsdPrice) * 100,
+    Number(quote.sendAmount) * (params.fromAsset === "XLM" ? params.xlmUsdPrice : params.usdcUsdPrice) * 100,
   );
   return { quote, comparison: compareSdexVsSwift(principalUsdCents, quote.slippageBps) };
 }

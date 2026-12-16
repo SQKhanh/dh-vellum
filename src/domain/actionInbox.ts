@@ -1,3 +1,5 @@
+import type { ApBillItem } from "./apPayroll";
+import { isApBillDueUrgent } from "./apPayroll";
 import { formatUsdCents, stroopsToUsdCentsCeil } from "./policyMath";
 import type { SavedVaultEntity } from "./storageAdapter";
 import type { VaultState } from "./types";
@@ -7,7 +9,7 @@ export type InboxRole = "cfo" | "proposer" | "delegate" | "auditor";
 export interface ActionInboxItem {
   id: string;
   severity: "critical" | "warn" | "info";
-  category: "execute" | "approval" | "frozen" | "incident" | "ttl" | "velocity";
+  category: "execute" | "approval" | "frozen" | "incident" | "ttl" | "velocity" | "ap_due";
   title: string;
   detail: string;
   targetTab: "transfers" | "subaccounts" | "close" | "governance";
@@ -25,7 +27,12 @@ export interface ConsolidatedLiquidity {
   urgentActionCount: number;
 }
 
-export function deriveActionInboxItems(vault: VaultState, role: InboxRole, nowSec = vault.ledger.closeTimeSec): ActionInboxItem[] {
+export function deriveActionInboxItems(
+  vault: VaultState,
+  role: InboxRole,
+  nowSec = vault.ledger.closeTimeSec,
+  apBills: ApBillItem[] = [],
+): ActionInboxItem[] {
   const items: ActionInboxItem[] = [];
   if (vault.config.globalFrozen) {
     items.push({ id: "global-freeze", severity: "critical", category: "frozen", title: "Global Vault Emergency Pause Active", detail: "All fast-path and batch settlements are suspended until CFO ML-DSA-65 unfreezes.", targetTab: "governance", ctaLabel: "Review Freeze" });
@@ -71,6 +78,23 @@ export function deriveActionInboxItems(vault: VaultState, role: InboxRole, nowSe
   if (vault.incidents.length > 0 && role === "auditor") {
     const latest = vault.incidents[vault.incidents.length - 1];
     items.push({ id: `inc-${latest.id}`, severity: "warn", category: "incident", title: `Audit Incident #${latest.id} (Lane #${latest.laneId})`, detail: `${latest.reasonLabel} · Verified on-chain incident log.`, targetTab: "governance", ctaLabel: "Export Audit" });
+  }
+
+  if (role !== "auditor") {
+    for (const bill of apBills) {
+      const urg = isApBillDueUrgent(bill, nowSec * 1000);
+      if (!urg) continue;
+      items.push({
+        id: `ap-${bill.id}`,
+        severity: urg === "overdue" ? "critical" : "warn",
+        category: "ap_due",
+        title: urg === "overdue" ? `Overdue AP Bill ${bill.invoiceNumber} (${bill.amountStr} ${bill.assetCode})` : `AP Bill ${bill.invoiceNumber} Due <= 48h (${bill.amountStr} ${bill.assetCode})`,
+        detail: `${bill.vendorName} · GL ${bill.glCode} · Due ${bill.dueDateIso}`,
+        targetTab: "close",
+        ctaLabel: "Review & Pay",
+        laneId: bill.laneId,
+      });
+    }
   }
 
   const rank = { critical: 0, warn: 1, info: 2 };

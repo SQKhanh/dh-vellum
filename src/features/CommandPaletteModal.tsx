@@ -2,14 +2,18 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Command, CornerDownLeft, Search, X } from "lucide-react";
+import type { ApBillItem } from "@/domain/apPayroll";
 import { runTreasuryCommand, type CommandExecution } from "@/domain/commandEngine";
 import { deriveRunwaySnapshot } from "@/domain/runwayEngine";
+import type { SavedVaultEntity } from "@/domain/storageAdapter";
 import type { VaultState } from "@/domain/types";
 
 export function CommandPaletteModal({
-  open, vault, readOnlyInspect = false, onClose, onExecute,
+  open, vault, readOnlyInspect = false, savedVaults = [], apBills = [], onClose, onExecute,
 }: {
-  open: boolean; vault: VaultState; readOnlyInspect?: boolean; onClose: () => void; onExecute: (exec: CommandExecution) => void;
+  open: boolean; vault: VaultState; readOnlyInspect?: boolean;
+  savedVaults?: SavedVaultEntity[]; apBills?: ApBillItem[];
+  onClose: () => void; onExecute: (exec: CommandExecution) => void;
 }) {
   const [query, setQuery] = useState("");
   const [idx, setIdx] = useState(0);
@@ -20,8 +24,8 @@ export function CommandPaletteModal({
   }, [open, vault]);
   const results = useMemo(() => {
     if (!open || !runway) return [];
-    try { return runTreasuryCommand(query, vault, runway, readOnlyInspect); } catch { return []; }
-  }, [open, query, vault, runway, readOnlyInspect]);
+    try { return runTreasuryCommand(query, vault, runway, readOnlyInspect, { savedVaults, apBills, activeVaultId: vault.vaultId }); } catch { return []; }
+  }, [open, query, vault, runway, readOnlyInspect, savedVaults, apBills]);
 
   useEffect(() => {
     if (!open) { setQuery(""); setIdx(0); }

@@ -31,6 +31,16 @@ export function createMemoryStorage(initial: Record<string, string> = {}): Stora
   };
 }
 
+/** Single canonical browser localStorage wrapper implementing StorageAdapter. */
+export function createBrowserStorageAdapter(): StorageAdapter {
+  if (typeof window === "undefined" || !window.localStorage) return createMemoryStorage();
+  return {
+    getItem: (k) => { try { return window.localStorage.getItem(k); } catch { return null; } },
+    setItem: (k, v) => { try { window.localStorage.setItem(k, v); } catch { /* ignore quota */ } },
+    removeItem: (k) => { try { window.localStorage.removeItem(k); } catch { /* noop */ } },
+  };
+}
+
 export function safeJsonParse<T>(raw: string | null): T | null {
   if (!raw || typeof raw !== "string") return null;
   try {

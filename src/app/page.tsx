@@ -6,9 +6,11 @@ import deployment from "@/config/testnet-deployment.json";
 import type { CommandExecution } from "@/domain/commandEngine";
 import { buildAuditPackCsv, buildErpAccountingCsv } from "@/domain/exports";
 import type { BatchDraftRow } from "@/domain/policyMath";
+import { buildQuickBooksJournalCsv, buildXeroAccountingCsv } from "@/domain/reconcileAndErp";
 import type { DeficitRebalanceSuggestion, MacroStressInput } from "@/domain/runwayEngine";
 import type { NetworkId, SavedVaultEntity } from "@/domain/storageAdapter";
 import type { AssetCode, VaultState } from "@/domain/types";
+import { defaultApStore } from "@/services/apStoreService";
 import { BillingClosePanel } from "@/features/BillingClosePanel";
 import { CommandHeader, type ActiveRole, type AppTab } from "@/features/CommandHeader";
 import { CommandPaletteModal } from "@/features/CommandPaletteModal";
@@ -58,7 +60,9 @@ export default function HomePage() {
   const [externalMacro, setExternalMacro] = useState<MacroStressInput | null>(null);
   const [stagedRebalance, setStagedRebalance] = useState<DeficitRebalanceSuggestion | null>(null);
   const [prefillPay, setPrefillPay] = useState<{ key: number; assetCode: AssetCode; amountStr: string } | null>(null);
+  const [prefillFx, setPrefillFx] = useState<{ key: number; assetCode: AssetCode; amountStr: string } | null>(null);
   const [prefillBatch, setPrefillBatch] = useState<{ key: number; rows: BatchDraftRow[] } | null>(null);
+  const [openBoardKey, setOpenBoardKey] = useState(0);
   const [toast, setToast] = useState<{ msg: string; tone: "ok" | "error" } | null>(null);
   const gPressedAt = useRef<number>(0);
 
@@ -155,13 +159,25 @@ export default function HomePage() {
     if (exec.tab) setActiveTab(exec.tab);
     if (exec.type === "prefill_pay" && exec.assetCode && exec.amountStr) {
       setPrefillPay({ key: Date.now(), assetCode: exec.assetCode, amountStr: exec.amountStr });
+    } else if (exec.type === "prefill_fx" && exec.assetCode && exec.amountStr) {
+      setPrefillFx({ key: Date.now(), assetCode: exec.assetCode, amountStr: exec.amountStr });
+    } else if (exec.type === "stage_rebalance" && exec.suggestion) {
+      setStagedRebalance(exec.suggestion);
     } else if (exec.type === "stress_macro" && exec.xlmShockPct !== undefined) {
       setExternalMacro({ xlmShockPct: exec.xlmShockPct, usdcPriceUsd: 1, burnMultiplierPct: 100 });
     } else if (exec.type === "theme") toggleTheme();
     else if (exec.type === "open_wizard") setWizardOpen(true);
     else if (exec.type === "open_shortcuts") setShortcutsOpen(true);
-    else if (exec.type === "export_audit" && vault) downloadCsv(`vellum-audit-${vault.vaultId.slice(0, 8)}.csv`, buildAuditPackCsv(vault));
+    else if (exec.type === "open_board_report") setOpenBoardKey((k) => k + 1);
+    else if (exec.type === "switch_vault" && exec.targetVaultId) {
+      const reg = defaultVaultRegistry();
+      if (exec.targetNetwork) { reg.setNetwork(exec.targetNetwork); setNetwork(exec.targetNetwork); }
+      reg.setActiveVaultId(exec.targetVaultId);
+      setVaultId(exec.targetVaultId);
+    } else if (exec.type === "export_audit" && vault) downloadCsv(`vellum-audit-${vault.vaultId.slice(0, 8)}.csv`, buildAuditPackCsv(vault));
     else if (exec.type === "export_erp" && vault) downloadCsv(`vellum-erp-${vault.vaultId.slice(0, 8)}.csv`, buildErpAccountingCsv(vault));
+    else if (exec.type === "export_quickbooks" && vault) downloadCsv(`vellum-quickbooks-${vault.vaultId.slice(0, 8)}.csv`, buildQuickBooksJournalCsv(vault, defaultApStore().listApBills(vault.vaultId)));
+    else if (exec.type === "export_xero" && vault) downloadCsv(`vellum-xero-${vault.vaultId.slice(0, 8)}.csv`, buildXeroAccountingCsv(vault, defaultApStore().listApBills(vault.vaultId)));
   };
 
   const readOnlyInspect = network === "mainnet";
@@ -227,7 +243,7 @@ export default function HomePage() {
           )}
           {activeTab === "transfers" && (
             <PanelErrorBoundary panelName="Transfers">
-              <TransfersPanel key={vault.vaultId} vault={vault} signers={readOnlyInspect ? null : signers} activeRole={activeRole} freighterAddr={readOnlyInspect ? null : freighterAddr} readOnlyInspect={readOnlyInspect} prefill={prefillPay} prefillBatch={prefillBatch} onRefresh={() => refresh(vault.vaultId, network, true)} onToast={notify} />
+              <TransfersPanel key={vault.vaultId} vault={vault} signers={readOnlyInspect ? null : signers} activeRole={activeRole} freighterAddr={readOnlyInspect ? null : freighterAddr} readOnlyInspect={readOnlyInspect} prefill={prefillPay} prefillFx={prefillFx} prefillBatch={prefillBatch} onRefresh={() => refresh(vault.vaultId, network, true)} onToast={notify} />
             </PanelErrorBoundary>
           )}
           {activeTab === "subaccounts" && (
@@ -238,7 +254,7 @@ export default function HomePage() {
           {activeTab === "close" && (
             <PanelErrorBoundary panelName="Close & Billing">
               <BillingClosePanel
-                key={vault.vaultId} vault={vault}
+                key={vault.vaultId} vault={vault} openBoardKey={openBoardKey}
                 onStageBatch={(rows) => { setPrefillBatch({ key: Date.now(), rows }); setActiveTab("transfers"); }}
                 onStageSingle={(assetCode, amountStr) => { setPrefillPay({ key: Date.now(), assetCode, amountStr }); setActiveTab("transfers"); }}
                 onToast={notify}
@@ -252,7 +268,7 @@ export default function HomePage() {
           )}
 
           <OrgSetupModal open={wizardOpen} deploying={deploying} freighterAddr={freighterAddr} onClose={() => setWizardOpen(false)} onDeploy={(p) => void deployAndActivate(p)} />
-          <CommandPaletteModal open={paletteOpen} vault={vault} readOnlyInspect={readOnlyInspect} onClose={() => setPaletteOpen(false)} onExecute={handleCommandExec} />
+          <CommandPaletteModal open={paletteOpen} vault={vault} readOnlyInspect={readOnlyInspect} savedVaults={entities} apBills={defaultApStore().listApBills(vault.vaultId)} onClose={() => setPaletteOpen(false)} onExecute={handleCommandExec} />
           <ShortcutsHelpModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
         </NetworkProvider>
       )}

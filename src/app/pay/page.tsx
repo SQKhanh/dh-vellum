@@ -9,7 +9,7 @@ import { explorerContractUrl, explorerTxUrl } from "@/domain/links";
 import { shortenAddr } from "@/domain/policyMath";
 import { QrCodeBox } from "@/features/shared/QrCodeBox";
 import { CopyPill } from "@/features/shared/StatusHelpers";
-import { checkArInvoiceSettlement, payArInvoiceWithFreighter } from "@/services/receiptService";
+import { checkArInvoiceSettlement, demoPayXlmInvoiceTestnet, fetchLiveInvoiceUsdValuation, payArInvoiceWithFreighter } from "@/services/receiptService";
 import { connectFreighterWallet } from "@/services/sandboxClient";
 
 function PayPortalInner() {
@@ -19,6 +19,7 @@ function PayPortalInner() {
   const [paidInfo, setPaidInfo] = useState<{ txHash: string; ledger: number | null } | null>(null);
   const [checking, setChecking] = useState(false);
   const [paying, setPaying] = useState(false);
+  const [usdVal, setUsdVal] = useState<{ usdFormatted: string; unitUsd: string; source: string } | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
 
   const checkLive = useCallback(async () => {
@@ -30,6 +31,11 @@ function PayPortalInner() {
     } catch { /* silent background poll */ } finally {
       setChecking(false);
     }
+  }, [decoded]);
+
+  useEffect(() => {
+    if (!decoded.ok) return;
+    void fetchLiveInvoiceUsdValuation(decoded.invoice).then(setUsdVal).catch(() => {});
   }, [decoded]);
 
   useEffect(() => {
@@ -57,21 +63,29 @@ function PayPortalInner() {
   }
 
   const inv = decoded.invoice;
-  const handleFreighterPay = async () => {
+  const runSettlement = async (fn: () => Promise<{ hash: string }>, initMsg: string | null, okPrefix: string) => {
     setPaying(true);
-    setMsg(null);
+    setMsg(initMsg);
     try {
-      const addr = freighterAddr || (await connectFreighterWallet());
-      setFreighterAddr(addr);
-      const r = await payArInvoiceWithFreighter(inv, addr);
+      const r = await fn();
       setPaidInfo({ txHash: r.hash, ledger: null });
-      setMsg(`Settlement confirmed on Stellar (${r.hash.slice(0, 10)}...)`);
+      setMsg(`${okPrefix} (${r.hash.slice(0, 10)}...)`);
     } catch (e) {
       setMsg(e instanceof Error ? e.message : "Payment failed");
     } finally {
       setPaying(false);
     }
   };
+  const handleFreighterPay = () => runSettlement(async () => {
+    const addr = freighterAddr || (await connectFreighterWallet());
+    setFreighterAddr(addr);
+    return payArInvoiceWithFreighter(inv, addr);
+  }, null, "Settlement confirmed on Stellar");
+  const handleDemoPay = () => runSettlement(
+    () => demoPayXlmInvoiceTestnet(inv),
+    "Funding ephemeral Testnet Friendbot payer & submitting to W...",
+    "Demo XLM payment confirmed on Stellar Testnet",
+  );
 
   return (
     <main className="mx-auto max-w-2xl px-4 py-8 sm:px-6 space-y-5">
@@ -106,6 +120,7 @@ function PayPortalInner() {
             <div className="subtle-panel p-3.5">
               <div style={{ color: "var(--ink-muted)" }}>Amount Due ({inv.network.toUpperCase()})</div>
               <div className="mt-0.5 text-2xl font-bold num-tabular">{inv.amountStr} {inv.assetCode}</div>
+              {usdVal && <div className="mt-0.5 text-xs font-medium num-tabular" style={{ color: "var(--accent-ok)" }}>≈ {usdVal.usdFormatted} ({usdVal.unitUsd} / {inv.assetCode} · {usdVal.source})</div>}
               {inv.memo && <div className="mt-1" style={{ color: "var(--ink-secondary)" }}>Memo: {inv.memo}</div>}
             </div>
             <div className="subtle-panel p-3 space-y-1.5">
@@ -142,6 +157,11 @@ function PayPortalInner() {
             <button type="button" disabled={inv.network !== "testnet" || paying} onClick={() => void handleFreighterPay()} className="btn-primary inline-flex min-h-[44px] items-center gap-1.5 px-4 font-medium disabled:opacity-45">
               <Wallet className="h-4 w-4" /><span>{paying ? "Confirming Settlement..." : inv.network === "testnet" ? "Pay Now with Freighter (Testnet)" : "Send Funds to W... (Mainnet)"}</span>
             </button>
+            {inv.network === "testnet" && inv.assetCode === "XLM" && (
+              <button type="button" disabled={paying} onClick={() => void handleDemoPay()} className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3.5 font-medium disabled:opacity-45">
+                <span>Demo Pay (Friendbot Wallet)</span>
+              </button>
+            )}
             <button type="button" disabled={checking} onClick={() => void checkLive()} className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3.5 font-medium">
               <RefreshCw className={`h-3.5 w-3.5 ${checking ? "animate-spin" : ""}`} /><span>Check Settlement</span>
             </button>

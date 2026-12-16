@@ -25,11 +25,12 @@ import { useVaultNetwork } from "./shared/StatusHelpers";
 import { SingleTransferCard } from "./SingleTransferCard";
 
 export function TransfersPanel({
-  vault, signers, activeRole, freighterAddr, readOnlyInspect = false, prefill, prefillBatch, onRefresh, onToast,
+  vault, signers, activeRole, freighterAddr, readOnlyInspect = false, prefill, prefillFx, prefillBatch, onRefresh, onToast,
 }: {
   vault: VaultState; signers: SandboxSignerSet | null; activeRole: ActiveRole;
   freighterAddr: string | null; readOnlyInspect?: boolean;
   prefill?: { key: number; assetCode: AssetCode; amountStr: string } | null;
+  prefillFx?: { key: number; assetCode: AssetCode; amountStr: string } | null;
   prefillBatch?: { key: number; rows: BatchDraftRow[] } | null;
   onRefresh: () => Promise<void>; onToast: (msg: string, tone: "ok" | "error") => void;
 }) {
@@ -174,7 +175,7 @@ export function TransfersPanel({
       />
 
       <PanelErrorBoundary panelName="Cross-Border FX & Claimable Escrow">
-        <CrossBorderFxCard vault={vault} signers={signers} freighterAddr={freighterAddr} readOnlyInspect={readOnlyInspect} onRefresh={onRefresh} onToast={onToast} />
+        <CrossBorderFxCard vault={vault} signers={signers} freighterAddr={freighterAddr} readOnlyInspect={readOnlyInspect} prefillFx={prefillFx} onRefresh={onRefresh} onToast={onToast} />
       </PanelErrorBoundary>
 
       <AgentCliCard

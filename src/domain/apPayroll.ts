@@ -64,6 +64,14 @@ const ISO_RX = /^\d{4}-\d{2}-\d{2}$/;
 export const toGlCode = (raw: unknown): GlAccountCode =>
   typeof raw === "string" && VALID_GL.has(raw as GlAccountCode) ? (raw as GlAccountCode) : "6200";
 
+export function isApBillDueUrgent(bill: ApBillItem, nowMs = Date.now()): "overdue" | "due_soon" | null {
+  if (bill.status === "Settled" || !ISO_RX.test(bill.dueDateIso.trim())) return null;
+  const dueMs = Date.parse(`${bill.dueDateIso.trim()}T23:59:59Z`);
+  if (!Number.isFinite(dueMs)) return null;
+  if (dueMs < nowMs) return "overdue";
+  return dueMs - nowMs <= 48 * 3_600_000 ? "due_soon" : null;
+}
+
 export function sanitizeApBills(raw: unknown): ApBillItem[] {
   if (!Array.isArray(raw)) return [];
   const out: ApBillItem[] = [];

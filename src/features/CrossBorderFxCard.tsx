@@ -1,13 +1,14 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { ArrowLeftRight, CheckCircle2, Coins, Globe2, LockKeyhole, Sparkles } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
+import { ArrowLeftRight, CheckCircle2, Coins, Copy, ExternalLink, Globe2, LockKeyhole } from "lucide-react";
 import { formatUsdCents } from "@/domain/policyMath";
 import { deriveVaultCumulativeSwiftSavings, type SdexQuoteResult, type SwiftSavingsComparison } from "@/domain/stellarFx";
 import type { AssetCode, VaultState } from "@/domain/types";
 import type { SandboxSignerSet } from "@/services/sandboxClient";
 import {
-  submitActivateUsdcTrustline, submitClaimableUsdcEscrow, submitClaimBalanceById, submitTestnetSdexSwap,
+  submitClaimableUsdcEscrow, submitClaimBalanceById, submitTestnetSdexSwap,
 } from "@/services/claimableTxBuilder";
 import {
   loadClaimableBalances, quoteSdexWithSwiftComparison, scanRecipientReadiness, type ClaimableBalanceItem,
@@ -15,19 +16,28 @@ import {
 import { Panel, StatusLabel, useVaultNetwork } from "./shared/StatusHelpers";
 
 export function CrossBorderFxCard({
-  vault, signers, freighterAddr, readOnlyInspect, onRefresh, onToast,
+  vault, signers, freighterAddr, readOnlyInspect, prefillFx, onRefresh, onToast,
 }: {
   vault: VaultState;
   signers: SandboxSignerSet | null;
   freighterAddr: string | null;
   readOnlyInspect: boolean;
+  prefillFx?: { key: number; assetCode: AssetCode; amountStr: string } | null;
   onRefresh: () => Promise<void>;
   onToast: (msg: string, tone: "ok" | "error") => void;
 }) {
   const network = useVaultNetwork();
   const [fromAsset, setFromAsset] = useState<AssetCode>("XLM");
+  const [quoteMode, setQuoteMode] = useState<"exact_send" | "exact_receive">("exact_send");
   const [sendAmount, setSendAmount] = useState("100");
   const [quoteData, setQuoteData] = useState<{ quote: SdexQuoteResult; comparison: SwiftSavingsComparison } | null>(null);
+
+  useEffect(() => {
+    if (!prefillFx) return;
+    setFromAsset(prefillFx.assetCode);
+    setSendAmount(prefillFx.amountStr);
+    setQuoteData(null);
+  }, [prefillFx]);
 
   const [escrowRecip, setEscrowRecip] = useState(() => vault.lanes[0]?.allowedRecipients[0] ?? "");
   const [escrowAmt, setEscrowAmt] = useState("2.5");
@@ -48,7 +58,7 @@ export function CrossBorderFxCard({
 
   const handleQuote = () => void runTask("quote", async () => {
     const res = await quoteSdexWithSwiftComparison({
-      fromAsset, toAsset, sendAmount,
+      fromAsset, toAsset, sendAmount, quoteMode,
       xlmUsdPrice: Math.max(0.01, vault.xlmOracle.conservativeMicro / 1e8),
       usdcUsdPrice: Math.max(0.01, vault.usdcOracle.conservativeMicro / 1e8),
       network,
@@ -93,9 +103,15 @@ export function CrossBorderFxCard({
     >
       <div className="grid gap-4 lg:grid-cols-2 text-xs">
         <div className="subtle-panel p-3.5 space-y-2.5">
-          <div className="flex items-center justify-between font-semibold">
+          <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
             <span className="inline-flex items-center gap-1.5"><Globe2 className="h-4 w-4" /> Live SDEX Quote vs Bank SWIFT</span>
-            <StatusLabel tone="neutral" text={network === "mainnet" ? "Mainnet SDEX" : "Testnet SDEX"} />
+            <div className="flex gap-1" role="group" aria-label="SDEX Quote Mode">
+              {(["exact_send", "exact_receive"] as const).map((m) => (
+                <button key={m} type="button" onClick={() => { setQuoteMode(m); setQuoteData(null); }} className={`min-h-[44px] px-2.5 text-[11px] font-medium ${quoteMode === m ? "btn-primary" : "btn-secondary"}`}>
+                  {m === "exact_send" ? "Exact Send" : "Exact Receive"}
+                </button>
+              ))}
+            </div>
           </div>
           <div className="grid gap-2 sm:grid-cols-[1fr_1.2fr_auto] items-end">
             <label className="space-y-1">
@@ -106,7 +122,7 @@ export function CrossBorderFxCard({
               </select>
             </label>
             <label className="space-y-1">
-              <span>Send ({fromAsset})</span>
+              <span>{quoteMode === "exact_receive" ? `Recipient Receives (${toAsset})` : `Send (${fromAsset})`}</span>
               <input value={sendAmount} onChange={(e) => setSendAmount(e.target.value)} className="field-input num-tabular min-h-[44px] w-full px-2.5" />
             </label>
             <button type="button" disabled={busy !== null} onClick={handleQuote} className="btn-primary inline-flex min-h-[44px] items-center gap-1.5 px-3 font-medium">
@@ -117,7 +133,7 @@ export function CrossBorderFxCard({
           {quoteData && (
             <div className="surface-panel p-3 space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2 font-semibold num-tabular">
-                <span>Est. Receive: {quoteData.quote.receiveAmount} {quoteData.quote.toAsset}</span>
+                <span>{quoteData.quote.quoteMode === "exact_receive" ? `Est. Send: ${quoteData.quote.sendAmount} ${quoteData.quote.fromAsset}` : `Est. Receive: ${quoteData.quote.receiveAmount} ${quoteData.quote.toAsset}`}</span>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span>Slippage: {quoteData.quote.slippageBps} bps ({quoteData.quote.hopCount} hop)</span>
                   {(quoteData.quote.oraclePremiumPct ?? 0) > 20 && (
@@ -155,13 +171,20 @@ export function CrossBorderFxCard({
           <div className="flex flex-wrap gap-2">
             <button type="button" disabled={!canTransact || busy !== null} onClick={handleEscrowCreate} className="btn-primary min-h-[44px] px-3 font-medium disabled:opacity-45">Create Claimable USDC</button>
             <button type="button" disabled={busy !== null} onClick={handleLoadClaimables} className="btn-secondary min-h-[44px] px-3 font-medium">Scan Claimables</button>
+            <Link href={`/claim?addr=${encodeURIComponent(claimAddr || escrowRecip)}&asset=USDC&net=${network}`} className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 font-medium">
+              <ExternalLink className="h-3.5 w-3.5" /><span>Open /claim Portal</span>
+            </Link>
             <button
               type="button"
-              disabled={!freighterAddr || readOnlyInspect || busy !== null}
-              onClick={() => freighterAddr && void runTask("trust", () => submitActivateUsdcTrustline({ accountAddress: freighterAddr, freighterAddr }).then((r) => { onToast(`USDC Trustline Enabled (${r.hash.slice(0, 10)}...)`, "ok"); }))}
-              className="btn-secondary inline-flex min-h-[44px] items-center gap-1 px-3 font-medium disabled:opacity-45"
+              onClick={() => {
+                const target = claimAddr.trim() || escrowRecip.trim();
+                const link = `${typeof window !== "undefined" ? window.location.origin : ""}/claim?addr=${encodeURIComponent(target)}&asset=USDC&net=${network}`;
+                navigator.clipboard.writeText(link).catch(() => {});
+                onToast("Copied shareable /claim + USDC Trustline setup link", "ok");
+              }}
+              className="btn-secondary inline-flex min-h-[44px] items-center gap-1 px-3 font-medium"
             >
-              <Sparkles className="h-3.5 w-3.5" /><span>1-Click USDC Trustline (Freighter)</span>
+              <Copy className="h-3.5 w-3.5" /><span>Copy /claim Link</span>
             </button>
           </div>
 

@@ -69,13 +69,13 @@ Measured directly against live Testnet V5 Showcase (`CBOY247RDDV4IFO4JY6SW2KDEN5
 
 ---
 
-## 5. End-to-End & Security Verification Gates (`Vellum OS 1.0.1 — Waves 1–4`)
+## 5. End-to-End & Security Verification Gates (`Vellum OS 1.1 — Phase 1B Complete`)
 
 | Gate | Command | Result |
 |---|---|---|
-| Anti-Slop Design & UI Audit | `node kill_ai_slop_scan.mjs src` | **`0` slop signals** across `116` files under `src` |
-| TypeScript & Layer Firewall | `npx tsc --noEmit && npm run check:arch` | **0 TS errors**, **0 ESLint errors/warnings**, **0 depcruise violations** (`137` modules, `606` deps), **`102/102` non-test TS/TSX/MJS files `<= 300` LOC (max `296`, max `261` in `src/`)**, **`29/29` Rust files `<= 300` LOC** |
-| TypeScript Unit & Property Suite | `npm test` | **20 files, 226/226 passed** (incl. `fast-check` + Testnet thin orderbook notice + `x402LiveStreamClient` 4-tab SDK & voucher stream + `/pay` `createdLedger` anti-false-positive + AP/Recurring idempotency + Reconciliation/QuickBooks/Xero + Fraud Shield + Attack-Path + SDEX + `<0.5ms` `x402`) |
+| Anti-Slop Design & UI Audit | `node kill_ai_slop_scan.mjs src` | **`0` slop signals** across `121` files under `src` |
+| TypeScript & Layer Firewall | `npx tsc --noEmit && npm run check:arch` | **0 TS errors**, **0 ESLint errors/warnings**, **0 depcruise violations** (`142` modules, `670` deps), **`107/107` non-test TS/TSX/MJS files `<= 300` LOC (max `277` in `src/app/page.tsx`)**, **`29/29` Rust files `<= 300` LOC**, `0` scattered `localStorage` |
+| TypeScript Unit & Property Suite | `npm test` | **21 files, 232/232 passed** (incl. `fast-check` + Wave 5 Action Inbox AP / Recurring Burn / Clear-Sign / Rich Vendor Profiles / 17 `⌘K` cmds + `strict-receive` SDEX + `<0.5ms` `x402`) |
 | Dependency Security | `npm audit --omit=dev` | **0 vulnerabilities** |
 | CLI Agent & Offline Recovery | `npm run agent:pay -- --dry-run` & `npm run verify:recovery -- --self-test --build-emergency-xdr --action UnfreezeLane --lane 103` | Live `LaneCfg #103` verified via `getLedgerEntries`; offline FIPS 204 `ML-DSA-65` recovery XDR verified |
-| Dual-Mode Playwright E2E | `npm run test:e2e` (`DEV` + `PROD` on port `3003`) | **DEV (`16.39s` sandbox) + PROD (`19.90s` sandbox) 100% pass**, `0` console/page errors, WCAG `>= 43.5px` width **and** height tap targets & `0` overflow across **all 5 tabs + `/pay` (`DUE 2026-12-31` anti-false-positive) + `/pay?i=TAMPERED` + `/receipt/[txHash]` + `/methodology` + `⌘K` + Org Wizard + Board Report + Shortcuts + Provenance Drawer at `390×844`**, Dynamic Nonce CSP verified across `/`, `/pay`, `/receipt/...`, live `x402` L1->voucher `#1..3`->close stream & live 45s timelock countdown -> **`Execute Settlement`** settled on-chain! |
+| Dual-Mode Playwright E2E | `npm run test:e2e` (`DEV` + `PROD` on port `3003`) | **DEV (`18.41s` sandbox) + PROD (`19.78s` sandbox) 100% pass**, `0` console/page/hydration errors, WCAG `>= 43.5px` width **and** height tap targets & `0` overflow across **all 5 tabs + `/pay` (live Oracle USD & Friendbot Demo Pay) + `/pay?i=TAMPERED` + `/claim` + `/receipt/[txHash]` + `/methodology` + 5 overlays at `390×844`**, Dynamic Nonce CSP verified across `/`, `/pay`, `/claim`, `/receipt/...`, live `Exact Receive` SDEX, High-Res QR PNG/SVG, Rich Vendors, Action Inbox `<= 48h` AP alert, live `x402` voucher `#1..3`, Clear-Sign ML-DSA-65 Governance pause & live 45s timelock -> **`Execute Settlement`** settled on-chain! |

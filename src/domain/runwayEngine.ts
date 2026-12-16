@@ -1,10 +1,12 @@
-import { stroopsToUsdCentsCeil } from "./policyMath";
+import type { RecurringTemplate } from "./apPayroll";
+import { stroopsToUsdCentsCeil, tokensToStroops } from "./policyMath";
 import type { AssetCode, LedgerEventItem, SubAccountLane, VaultState } from "./types";
 
 export interface MacroStressInput { xlmShockPct: number; usdcPriceUsd: number; burnMultiplierPct: number }
 
 export interface LaneRunwayItem {
   laneId: number; label: string; balanceUsdCents: number; dailyBurnUsdCents: number;
+  observedDailyUsdCents: number; recurringDailyUsdCents: number;
   runwayDays: number | null; capBreachedUnderShock: boolean; xlmBalanceStroops: string; usdcBalanceStroops: string;
 }
 
@@ -17,6 +19,7 @@ export interface DeficitRebalanceSuggestion {
 
 export interface RunwaySnapshot {
   baseNavUsdCents: number; shockedNavUsdCents: number; dailyBurnUsdCents: number; stressedBurnUsdCents: number;
+  observedDailyBurnUsdCents: number; recurringDailyBurnUsdCents: number;
   baseRunwayDays: number | null; stressedRunwayDays: number | null; bearRunwayDays: number | null;
   zeroCashDateIso: string | null; depegTriggered: boolean; pqEscalationCount: number;
   laneRunways: LaneRunwayItem[]; fanSeries: FanChartPoint[]; sourceEvents: LedgerEventItem[];
@@ -28,7 +31,11 @@ const LONG_HORIZONS = [0, 30, 60, 90, 120, 180];
 const isOutflowEvent = (e: LedgerEventItem) =>
   e.kind === "Policy Transfer" || e.kind === "Proposal Settled" || e.kind === "Batch Settled" || e.kind === "Disbursement Settled";
 
-export function deriveRunwaySnapshot(vault: VaultState, macro: MacroStressInput = { xlmShockPct: 0, usdcPriceUsd: 1, burnMultiplierPct: 100 }): RunwaySnapshot {
+export function deriveRunwaySnapshot(
+  vault: VaultState,
+  macro: MacroStressInput = { xlmShockPct: 0, usdcPriceUsd: 1, burnMultiplierPct: 100 },
+  recurringTemplates: RecurringTemplate[] = [],
+): RunwaySnapshot {
   const rawXlm = Number.isFinite(macro.xlmShockPct) ? macro.xlmShockPct : 0;
   const rawUsdc = Number.isFinite(macro.usdcPriceUsd) ? macro.usdcPriceUsd : 1;
   const rawBurn = Number.isFinite(macro.burnMultiplierPct) ? macro.burnMultiplierPct : 100;
@@ -59,27 +66,43 @@ export function deriveRunwaySnapshot(vault: VaultState, macro: MacroStressInput 
   const observedDays = Math.max(1, ((maxL - minL) * 5) / 86_400);
   const dailyFactor = observedDays > 1 ? observedDays : 7;
 
-  let [baseNav, shockNav, dailyBurn] = [0, 0, 0];
+  const perLaneRec = new Map<number, number>();
+  for (const tpl of recurringTemplates) {
+    const days = tpl.frequency === "Biweekly" ? 14 : 30;
+    for (const row of tpl.rows) {
+      const s = tokensToStroops(row.amountStr);
+      if (s <= 0n) continue;
+      const usd = stroopsToUsdCentsCeil(s, row.assetCode === "USDC" ? baseUp : baseXp);
+      perLaneRec.set(row.laneId, (perLaneRec.get(row.laneId) ?? 0) + Math.round(usd / days));
+    }
+  }
+
+  let [baseNav, shockNav, observedDailyBurnUsdCents, recurringDailyBurnUsdCents] = [0, 0, 0, 0];
   const laneRunways: LaneRunwayItem[] = vault.lanes.map((l: SubAccountLane) => {
     const xb = BigInt(l.xlmBalanceStroops || "0");
     const ub = BigInt(l.usdcBalanceStroops || "0");
     const baseUsd = stroopsToUsdCentsCeil(xb, baseXp) + stroopsToUsdCentsCeil(ub, baseUp);
     const shockUsd = stroopsToUsdCentsCeil(xb, shockXp) + stroopsToUsdCentsCeil(ub, shockUp);
     const laneHist = perLaneOutflow.get(l.laneId) ?? 0;
-    const laneDaily = l.dailySpentUsdCents > 0 ? Math.max(l.dailySpentUsdCents, Math.round(laneHist / dailyFactor)) : Math.round(laneHist / dailyFactor);
+    const obsDaily = l.dailySpentUsdCents > 0 ? Math.max(l.dailySpentUsdCents, Math.round(laneHist / dailyFactor)) : Math.round(laneHist / dailyFactor);
+    const recDaily = perLaneRec.get(l.laneId) ?? 0;
+    const laneDaily = obsDaily + recDaily;
     const shockDaily = Math.round((laneDaily * clampBurnPct) / 100);
     baseNav += baseUsd;
     shockNav += shockUsd;
-    dailyBurn += laneDaily;
+    observedDailyBurnUsdCents += obsDaily;
+    recurringDailyBurnUsdCents += recDaily;
     return {
       laneId: l.laneId, label: l.label, balanceUsdCents: shockUsd, dailyBurnUsdCents: shockDaily,
+      observedDailyUsdCents: obsDaily, recurringDailyUsdCents: recDaily,
       runwayDays: shockDaily > 0 ? Math.floor(shockUsd / shockDaily) : null,
       capBreachedUnderShock: clampXlmPct > 0 && shockUsd > 0 && l.singleTxCapUsdCents > 0 && Math.round(l.dailySpentUsdCents * (1 + clampXlmPct / 100)) > l.dailyCapUsdCents,
       xlmBalanceStroops: l.xlmBalanceStroops, usdcBalanceStroops: l.usdcBalanceStroops,
     };
   });
 
-  if (dailyBurn === 0 && totalHistOut > 0) dailyBurn = Math.max(1, Math.round(totalHistOut / dailyFactor));
+  if (observedDailyBurnUsdCents === 0 && totalHistOut > 0) observedDailyBurnUsdCents = Math.max(1, Math.round(totalHistOut / dailyFactor));
+  const dailyBurn = observedDailyBurnUsdCents + recurringDailyBurnUsdCents;
   const stressedBurn = Math.round((dailyBurn * clampBurnPct) / 100);
   const bearBurn = Math.round(stressedBurn * 1.25);
   const baseRunwayDays = dailyBurn > 0 ? Math.floor(baseNav / dailyBurn) : null;
@@ -108,7 +131,7 @@ export function deriveRunwaySnapshot(vault: VaultState, macro: MacroStressInput 
     : null;
   const suggestion = buildDeficitSuggestion(laneRunways, shockXp, shockUp);
 
-  return { baseNavUsdCents: baseNav, shockedNavUsdCents: shockNav, dailyBurnUsdCents: dailyBurn, stressedBurnUsdCents: stressedBurn, baseRunwayDays, stressedRunwayDays, bearRunwayDays, zeroCashDateIso, depegTriggered, pqEscalationCount, laneRunways, fanSeries, sourceEvents, suggestion };
+  return { baseNavUsdCents: baseNav, shockedNavUsdCents: shockNav, dailyBurnUsdCents: dailyBurn, stressedBurnUsdCents: stressedBurn, observedDailyBurnUsdCents, recurringDailyBurnUsdCents, baseRunwayDays, stressedRunwayDays, bearRunwayDays, zeroCashDateIso, depegTriggered, pqEscalationCount, laneRunways, fanSeries, sourceEvents, suggestion };
 }
 
 function buildDeficitSuggestion(lanes: LaneRunwayItem[], xlmP: bigint, usdcP: bigint): DeficitRebalanceSuggestion | null {

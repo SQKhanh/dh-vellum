@@ -1,11 +1,13 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Activity, ArrowRightLeft, ExternalLink, RotateCcw, X } from "lucide-react";
+import type { RecurringTemplate } from "@/domain/apPayroll";
 import { explorerTxUrl } from "@/domain/links";
 import { formatUsdCents } from "@/domain/policyMath";
 import { deriveRunwaySnapshot, type DeficitRebalanceSuggestion, type MacroStressInput } from "@/domain/runwayEngine";
 import type { VaultState } from "@/domain/types";
+import { AP_STORE_UPDATED_EVENT, defaultApStore } from "@/services/apStoreService";
 import { Panel, StatusLabel, useVaultNetwork } from "./shared/StatusHelpers";
 
 export function RunwayLabCard({
@@ -18,9 +20,18 @@ export function RunwayLabCard({
   const network = useVaultNetwork();
   const [macro, setMacro] = useState<MacroStressInput>({ xlmShockPct: 0, usdcPriceUsd: 1.0, burnMultiplierPct: 100 });
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [tracedDay, setTracedDay] = useState<number | null>(null);
+  const [templates, setTemplates] = useState<RecurringTemplate[]>(() => defaultApStore().listRecurringTemplates(vault));
+
+  useEffect(() => {
+    const sync = () => setTemplates(defaultApStore().listRecurringTemplates(vault));
+    sync();
+    window.addEventListener(AP_STORE_UPDATED_EVENT, sync);
+    return () => window.removeEventListener(AP_STORE_UPDATED_EVENT, sync);
+  }, [vault]);
 
   const activeMacro = externalMacro ?? macro;
-  const snap = useMemo(() => deriveRunwaySnapshot(vault, activeMacro), [vault, activeMacro]);
+  const snap = useMemo(() => deriveRunwaySnapshot(vault, activeMacro, templates), [vault, activeMacro, templates]);
   const maxUsd = Math.max(100, ...snap.fanSeries.flatMap((p) => [p.baseUsdCents, p.stressUsdCents]));
 
   const poly = (pick: (p: typeof snap.fanSeries[number]) => number) =>
@@ -46,10 +57,24 @@ export function RunwayLabCard({
     >
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-xs">
         <div className="subtle-panel p-3"><div style={{ color: "var(--ink-muted)" }}>Stressed NAV</div><div className="mt-0.5 text-base font-bold num-tabular">{formatUsdCents(snap.shockedNavUsdCents)}</div></div>
-        <div className="subtle-panel p-3"><div style={{ color: "var(--ink-muted)" }}>Observed Burn / Day</div><div className="mt-0.5 text-base font-bold num-tabular">{formatUsdCents(snap.stressedBurnUsdCents)}/d</div></div>
+        <div className="subtle-panel p-3"><div style={{ color: "var(--ink-muted)" }}>Observed + Recurring / Day</div><div className="mt-0.5 text-base font-bold num-tabular">{formatUsdCents(snap.stressedBurnUsdCents)}/d</div><div className="text-[11px] num-tabular" style={{ color: "var(--ink-muted)" }}>Chain {formatUsdCents(snap.observedDailyBurnUsdCents)} + Rec {formatUsdCents(snap.recurringDailyBurnUsdCents)}</div></div>
         <div className="subtle-panel p-3"><div style={{ color: "var(--ink-muted)" }}>Stress Runway</div><div className="mt-0.5 text-base font-bold num-tabular">{snap.stressedRunwayDays !== null ? `${snap.stressedRunwayDays} days` : "Healthy (0 burn)"}</div></div>
         <div className="subtle-panel p-3"><div style={{ color: "var(--ink-muted)" }}>Projected Zero-Cash Date</div><div className="mt-0.5 text-base font-bold num-tabular">{snap.zeroCashDateIso ?? "Unbounded"}</div></div>
       </div>
+
+      {snap.laneRunways.length > 0 && (
+        <div className="subtle-panel px-3.5 py-2.5 divide-y text-xs" style={{ borderColor: "var(--border-hairline)" }}>
+          {snap.laneRunways.map((l) => (
+            <div key={l.laneId} className="py-1.5 flex flex-wrap items-center justify-between gap-2" style={{ borderColor: "var(--border-hairline)" }}>
+              <span className="font-semibold">#{l.laneId} {l.label}</span>
+              <div className="flex flex-wrap items-center gap-3 num-tabular">
+                <span style={{ color: "var(--ink-secondary)" }}>{formatUsdCents(l.balanceUsdCents)} ({formatUsdCents(l.observedDailyUsdCents)}/d chain + {formatUsdCents(l.recurringDailyUsdCents)}/d rec)</span>
+                <StatusLabel tone={l.runwayDays !== null && l.runwayDays < 14 ? "warn" : "ok"} text={l.runwayDays !== null ? `${l.runwayDays}d` : "Healthy"} />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="grid gap-4 lg:grid-cols-[1fr_1.35fr] text-xs">
         <div className="subtle-panel p-3.5 space-y-3">
@@ -92,8 +117,8 @@ export function RunwayLabCard({
               const x = 30 + (i * 410) / Math.max(1, snap.fanSeries.length - 1);
               const y = 132 - Math.round((p.stressUsdCents / maxUsd) * 108);
               return (
-                <g key={p.day}>
-                  <rect x={x - 3} y={y - 3} width="6" height="6" rx="1" fill="var(--accent-primary)" />
+                <g key={p.day} className="cursor-pointer" onClick={(e) => { e.stopPropagation(); setTracedDay(p.day); setDrawerOpen(true); }}>
+                  <rect x={x - 4} y={y - 4} width="8" height="8" rx="1" fill="var(--accent-primary)" />
                   <text x={x - 8} y="148" fontSize="9" fill="currentColor" opacity="0.75">{p.day}d</text>
                 </g>
               );
@@ -117,7 +142,7 @@ export function RunwayLabCard({
       {drawerOpen && (
         <div className="subtle-panel p-3.5 space-y-2 text-xs">
           <div className="flex items-center justify-between font-semibold">
-            <span>Glass-Box Cashflow Source Provenance ({snap.sourceEvents.length} On-Chain Settlement(s))</span>
+            <span>Glass-Box Cashflow Source Provenance{tracedDay !== null ? ` (Horizon ${tracedDay}d)` : ""} ({snap.sourceEvents.length} Tx)</span>
             <button type="button" onClick={() => setDrawerOpen(false)} aria-label="Close traceability drawer" className="btn-secondary shrink-0 inline-flex min-h-[44px] min-w-[44px] items-center gap-1 px-2.5">
               <X className="h-3.5 w-3.5" /><span>Close</span>
             </button>

@@ -10,7 +10,9 @@ import { createBrowserStorageAdapter } from "./vaultRegistry";
 const AR_PREFIX = "vellum:ar:v1:";
 const AP_PREFIX = "vellum:ap:v1:";
 const REC_PREFIX = "vellum:rec:v1:";
+export const AP_STORE_UPDATED_EVENT = "vellum:ap-store-updated";
 const MAX_PDF_BYTES = 25 * 1024 * 1024;
+const emitUpdate = () => { if (typeof window !== "undefined") window.dispatchEvent(new Event(AP_STORE_UPDATED_EVENT)); };
 
 export async function hashBrowserFileSha256(file: File): Promise<{ sha256Hex: string; fileName: string; sizeBytes: number }> {
   if (file.size <= 0 || file.size > MAX_PDF_BYTES) {
@@ -43,6 +45,7 @@ export class ApStoreService {
     const arr = Array.isArray(existingTokens) ? existingTokens.filter((x): x is string => typeof x === "string") : [];
     const nextTokens = [token, ...arr.filter((t) => t !== token)].slice(0, 50);
     this.storage.setItem(`${AR_PREFIX}${draft.vaultId}`, JSON.stringify(nextTokens));
+    emitUpdate();
     return { token, invoices: this.listArInvoices(draft.vaultId) };
   }
 
@@ -54,6 +57,7 @@ export class ApStoreService {
   saveApBills(vaultId: string, bills: ApBillItem[]): ApBillItem[] {
     const clean = sanitizeApBills(bills);
     this.storage.setItem(`${AP_PREFIX}${vaultId}`, JSON.stringify(clean));
+    emitUpdate();
     return clean;
   }
 
@@ -66,6 +70,7 @@ export class ApStoreService {
   saveRecurringTemplates(vaultId: string, list: RecurringTemplate[]): RecurringTemplate[] {
     const clean = sanitizeRecurringTemplates(list);
     this.storage.setItem(`${REC_PREFIX}${vaultId}`, JSON.stringify(clean));
+    emitUpdate();
     return clean;
   }
 }

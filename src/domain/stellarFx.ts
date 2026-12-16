@@ -2,6 +2,7 @@ import { formatUsdCents, stroopsToUsdCentsCeil } from "./policyMath";
 import type { AssetCode, VaultState } from "./types";
 
 export interface SdexQuoteResult {
+  quoteMode: "exact_send" | "exact_receive";
   fromAsset: AssetCode;
   toAsset: AssetCode;
   sendAmount: string;

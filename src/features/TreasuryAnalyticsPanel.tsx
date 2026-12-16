@@ -1,16 +1,19 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { explorerTxUrl } from "@/domain/links";
 import { formatUsdCents } from "@/domain/policyMath";
 import { computeTreasuryAnalytics, loadVendorTagsFromStorage, VENDOR_TAGS_EVENT, type VendorTag } from "@/domain/treasuryAnalytics";
-import type { VaultState } from "@/domain/types";
+import type { AssetCode, VaultState } from "@/domain/types";
 import { AddressLink, Panel, StatusLabel, useVaultNetwork } from "./shared/StatusHelpers";
+
+type TraceSelection = { kind: "ledger"; ledger: number } | { kind: "asset"; asset: AssetCode } | null;
 
 export function TreasuryAnalyticsPanel({ vault }: { vault: VaultState }) {
   const network = useVaultNetwork();
   const [tags, setTags] = useState<Record<string, VendorTag>>({});
-  const [selectedLedger, setSelectedLedger] = useState<number | null>(null);
+  const [trace, setTrace] = useState<TraceSelection>(null);
   useEffect(() => {
     const sync = () => setTags(loadVendorTagsFromStorage());
     sync();
@@ -27,20 +30,27 @@ export function TreasuryAnalyticsPanel({ vault }: { vault: VaultState }) {
   const depegged = curU <= 0 || curU < minU || curU > maxU;
   const pegPct = curU > 0 && maxU > minU ? Math.max(4, Math.min(96, Math.round(((curU - minU) / (maxU - minU)) * 100))) : 50;
 
-  const ledgerTraceEvents = useMemo(
-    () => (selectedLedger === null ? [] : vault.recentEvents.filter((e) => e.ledger === selectedLedger)),
-    [vault.recentEvents, selectedLedger],
-  );
+  const tracedEvents = useMemo(() => {
+    if (!trace) return [];
+    if (trace.kind === "ledger") return vault.recentEvents.filter((e) => e.ledger === trace.ledger);
+    return vault.recentEvents.filter((e) => e.assetCode === trace.asset);
+  }, [vault.recentEvents, trace]);
 
   return (
     <Panel
       title="Treasury Cashflow, Allocation & Top Vendors"
-      subtitle="Ledger-indexed SVG telemetry (click bars to trace), dual-oracle spread gauge, USDC $1 peg corridor & counterparty breakdown."
+      subtitle="Ledger-indexed SVG telemetry (click Cashflow bars or Asset Mix to trace Txs), spread gauge & counterparty breakdown."
       right={<StatusLabel tone="neutral" text={data.runwayDays ? `Runway ~${data.runwayDays}d` : "Healthy Reserve"} />}
     >
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-xs">
-        <div className="subtle-panel p-3"><div style={{ color: "var(--ink-muted)" }}>XLM Allocation</div><div className="mt-0.5 text-base font-semibold num-tabular">{formatUsdCents(data.xlmUsdCents)} ({data.xlmSharePct}%)</div></div>
-        <div className="subtle-panel p-3"><div style={{ color: "var(--ink-muted)" }}>USDC Allocation</div><div className="mt-0.5 text-base font-semibold num-tabular">{formatUsdCents(data.usdcUsdCents)} ({data.usdcSharePct}%)</div></div>
+        <button type="button" onClick={() => setTrace((t) => (t?.kind === "asset" && t.asset === "XLM" ? null : { kind: "asset", asset: "XLM" }))} className="subtle-panel min-h-[44px] p-3 text-left hover:opacity-90 transition">
+          <div className="flex justify-between" style={{ color: "var(--ink-muted)" }}><span>XLM Asset Mix</span><span className="underline">Trace</span></div>
+          <div className="mt-0.5 text-base font-semibold num-tabular">{formatUsdCents(data.xlmUsdCents)} ({data.xlmSharePct}%)</div>
+        </button>
+        <button type="button" onClick={() => setTrace((t) => (t?.kind === "asset" && t.asset === "USDC" ? null : { kind: "asset", asset: "USDC" }))} className="subtle-panel min-h-[44px] p-3 text-left hover:opacity-90 transition">
+          <div className="flex justify-between" style={{ color: "var(--ink-muted)" }}><span>USDC Asset Mix</span><span className="underline">Trace</span></div>
+          <div className="mt-0.5 text-base font-semibold num-tabular">{formatUsdCents(data.usdcUsdCents)} ({data.usdcSharePct}%)</div>
+        </button>
         <div className="subtle-panel p-3"><div style={{ color: "var(--ink-muted)" }}>Observed Inflow</div><div className="mt-0.5 text-base font-semibold num-tabular">{formatUsdCents(data.totalInflowUsdCents)}</div></div>
         <div className="subtle-panel p-3"><div style={{ color: "var(--ink-muted)" }}>Observed Outflow</div><div className="mt-0.5 text-base font-semibold num-tabular">{formatUsdCents(data.totalOutflowUsdCents)}</div></div>
       </div>
@@ -52,11 +62,12 @@ export function TreasuryAnalyticsPanel({ vault }: { vault: VaultState }) {
             {data.cashflowSeries.map((c, idx) => {
               const step = 240 / Math.max(1, data.cashflowSeries.length);
               const [hIn, hOut, x] = [Math.round((c.inflowUsdCents / maxBar) * 58), Math.round((c.outflowUsdCents / maxBar) * 58), Math.round(idx * step + 4)];
+              const active = trace?.kind === "ledger" && trace.ledger === c.ledger;
               return (
-                <g key={c.ledger} className="cursor-pointer" onClick={() => setSelectedLedger((cur) => (cur === c.ledger ? null : c.ledger))}>
+                <g key={c.ledger} className="cursor-pointer" onClick={() => setTrace((cur) => (cur?.kind === "ledger" && cur.ledger === c.ledger ? null : { kind: "ledger", ledger: c.ledger }))}>
                   <rect x={x} y={66 - hIn} width={Math.max(4, step * 0.35)} height={hIn} rx="2" fill="var(--accent-ok)" />
                   <rect x={x + Math.max(5, step * 0.4)} y={66 - hOut} width={Math.max(4, step * 0.35)} height={hOut} rx="2" fill="var(--accent-primary)" />
-                  <text x={x} y="80" fontSize="8" fill="currentColor" opacity={selectedLedger === c.ledger ? 1 : 0.7}>{`#${String(c.ledger).slice(-4)}`}</text>
+                  <text x={x} y="80" fontSize="8" fill="currentColor" opacity={active ? 1 : 0.7}>{`#${String(c.ledger).slice(-4)}`}</text>
                 </g>
               );
             })}
@@ -83,16 +94,19 @@ export function TreasuryAnalyticsPanel({ vault }: { vault: VaultState }) {
         </div>
       </div>
 
-      {selectedLedger !== null && (
+      {trace !== null && (
         <div className="subtle-panel p-3 space-y-1.5 text-xs">
           <div className="flex items-center justify-between font-semibold">
-            <span>Ledger #{selectedLedger.toLocaleString()} Cashflow Trace ({ledgerTraceEvents.length} Event(s))</span>
-            <button type="button" onClick={() => setSelectedLedger(null)} className="btn-secondary min-h-[44px] px-2.5 text-xs">Close Trace</button>
+            <span>{trace.kind === "ledger" ? `Ledger #${trace.ledger.toLocaleString()} Cashflow Trace` : `${trace.asset} Asset Mix Source Trace`} ({tracedEvents.length} Event(s))</span>
+            <button type="button" onClick={() => setTrace(null)} className="btn-secondary shrink-0 min-h-[44px] min-w-[44px] px-2.5 text-xs">Close Trace</button>
           </div>
-          {ledgerTraceEvents.map((ev) => (
+          {tracedEvents.slice(0, 8).map((ev) => (
             <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 border-t pt-1" style={{ borderColor: "var(--border-hairline)" }}>
-              <span>{ev.detail}</span>
-              <a href={explorerTxUrl(ev.txHash, network)} target="_blank" rel="noreferrer" className="code-addr inline-flex min-h-[44px] items-center underline" style={{ color: "var(--accent-primary)" }}>{ev.txHash.slice(0, 14)}...</a>
+              <span>L#{ev.ledger.toLocaleString()} · {ev.detail}</span>
+              <div className="flex items-center gap-3">
+                <Link href={`/receipt/${ev.txHash}?net=${network}`} className="inline-flex min-h-[44px] items-center underline" style={{ color: "var(--accent-primary)" }}>Receipt</Link>
+                <a href={explorerTxUrl(ev.txHash, network)} target="_blank" rel="noreferrer" className="code-addr inline-flex min-h-[44px] items-center underline" style={{ color: "var(--accent-primary)" }}>{ev.txHash.slice(0, 14)}...</a>
+              </div>
             </div>
           ))}
         </div>

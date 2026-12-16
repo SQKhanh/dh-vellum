@@ -1,8 +1,11 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { ArrowRight, CheckCircle2, Inbox } from "lucide-react";
 import { deriveActionInboxItems, type InboxRole } from "@/domain/actionInbox";
+import type { ApBillItem } from "@/domain/apPayroll";
 import type { VaultState } from "@/domain/types";
+import { AP_STORE_UPDATED_EVENT, defaultApStore } from "@/services/apStoreService";
 import type { AppTab } from "./CommandHeader";
 import { Panel, StatusLabel } from "./shared/StatusHelpers";
 
@@ -11,7 +14,15 @@ export function ActionInboxCard({
 }: {
   vault: VaultState; activeRole: InboxRole; onJump: (tab: AppTab) => void;
 }) {
-  const items = deriveActionInboxItems(vault, activeRole);
+  const [apBills, setApBills] = useState<ApBillItem[]>(() => defaultApStore().listApBills(vault.vaultId));
+  useEffect(() => {
+    const sync = () => setApBills(defaultApStore().listApBills(vault.vaultId));
+    sync();
+    window.addEventListener(AP_STORE_UPDATED_EVENT, sync);
+    return () => window.removeEventListener(AP_STORE_UPDATED_EVENT, sync);
+  }, [vault.vaultId]);
+
+  const items = deriveActionInboxItems(vault, activeRole, vault.ledger.closeTimeSec, apBills);
   const roleLabel = activeRole === "cfo" ? "CFO" : activeRole === "proposer" ? "Proposer" : activeRole === "delegate" ? "Delegate" : "Auditor";
 
   return (

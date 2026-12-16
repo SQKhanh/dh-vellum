@@ -1,24 +1,34 @@
 import { deriveActionInboxItems } from "./actionInbox";
+import type { ApBillItem } from "./apPayroll";
 import { runAttackPathSimulation } from "./attackPathEngine";
-import { formatUsdCents } from "./policyMath";
-import { deriveRunwaySnapshot, type RunwaySnapshot } from "./runwayEngine";
+import { formatUsdCents, tokensToStroops } from "./policyMath";
+import { reconcileTreasuryLedger } from "./reconcileAndErp";
+import { deriveRunwaySnapshot, type DeficitRebalanceSuggestion, type RunwaySnapshot } from "./runwayEngine";
+import type { SavedVaultEntity } from "./storageAdapter";
 import { computeTreasuryAnalytics } from "./treasuryAnalytics";
 import type { AssetCode, VaultState } from "./types";
 
 export interface CommandExecution {
-  type: "navigate" | "prefill_pay" | "stress_macro" | "theme" | "export_audit" | "export_erp" | "open_wizard" | "open_shortcuts";
+  type: "navigate" | "prefill_pay" | "prefill_fx" | "stage_rebalance" | "stress_macro" | "theme"
+    | "export_audit" | "export_erp" | "export_quickbooks" | "export_xero"
+    | "open_board_report" | "open_wizard" | "open_shortcuts" | "switch_vault";
   tab?: "overview" | "transfers" | "subaccounts" | "close" | "governance";
-  assetCode?: AssetCode; amountStr?: string; xlmShockPct?: number; theme?: "light" | "dark"; path?: string;
+  assetCode?: AssetCode; amountStr?: string; xlmShockPct?: number; theme?: "light" | "dark";
+  suggestion?: DeficitRebalanceSuggestion; targetVaultId?: string; targetNetwork?: "testnet" | "mainnet";
 }
+
+export interface CommandOptions { savedVaults?: SavedVaultEntity[]; apBills?: ApBillItem[]; activeVaultId?: string }
 
 export interface CommandPaletteResult {
   id: string; kind: "answer" | "action"; title: string; subtitle: string; badge: string; action: CommandExecution;
 }
 
-export function runTreasuryCommand(rawQuery: string, vault: VaultState, runway: RunwaySnapshot, readOnlyInspect = false): CommandPaletteResult[] {
+export function runTreasuryCommand(
+  rawQuery: string, vault: VaultState, runway: RunwaySnapshot, readOnlyInspect = false, opts: CommandOptions = {},
+): CommandPaletteResult[] {
   const q = rawQuery.trim().toLowerCase();
   const analytics = computeTreasuryAnalytics(vault);
-  const inbox = deriveActionInboxItems(vault, "cfo");
+  const inbox = deriveActionInboxItems(vault, "cfo", vault.ledger.closeTimeSec, opts.apBills ?? []);
   const out: CommandPaletteResult[] = [];
 
   const xlmMatch = q.match(/xlm\s*([+-]?\d{1,3})\s*%?/);
@@ -103,21 +113,65 @@ export function runTreasuryCommand(rawQuery: string, vault: VaultState, runway: 
     });
   }
 
-  if (q.includes("fx") || q.includes("sdex") || q.includes("swift") || q.includes("claim")) {
+  const fxMatch = q.match(/^fx(?:\s+(\d+(?:\.\d{1,4})?))?\s*(xlm|usdc)?$/);
+  if (fxMatch || q.includes("fx") || q.includes("sdex") || q.includes("swift") || q.includes("claim")) {
+    const asset: AssetCode = fxMatch?.[2]?.toUpperCase() === "USDC" ? "USDC" : "XLM";
+    const amt = fxMatch?.[1] ?? "100";
     out.push({
       id: "q-fx", kind: "action",
-      title: "Open Stellar Cross-Border SDEX FX & Claimable Escrow",
-      subtitle: "Compare live orderbook quotes vs SWIFT ($35 + 3.5%) & scan Trustline readiness",
+      title: fxMatch ? `Quote SDEX FX: ${amt} ${asset} vs Bank SWIFT` : "Open Stellar Cross-Border SDEX FX & /claim Escrow",
+      subtitle: "Exact Send / Exact Receive quotes vs SWIFT ($35 + 3.5%) & public /claim portal",
       badge: "Stellar FX",
-      action: { type: "navigate", tab: "transfers" },
+      action: fxMatch ? { type: "prefill_fx", tab: "transfers", assetCode: asset, amountStr: amt } : { type: "navigate", tab: "transfers" },
     });
+  }
+
+  const rebMatch = q.match(/^rebalance(?:\s+(\d+(?:\.\d{1,4})?))?\s*(xlm|usdc)?$/);
+  if (rebMatch && vault.lanes.length >= 2 && !readOnlyInspect) {
+    const asset: AssetCode = rebMatch[2]?.toUpperCase() === "USDC" ? "USDC" : "XLM";
+    const amt = rebMatch[1] ?? "20";
+    const sorted = [...vault.lanes].sort((a, b) => Number(BigInt(asset === "USDC" ? b.usdcBalanceStroops : b.xlmBalanceStroops) - BigInt(asset === "USDC" ? a.usdcBalanceStroops : a.xlmBalanceStroops)));
+    const [from, to] = [sorted[0], sorted[sorted.length - 1]];
+    out.push({
+      id: "act-reb-cmd", kind: "action",
+      title: `Stage Rebalance: ${amt} ${asset} (#${from.laneId} -> #${to.laneId})`,
+      subtitle: "Opens Sub-Accounts with Clear-Sign Before -> After balance preview ready",
+      badge: "Rebalance",
+      action: { type: "stage_rebalance", tab: "subaccounts", suggestion: { fromLaneId: from.laneId, fromLabel: from.label, toLaneId: to.laneId, toLabel: to.label, assetCode: asset, amountStroops: tokensToStroops(amt), amountDisplay: amt, reason: "Triggered via Cmd+K" } },
+    });
+  }
+
+  if (q.includes("unreconcil") || q.includes("reconcil")) {
+    const rec = reconcileTreasuryLedger(vault, [], opts.apBills ?? []);
+    out.push({
+      id: "q-recon", kind: "answer",
+      title: `Reconciliation Rate: ${rec.reconciliationRatePct}% · ${rec.needsCodingCount} Needs Coding`,
+      subtitle: `${rec.reconciledCount} matched record(s) totaling ${formatUsdCents(rec.reconciledUsdCents)} in Close & Billing`,
+      badge: "Month-End Close",
+      action: { type: "navigate", tab: "close" },
+    });
+  }
+
+  if (q.includes("switch") || q.includes("vault") || q.includes("entity")) {
+    for (const v of (opts.savedVaults ?? []).slice(0, 4)) {
+      const isCur = v.vaultId === (opts.activeVaultId ?? vault.vaultId);
+      out.push({
+        id: `sw-${v.network}-${v.vaultId}`, kind: "action",
+        title: `${isCur ? "Active Vault" : "Switch Vault"}: ${v.name} (${v.network.toUpperCase()})`,
+        subtitle: v.vaultId, badge: isCur ? "Active" : "Switch",
+        action: { type: "switch_vault", targetVaultId: v.vaultId, targetNetwork: v.network },
+      });
+    }
   }
 
   const staticActions: CommandPaletteResult[] = [
     ...(readOnlyInspect ? [] : [{ id: "act-org", kind: "action" as const, title: "Create New Organization Treasury (3-Step Wizard)", subtitle: "Pick Startup / DAO / Enterprise preset & deploy isolated vault", badge: "Wizard", action: { type: "open_wizard" as const } }]),
+    { id: "act-qb", kind: "action", title: "Export QuickBooks Online Journal CSV", subtitle: "Balanced Debit == Credit QBO journal + GL mapping", badge: "QuickBooks", action: { type: "export_quickbooks" } },
+    { id: "act-xero", kind: "action", title: "Export Xero Bills CSV", subtitle: "Ready-to-import Xero supplier bills CSV", badge: "Xero", action: { type: "export_xero" } },
     { id: "act-erp", kind: "action", title: "Download Double-Entry ERP Accounting CSV", subtitle: "RFC 4180 guarded Debit == Credit journal", badge: "Export", action: { type: "export_erp" } },
     { id: "act-audit", kind: "action", title: "Download Complete Treasury Audit CSV", subtitle: "Lanes, disbursements, incidents & digests", badge: "Export", action: { type: "export_audit" } },
-    { id: "act-invoice", kind: "action", title: "Create AR Invoice Link (/pay) & Month-End Close", subtitle: "Open /pay checkout builder, AP bills, QuickBooks/Xero & Board Pack", badge: "Close", action: { type: "navigate", tab: "close" } },
+    { id: "act-board", kind: "action", title: "Open Executive Board Pack & Save-as-PDF", subtitle: "Printable month-end close & cryptographic attestation pack", badge: "Board Report", action: { type: "open_board_report", tab: "close" } },
+    { id: "act-invoice", kind: "action", title: "New Invoice Link (/pay) & Month-End Close", subtitle: "Create stateless AR invoice, AP bills & reconciliation", badge: "Close", action: { type: "navigate", tab: "close" } },
     { id: "act-rebal", kind: "action", title: "Jump to Sub-Accounts & Cross-Lane Rebalance", subtitle: "Move XLM/USDC reserves across CAP-84 W... compartments", badge: "Navigate", action: { type: "navigate", tab: "subaccounts" } },
     { id: "act-dark", kind: "action", title: "Toggle Dark / Light Theme", subtitle: "Switch workspace surface theme", badge: "Theme", action: { type: "theme" } },
     { id: "act-keys", kind: "action", title: "View Keyboard Shortcuts (?)", subtitle: "G O / G T / G S / G I / G G / Cmd+K", badge: "Shortcuts", action: { type: "open_shortcuts" } },
@@ -128,5 +182,5 @@ export function runTreasuryCommand(rawQuery: string, vault: VaultState, runway: 
       out.push(act);
     }
   }
-  return out.slice(0, 8);
+  return out.slice(0, 10);
 }

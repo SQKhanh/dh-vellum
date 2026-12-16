@@ -1,5 +1,5 @@
 import {
-  createMemoryStorage, removeSavedVault, safeJsonParse, sanitizeSavedVaults,
+  createBrowserStorageAdapter, removeSavedVault, safeJsonParse, sanitizeSavedVaults,
   upsertSavedVault, type NetworkId, type OrgPresetId, type SavedVaultEntity, type StorageAdapter,
 } from "@/domain/storageAdapter";
 
@@ -43,14 +43,7 @@ export const ORG_PRESETS: Record<Exclude<OrgPresetId, "showcase">, OrgPresetSpec
   },
 };
 
-export function createBrowserStorageAdapter(): StorageAdapter {
-  if (typeof window === "undefined") return createMemoryStorage();
-  return {
-    getItem: (k) => { try { return window.localStorage.getItem(k); } catch { return null; } },
-    setItem: (k, v) => { try { window.localStorage.setItem(k, v); } catch { /* ignore quota */ } },
-    removeItem: (k) => { try { window.localStorage.removeItem(k); } catch { /* noop */ } },
-  };
-}
+export { createBrowserStorageAdapter };
 
 export class VaultRegistryService {
   constructor(private readonly storage: StorageAdapter = createBrowserStorageAdapter()) {}

@@ -56,4 +56,21 @@ describe("stellarFxService Horizon readiness & SDEX quote", () => {
     expect(res.quote.slippageBps).toBe(0);
     expect(res.quote.oraclePremiumPct).toBeGreaterThan(20);
   });
+
+  it("queries Horizon strict-receive path in exact_receive mode", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      expect(url).toContain("/paths/strict-receive");
+      return new Response(JSON.stringify({
+        _embedded: { records: [{ source_amount: "440.0000000", destination_amount: "50.0000000", path: [] }] },
+      }), { status: 200 });
+    }));
+
+    const res = await quoteSdexWithSwiftComparison({
+      fromAsset: "XLM", toAsset: "USDC", sendAmount: "50", quoteMode: "exact_receive",
+      xlmUsdPrice: 0.114, usdcUsdPrice: 1.0, network: "testnet",
+    });
+    expect(res.quote.quoteMode).toBe("exact_receive");
+    expect(res.quote.sendAmount).toBe("440.0000");
+    expect(res.quote.receiveAmount).toBe("50.0000");
+  });
 });
