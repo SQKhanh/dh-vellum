@@ -172,6 +172,26 @@ export function runTreasuryCommand(
     add("q-sep0007", "action", "Open CAP-84 / SEP-0007 QR & Payment Links",
       "Toggle web+stellar:pay? URIs in Sub-Accounts or /pay invoices", "SEP-0007", { type: "navigate", tab: "subaccounts" })
   }
+  if (has("cctp", "bridge", "cross-chain", "ethereum", "base", "arbitrum", "solana")) {
+    add("q-cctp", "action", "Open Circle CCTP Cross-Chain USDC -> CAP-84 W... Desk",
+      "Convert 6-dec CCTP USDC to 7-dec Stellar SAC with 0 stroop drift", "CCTP V2", { type: "navigate", tab: "transfers" })
+  }
+  if (has("view key", "confidential", "xray", "x-ray", "aes", "privacy")) {
+    add("q-confidential", "action", "Open RAM-Only Scoped View-Key & X-Ray Confidential Audit",
+      "AES-256-GCM scoped payroll cipher (0 storage / instant zeroize)", "Privacy Audit", { type: "navigate", tab: "close" })
+  }
+  if (has("hedge", "asc 830", "ias 21", "liability", "exposure")) {
+    add("q-hedge", "action", "Open ASC 830 Multi-Currency FX Liability Hedge Desk",
+      "Compute unhedged USDC/XLM/EUR exposure & prefill SDEX hedge", "FX Hedge", { type: "navigate", tab: "close" })
+  }
+  if (has("calendar", "30-day", "30 day", "schedule", "due today")) {
+    add("q-calendar", "action", "Open 30-Day Interactive Treasury Calendar",
+      "AP due dates, recurring payroll, timelock unlocks & Soroban TTL", "30d Calendar", { type: "navigate", tab: "close" })
+  }
+  if (has("selective", "merkle", "solvency", "proof")) {
+    add("q-selective", "action", "Generate Selective-Disclosure Proof of Solvency (/verify)",
+      "Prove NAV >= threshold via Salted Merkle Root without balance leaks", "Verify Portal", { type: "navigate", tab: "governance" })
+  }
   if (has("switch", "vault", "entity")) {
     for (const v of (opts.savedVaults ?? []).slice(0, 4)) {
       const cur = v.vaultId === (opts.activeVaultId ?? vault.vaultId)

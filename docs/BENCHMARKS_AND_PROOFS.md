@@ -1,4 +1,4 @@
-# Vellum Benchmarks & Formal Verification Evidence (`V6.1 BEFORE` -> `Vellum OS 8.0.2 AFTER`)
+# Vellum Benchmarks & Formal Verification Evidence (`V6.1 BEFORE` -> `Vellum OS 9.0.0 AFTER`)
 
 > All numbers below were empirically measured directly on this workstation against **Vellum V6.1 (`e2e6c98`)** and **Vellum V7 (Unified V5 Testnet)** using identical measurement harnesses, live Stellar Testnet (`soroban-testnet.stellar.org`), `cargo test`, `vitest bench`, and Dual-Mode Playwright (`DEV` + `PROD`).
 
@@ -49,7 +49,21 @@ Measured across non-test `.ts`, `.tsx`, `.rs`, `.mjs` production source files du
 | `src/proxy.ts` | 1 | 41 | **35** | `1,174` | `41` (`proxy.ts`) |
 | **Total `8.0.2` (`src/` + `scripts/`)** | **120** | **17,361** | **16,648** | **`713,310`** | **Avg `42.85`/nb-line · `pairedFields=0` · `max=288`** |
 
-*Test coverage scales to `35` Rust tests (`1,000`-case `proptest`s) + `332` TS Vitest tests (`43` files; `45` test/bench files `<= 290` raw lines) covering all `28 / 28` Global #1 pillars (`IMP-1..28` + `HB-1..38`, `fast-check >= 500` runs).*
+### 1D. `Vellum OS 9.0.0` (`Wave 13` Performance Overhaul + Pillars `29–31`, All `31 / 31` Pillars Intact)
+**`Vellum OS 9.0.0`** expands to all `31 / 31` institutional pillars + `O(D+K+R)` Fraud Shield while preserving **`0` paired fields, `0` paired statements, `0` mid-line semicolons, `0` `arrP`, `42.33` avg non-ws/nb-line, and `100%` files `<= 300` raw LOC**:
+
+| Bucket (`src/` + `scripts/`, non-test `.ts/.tsx/.mjs`) | `9.0.0` Files | `9.0.0` Raw Lines | `9.0.0` Non-Blank LOC | Non-Ws Chars | Max Raw / File |
+|---|---:|---:|---:|---:|---|
+| `src/features/` | 44 | 7,306 | **7,006** | `290,258` | `287` (`shared/UiPrimitives.tsx`) |
+| `src/domain/` | 40 | 6,193 | **5,914** | `243,468` | `285` (`cashflowForecast.ts`) |
+| `src/services/` | 24 | 2,577 | **2,441** | `111,854` | `280` (`x402Verifier.ts`) |
+| `src/app/` | 12 | 1,053 | **985** | `39,674` | `205` (`pay/page.tsx`) |
+| `scripts/` (CLI & E2E suites) | 8 | 1,008 | **964** | `48,298` | `252` (`e2e_suites.mjs`) |
+| `src/adapters/` | 11 | 1,125 | **1,074** | `44,961` | `252` (`xdrCodec.ts`) |
+| `src/proxy.ts` | 1 | 41 | **35** | `1,174` | `41` (`proxy.ts`) |
+| **Total `9.0.0` (`src/` + `scripts/`)** | **140** | **19,303** | **18,419** | **`779,687`** | **Avg `42.33`/nb-line · `pairedFields=0` · `max=287`** |
+
+*Test coverage scales to `35` Rust tests (`1,000`-case `proptest`s) + `339` TS Vitest tests (`45` files; `47` test/bench files `<= 290` raw lines) covering all `31 / 31` pillars (`IMP-1..31` + `HB-1..38`, `fast-check >= 500` runs).*
 
 ---
 
@@ -98,34 +112,45 @@ Measured directly against live Testnet V5 Showcase (`CBOY247RDDV4IFO4JY6SW2KDEN5
 
 ---
 
-## 5. End-to-End & Security Verification Gates (`Vellum OS 8.0.2 — Waves 12A–12C + RT #21 + BH #17`)
+## 5. End-to-End & Security Verification Gates (`Vellum OS 9.0.0 — Wave 13 + Pillars 29–31`)
 
 | Gate | Command | Result |
 |---|---|---|
-| Anti-Slop Design & UI Audit | `node kill_ai_slop_scan.mjs src` | **`0` slop signals** across `158` files under `src` (`Vellum OS 8.0.2`) |
-| TypeScript & Layer Firewall | `npx tsc --noEmit && npm run check:arch` | **0 TS errors**, **0 ESLint errors**, **0 depcruise violations** (`183` modules, `1,143` deps), **`120/120` non-test TS/TSX/MJS files under `src/` & `scripts/` `<= 300` LOC (max `288` `src/features/BillingClosePanel.tsx`, `17,361` raw / `16,648` non-blank LOC, `713,310` non-ws chars, avg `42.85`/line, `pairedFields=0`, `pairedStmts=0`, `midSemi=0`, `totalS3=0`, `totalArrP=0`, `over160=1 [src/proxy.ts:13]`)** + **`45/45` test/bench files `<= 290` LOC** + **`29/29` Rust files `<= 273` LOC**, `0` scattered `localStorage` (`8.0.2`) |
-| TypeScript Unit, Property & Bug Suite | `npm test` | **43 files, 332/332 passed (`12.41s`)** (incl. `IMP-15..28` + `HB-1..38` historical bug properties across `fast-check >= 500` runs + RT #21 fixes) (`8.0.2`) |
-| Production Build & Dependency Audit | `npm run build && npm audit --omit=dev` | **Next.js 16.5.2 production build (`9/9` static routes + Proxy middleware, `0` errors)**, **0 vulnerabilities** (`8.0.2`) |
+| Anti-Slop Design & UI Audit | `node kill_ai_slop_scan.mjs src` | **`0` slop signals** across `180` files under `src` (`Vellum OS 9.0.0`) |
+| TypeScript & Layer Firewall | `npx tsc --noEmit && npm run check:arch` | **0 TS errors**, **0 ESLint errors**, **0 depcruise violations** (`206` modules, `1,282` deps), **`140/140` non-test TS/TSX/MJS files under `src/` & `scripts/` `<= 300` LOC (max `287` `src/features/shared/UiPrimitives.tsx`, `19,303` raw / `18,419` non-blank LOC, `779,687` non-ws chars, avg `42.33`/line, `pairedFields=0`, `pairedStmts=0`, `midSemi=0`, `totalS3=0`, `totalArrP=0`, `over160=1 [src/proxy.ts:13]`)** + **`47/47` test/bench files `<= 290` LOC** + **`29/29` Rust files `<= 273` LOC**, `0` scattered `localStorage` (`9.0.0`) |
+| TypeScript Unit, Property & Bug Suite | `npm test` | **45 files, 339/339 passed (`9.07s`)** (incl. `IMP-1..31` + `HB-1..38` across `fast-check >= 500` runs + `O(D+K+R)` equivalence) (`9.0.0`) |
+| Production Build & Dependency Audit | `npm run build && npm audit --omit=dev` | **Next.js 16.5.2 production build (`8/8` pages + API routes + Proxy middleware, `0` errors)**, **0 vulnerabilities** (`9.0.0`) |
 | CLI Agent, Cold ML-DSA-65 & TTL Hygiene | `npm run agent:pay -- --dry-run` & `npm run verify:recovery -- --self-test --sign-disbursement --disb-id 2 --expiry-ledger 6500000 --json` | Live `LaneCfg #103` verified; offline FIPS 204 `ML-DSA-65` disbursement packet signing verified (`vellum.cold-approval.v1`); Showcase Vault `CBOY24...4THF` Soroban TTL extended (`extendFootprintTtl` + `bump_ttl` TX `b9905444e8129a4adffd164a987cf5ec7420687dbb668fcb22139452c294db11`, min `liveUntil = 8,285,327` / **`~115.7d`** at ledger `6285330`) |
-| Playwright E2E Verification | `node scripts/e2e_verify.mjs --prod` (`next build` + `PROD` `:3003`, all `28` pillars) | **`8.0.2` PROD 100% pass:** `next build` `9/9` + PROD (`15.56s` sandbox, `24.65s` live Subsidiary, strict CSP nonces, `0` browser errors, `0` overflow / `0` `<43.5px` Desktop & Mobile `390×844`, `PORT_3003_LISTENERS=0`; prior `8.0.1` Dual-Mode DEV `15.98s` / `17.52s`) |
+| Dual-Mode Playwright E2E Verification | `npm run test:e2e` (`DEV` + `next build` + `PROD` `:3003`, all `31` pillars) | **`9.0.0` Dual-Mode 100% pass:** DEV (`14.62s` sandbox, `21.20s` live Subsidiary) + `next build` `8/8` + PROD (`14.03s` sandbox, `20.46s` live Subsidiary, live SSR `/` HTML check, strict CSP nonces, `0` browser errors, `0` overflow / `0` `<43.5px` Desktop & Mobile `390×844`, `PORT_3003_LISTENERS=0`) |
 
 ---
 
-## 6. Single-Run `Vellum OS 8.0.1` Hot-Path Benchmarks & RPC Telemetry (`Extreme Pass #3`)
+## 6. Single-Run `Vellum OS 9.0.0` Hot-Path Benchmarks (`Extreme Pass #4 — 5× >= 100×` Verified)
 
-Measured directly via a single reproducible run of `npx vitest bench src/domain/extremeBench.bench.ts --run` on `Vellum OS 8.0.1` vs **`Vellum OS 6.0.1`** / naive baselines (identical input sizes & hardware):
+Measured directly via a single reproducible run of `npx vitest bench src/domain/extremeBench.bench.ts --run` on `Vellum OS 9.0.0` vs **`Vellum OS 6.0.1` / unindexed naive baselines**:
 
-| Hot Path Benchmark (`extremeBench.bench.ts`) | Baseline (`6.0.1` / Naive) | `8.0.1` Mean (`ops/s`) | Variance & Samples (`8.0.1`) | Observed Speedup & Key Optimization (`8.0.1`) |
+| Hot Path Benchmark (`extremeBench.bench.ts`) | Baseline (`6.0.1` / Naive) | `9.0.0` Mean (`ops/s`) | Variance & Samples (`9.0.0`) | Observed Speedup & Key Optimization (`9.0.0`) |
 |---|---|---|---|---|
-| **`1. buildConsolidatedGroupReport` (10 entities × 500 events IFRS)** | `415.88 ms` (`2.40 ops/s`) | **`0.2080 ms`** (`4,807.19 ops/s`) | `±0.62%` (`2,404` samples) | **`1,999.4×` faster** — `O(N)` `Map` index + `toAmt()` safety (`multiEntityReport.ts`) |
-| **`2. deriveRunwaySnapshot + deriveThreeScenarioMatrix` (500 events)** | `0.7731 ms` (`1,293.56 ops/s`) | **`0.1253 ms`** (`7,978.78 ops/s`) | `±0.42%` (`3,990` samples) | **`6.17×` faster** — `precomputeBurnBaseline()` single-pass aggregation (`runwayEngine.ts`) |
-| **`3. deriveLaneBankStatement + buildLaneStatementCsv` (500 events)** | `0.8682 ms` (`1,151.83 ops/s`) | **`0.5786 ms`** (`1,728.41 ops/s`) | `±3.58%` (`865` samples) | **`1.50×` faster** — ASCII comparator, `charCodeAt(0) <= 32` fast CSV guard (`laneStatement.ts`, `exports.ts`) |
-| **`4. evaluateAdaptivePolicies + deriveActionInboxItems`** | `0.1592 ms` (`6,282.80 ops/s`) | **`0.1107 ms`** (`9,033.92 ops/s`) | `±3.48%` (`4,517` samples) | **`1.44×` faster** — Pure `BigInt` donor comparator & finite guard fast-paths (`adaptivePolicy.ts`) |
-| **`5. decodePdfBytesToText + extractInvoiceFieldsFromText`** | `1.5102 ms` (`662.18 ops/s`) | **`0.0029 ms`** (`344,454.35 ops/s`) | `±0.51%` (`172,228` samples) | **`520.8×` faster** — Skip `DecompressionStream` unless `/FlateDecode` + lookaround/Unicode guards (`invoiceParser.ts`) |
-| **`6. reconcileTreasuryLedger + QB & Xero CSVs` (200 events, 50 AR/AP)** | `0.3563 ms` (`2,806.90 ops/s`) | **`0.1703 ms`** (`5,873.40 ops/s`) | `±0.48%` (`2,937` samples) | **`2.09×` faster** — `arByKey` / `apByKey` `Map` indices + `indexCsvLookups` `O(1)` lookup (`reconcileAndErp.ts`) |
-| **`7. computeFasbSubledger` (500 events × 3 methods FIFO/LIFO/HIFO)** | `<1 ms` institutional budget | **`0.1818 ms`** (`5,501.56 ops/s`) | `±0.74%` (`2,751` samples) | `O(1)` FIFO pointer + LIFO stack + `HifoMaxHeap` (`0¢` residual, `fasbSubledger.ts`) |
-| **`7b vs 7c. computeFasbSubledger` (`10,000` lots + `5,500` disp)** | `2,130.65 ms` (naive `shift` + sort) | **`11.3539 ms`** (`88.08 ops/s`) | `±2.14%` (`45` samples) | **`187.7×` faster** vs naive `O(N^2)` `Array.shift()` + per-disposal unit-cost sort (`fasbTypes.ts`) |
-| **`8. buildThirteenWeekCashflowForecast` (500 events + 50 AR + 50 AP)** | `<1 ms` institutional budget | **`0.1649 ms`** (`6,063.97 ops/s`) | `±0.43%` (`3,033` samples) | Single-pass `precomputeBurnBaseline()` + 13-week rolling bucketing (`cashflowForecast.ts`) |
+| **`1. IFRS Consolidation` (`10` entities × `500` events)** | `415.88 ms` (`2.40 ops/s`) | **`0.2321 ms`** (`4,309.29 ops/s`) | `±2.36%` (`2,155` samples) | **`1,791.8×` faster** — `O(N)` `Map` index + `toAmt()` safety (`multiEntityReport.ts`) |
+| **`2. Fast-Path PDF Invoice Parser`** | `1.5102 ms` (`662.18 ops/s`) | **`0.0028 ms`** (`353,428.16 ops/s`) | `±0.49%` (`176,715` samples) | **`539.4×` faster** — Skip `DecompressionStream` unless `/FlateDecode` (`invoiceParser.ts`) |
+| **`3. FASB ASU 2023-08` (`10,000` lots + `5,500` disposals `HIFO`)** | `3,750.10 ms` (naive `shift` + sort) | **`14.1029 ms`** (`70.91 ops/s`) | `±8.40%` (`36` samples) | **`265.9×` faster** — `O(1)` FIFO pointer + LIFO stack + `HifoMaxHeap` (`fasbSubledger.ts`) |
+| **`4. Fraud Shield Batch` (`1,000` rows × `5,000` historical disbs)** | `4,887.31 ms` (naive `O(R × D)`) | **`22.8220 ms`** (`43.82 ops/s`) | `±10.53%` (`22` samples) | **`214.1×` faster** — Prefix/suffix `PoisonIndex` `Map` + precomputed medians (`fraudShield.ts`) |
+| **`5. Reconcile Ledger` (`10,000` events × `1,000` AR + `1,000` AP)** | `961.36 ms` (naive `O(E × (AR+AP))`) | **`6.7968 ms`** (`147.13 ops/s`) | `±3.40%` (`74` samples) | **`141.4×` faster** — `arByKey` / `apByKey` `Map` indices (`reconcileAndErp.ts`) |
+| **`6. Runway + 3-Scenario Stress + Adaptive Policy Matrix`** | `0.7731 ms` + eval (`500` events) | **`0.1741 ms`** (`5,744.67 ops/s`) | `±0.65%` (`2,873` samples) | Single-pass `precomputeBurnBaseline()` + pure `BigInt` comparators (`runwayEngine.ts`) |
+| **`7. Lane Bank Statement + QBO/Xero CSVs + 13W Cashflow`** | `< 1 ms` per close suite | **`0.7517 ms`** (`1,330.30 ops/s`) | `±1.32%` (`666` samples) | `indexLookups` + `charCodeAt(0) <= 32` fast CSV guard (`exports.ts`, `cashflowForecast.ts`) |
+
+---
+
+## 7. Initial JS Bundle Diet (`-60.4%`) & Zero-Blank SSR Overhaul (`Vellum OS 8.0.2` -> `9.0.0`)
+
+Measured via headless Playwright Chromium (`1440×900`) against `next start -p 3003` production builds on identical hardware:
+
+| Production Metric on `/` (Cold Load Showcase) | `8.0.2` BEFORE (`97989c0`) | `9.0.0` AFTER | Measured Delta |
+|---|---|---|---|
+| **Initial JS Downloaded on `/`** | **`1,503.0 KB`** (`15` chunks) | **`594.8 KB`** (`11` chunks) | **`-60.4%` (`-908.2 KB`)** — Decoupled `@stellar/stellar-sdk`, `ml-dsa65`, `qrcode`, tabs & modals |
+| **Largest Initial JS Chunk** | **`321.2 KB`** (`stellar-sdk` / `xdr`) | **`224.2 KB`** (React/Next core; app chunks `<= 43.0 KB`) | **0 KB** Stellar/PQ/QR in initial `/` |
+| **SSR Initial HTML & Blank Screen** | **`10.1 KB`** (`"Synchronizing live Stellar..."` blank `= true`) | **`58.5 KB`** (**Live Showcase Metrics in SSR HTML `= true`**) | **0ms Client Waterfall** (`async` SSR prefetch + `15s` SWR + `vaultHints` Round-3 elimination) |
+| **First Reserve Visibility & CLS** | **`3,480.3 ms`** | **`202.0 ms`** (`fcpMs: 132 ms`, `CLS = 0`) | **`17.2×` faster interactive reserve** |
 
 Live Stellar Testnet RPC (`soroban-testnet.stellar.org` at ledger `6294436`, Showcase `CBOY247RDDV4IFO4JY6SW2KDEN5UQKUYSVYG46XMO2Z5EKVV2XL74THF`, `29` events):
 - **7-Day Event Sweep (`fetchEventsClamped`):** Cold `14`-window sweep (`14` RPCs, **`1,202.23 ms`**) ➔ incremental watermark delta (`1` RPC, **`243.52 ms`**, **`4.94×` faster**, **`-92.9%` RPCs**; **`0` RPCs** when `latestLedger` unchanged, verified by `HB-8`).

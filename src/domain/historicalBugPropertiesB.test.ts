@@ -113,8 +113,8 @@ describe("Law 3 Historical Bugs Property Suite B (RT #12..#17 & H #12..#14, 500 
 
     const anchorCardSrc = fs.readFileSync(path.join(process.cwd(), "src", "features", "AnchorCorridorDeskCard.tsx"), "utf8");
     expect(anchorCardSrc).toContain("createDepthSyncController");
-    const pageSrc = fs.readFileSync(path.join(process.cwd(), "src", "app", "page.tsx"), "utf8");
-    expect(pageSrc).toContain("deploySubLockRef.current");
+    const consoleShellSrc = fs.readFileSync(path.join(process.cwd(), "src", "features", "TreasuryConsoleShell.tsx"), "utf8");
+    expect(consoleShellSrc).toContain("deploySubLockRef.current");
 
     const v = makeMockVaultState({
       recentEvents: [

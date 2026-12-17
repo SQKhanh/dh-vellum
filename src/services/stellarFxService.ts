@@ -1,29 +1,26 @@
 import {
   fetchHorizonClaimableBalances, fetchHorizonOrderbookDepth, fetchHorizonSdexQuote,
-  fetchLiveEurPerUsdRate, inspectHorizonAccount, type ClaimableBalanceItem, type HorizonAccountReadiness,
+  inspectHorizonAccount, type ClaimableBalanceItem, type HorizonAccountReadiness,
 } from "@/adapters/horizonFx"
 import type { SdexOrderbookDepthSummary } from "@/domain/anchorCorridors"
 import { compareSdexVsSwift, type SdexQuoteResult, type SwiftSavingsComparison } from "@/domain/stellarFx"
 import { SAFE_RX, type NetworkId } from "@/domain/storageAdapter"
 import type { FxAssetCode } from "@/domain/types"
+import { loadLiveEurRate, type LiveEurRate } from "./eurRateService"
 
 interface CacheEntry<T> {
   at: number
   data: T
 }
-export interface LiveEurRate {
-  eurPerUsd: number
-  usdPerEur: number
-  source: string
-}
+export type { LiveEurRate }
 export interface QuoteComparisonResult {
   quote: SdexQuoteResult
   comparison: SwiftSavingsComparison
 }
 const readinessCache = new Map<string, CacheEntry<HorizonAccountReadiness>>()
 const depthCache = new Map<string, CacheEntry<SdexOrderbookDepthSummary[]>>()
-const eurCache = new Map<string, CacheEntry<LiveEurRate>>()
 export type { ClaimableBalanceItem, HorizonAccountReadiness, SdexOrderbookDepthSummary }
+export { loadLiveEurRate }
 export const clearReadinessCache = () => { readinessCache.clear() }
 async function cachedGet<T>(
   cache: Map<string, CacheEntry<T>>, key: string, ttlMs: number,
@@ -43,8 +40,6 @@ export async function scanBatchReadiness(addresses: string[], network: NetworkId
   const unique = Array.from(new Set(addresses.map((a) => a.trim()).filter((a) => SAFE_RX.acct.test(a)))).slice(0, 12)
   return Object.fromEntries((await Promise.all(unique.map((a) => scanRecipientReadiness(a, network)))).map((r) => [r.address, r]))
 }
-export const loadLiveEurRate = () =>
-  cachedGet(eurCache, "eur", 60_000, async () => (await fetchLiveEurPerUsdRate())!, Boolean) as Promise<LiveEurRate | null>
 export async function quoteSdexWithSwiftComparison(p: {
   fromAsset: FxAssetCode
   toAsset: FxAssetCode

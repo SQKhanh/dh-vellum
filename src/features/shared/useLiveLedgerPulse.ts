@@ -2,7 +2,6 @@
 
 import { useEffect, useRef } from "react"
 import type { NetworkId } from "@/domain/storageAdapter"
-import { checkVaultPulse } from "@/services/vaultReader"
 
 export function createVisibilityPulseController(params: {
   enabled: boolean,
@@ -43,7 +42,7 @@ export function useLiveLedgerPulse(params: {
       if (document.visibilityState === "visible") {
         stop = createVisibilityPulseController({
           enabled: true, intervalMs: 15_000, isVisible: () => document.visibilityState === "visible",
-          probe: () => checkVaultPulse(ref.current.vaultId, ref.current.currentLedgerSeq, ref.current.network),
+          probe: () => import("@/services/vaultReader").then((m) => m.checkVaultPulse(ref.current.vaultId, ref.current.currentLedgerSeq, ref.current.network)),
           onActivity: () => ref.current.onActivity(),
         })
       }

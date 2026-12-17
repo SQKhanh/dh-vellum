@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { makeMockVaultState } from "@/domain/testFixtures";
 import { ColdApprovalImportBox } from "./ApproveCards";
-import { OnboardingWalkthrough } from "./CommandHeader";
+import { OnboardingWalkthrough } from "./OnboardingWalkthrough";
 import { OverviewPanel } from "./OverviewPanel";
 import { createVisibilityPulseController } from "./shared/useLiveLedgerPulse";
 

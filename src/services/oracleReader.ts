@@ -1,6 +1,6 @@
 import { scValToNative, xdr } from "@stellar/stellar-sdk"
 import { CHAINLINK_FEED_IDS, CHAINLINK_PROXY_TESTNET } from "@/adapters/constants"
-import { encodeMuxedContractAddress, hexToBytes } from "@/adapters/crypto"
+import { encodeMuxedContractAddress, hexToBytes } from "@/adapters/cryptoPrimitives"
 import { simulateReadOnlyOnNetwork } from "@/adapters/stellarRpc"
 import { sc } from "@/adapters/xdrCodec"
 import { errorLabel, formatTokens, formatUsdCents } from "@/domain/policyMath"

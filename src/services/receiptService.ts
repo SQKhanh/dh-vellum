@@ -1,7 +1,7 @@
 import { Contract, TransactionBuilder } from "@stellar/stellar-sdk"
 import { TESTNET_PASSPHRASE, USDC_SAC_TESTNET, XLM_SAC_TESTNET } from "@/adapters/constants"
-import { sha256Utf8Hex } from "@/adapters/crypto"
-import { fetchHorizonClaimableBalances, fetchHorizonSdexQuote, type ClaimableBalanceItem } from "@/adapters/horizonFx"
+import { sha256Utf8Hex } from "@/adapters/cryptoPrimitives"
+import { fetchHorizonSdexQuote, type ClaimableBalanceItem } from "@/adapters/horizonRead"
 import { fetchHistoricalHorizonTxs, verifyReceiptTransaction, type CryptographicReceiptView } from "@/adapters/horizonHistory"
 import { fundFriendbotKeypair, getRpcServer, waitForSorobanTx } from "@/adapters/stellarRpc"
 import { sc } from "@/adapters/xdrCodec"
@@ -12,40 +12,13 @@ import { buildBatchAllocationCertificatePayload, type BatchAllocationCertificate
 import type { HistoricalHorizonTx } from "@/domain/reconcileAndErp"
 import { SAFE_RX, type NetworkId } from "@/domain/storageAdapter"
 import { canonicalJsonStringify } from "@/domain/workspaceBundle"
-import type { VaultState } from "@/domain/types"
 import { submitTestnetSdexAutoTrustSwap } from "./claimableTxBuilder"
+import { fetchVaultClaimableInbox, type ClaimableInboxItem } from "./horizonInboxService"
 import { readOracleSnapshot } from "./oracleReader"
 import { submitDepositToLane } from "./txBuilder"
 import { loadVaultState } from "./vaultReader"
 
-export type { ClaimableBalanceItem, CryptographicReceiptView }
-
-export interface ClaimableInboxItem extends ClaimableBalanceItem {
-  claimantAddr: string
-}
-
-export async function fetchVaultClaimableInbox(
-  vault: VaultState, network: NetworkId = "testnet", extraAddress?: string | null,
-): Promise<{
-  scannedAddresses: string[]
-  items: ClaimableInboxItem[]
-}> {
-  const candidates = [vault.config.proposer, ...vault.lanes.map((l) => l.delegate), ...(extraAddress ? [extraAddress] : [])]
-  const scannedAddresses = Array.from(new Set(candidates.filter((a) => SAFE_RX.acct.test(a)))).slice(0, 4)
-  if (scannedAddresses.length === 0) return { scannedAddresses: [], items: [] }
-  const lists = await Promise.all(
-    scannedAddresses.map((addr) =>
-      fetchHorizonClaimableBalances(addr, network)
-        .then((rows) => rows.map((r) => ({ ...r, claimantAddr: addr })))
-        .catch(() => [] as ClaimableInboxItem[]),
-    ),
-  )
-  const byId = new Map<string, ClaimableInboxItem>()
-  for (const row of lists.flat()) {
-    if (!byId.has(row.id)) byId.set(row.id, row)
-  }
-  return { scannedAddresses, items: Array.from(byId.values()) }
-}
+export { fetchVaultClaimableInbox, type ClaimableBalanceItem, type ClaimableInboxItem, type CryptographicReceiptView }
 
 export interface AnyAssetPayQuote {
   xlmEstimated: string,

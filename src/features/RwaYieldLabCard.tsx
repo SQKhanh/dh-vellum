@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useDeferredValue, useEffect, useMemo, useState } from "react"
 import { ShieldCheck, TrendingUp } from "lucide-react"
 import { computePreSignLiquidityImpact } from "@/domain/cashflowForecast"
 import type { ClearSignPlan } from "@/domain/clearSign"
@@ -28,6 +28,7 @@ export function RwaYieldLabCard({ vault, runway, onToast }: {
   onToast?: ToastFn
 }) {
   const [prefs, setPrefs] = useState<RwaSweepInput>(() => loadRwaSweepPrefs())
+  const deferredPrefs = useDeferredValue(prefs)
   const [eurPerUsd, setEurPerUsd] = useState<number | null>(null)
   const [previewPlan, setPreviewPlan] = useState<ClearSignPlan | null>(null)
 
@@ -41,7 +42,7 @@ export function RwaYieldLabCard({ vault, runway, onToast }: {
     return next
   })
 
-  const plan = useMemo(() => computeRwaYieldPlan(vault, runway, prefs, eurPerUsd), [vault, runway, prefs, eurPerUsd])
+  const plan = useMemo(() => computeRwaYieldPlan(vault, runway, deferredPrefs, eurPerUsd), [vault, runway, deferredPrefs, eurPerUsd])
   const sweepImpact = useMemo(() => {
     if (!previewPlan || plan.scaleMode !== "live" || plan.sweepableIdleUsdCents <= 0) return null
     const lane = vault.lanes[0]

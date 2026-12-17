@@ -3,7 +3,7 @@ import { Asset, Contract, Operation, StrKey, Transaction, TransactionBuilder } f
 import {
   REDSTONE_ADAPTER_TESTNET, REFLECTOR_CEX_TESTNET, TESTNET_PASSPHRASE, USDC_ISSUER_TESTNET, USDC_SAC_TESTNET, XLM_SAC_TESTNET,
 } from "@/adapters/constants"
-import { hexToBytes } from "@/adapters/crypto"
+import { hexToBytes } from "@/adapters/cryptoPrimitives"
 import { getRpcServer } from "@/adapters/stellarRpc"
 import { laneInitToScVal, oracleCfgToScVal, sc } from "@/adapters/xdrCodec"
 import deployment from "@/config/testnet-deployment.json"

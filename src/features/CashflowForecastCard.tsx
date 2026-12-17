@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useDeferredValue, useMemo, useState } from "react"
 import { AlertTriangle, Download } from "lucide-react"
 import { buildThirteenWeekCashflowCsv, buildThirteenWeekCashflowForecast } from "@/domain/cashflowForecast"
 import { formatUsdCents } from "@/domain/policyMath"
@@ -13,6 +13,7 @@ export function CashflowForecastCard({ vault }: {
   vault: VaultState
 }) {
   const [floorPct, setFloorPct] = useState(20)
+  const deferredFloorPct = useDeferredValue(floorPct)
   const [, setTick] = useState(0)
   useSyncEvents([AP_STORE_UPDATED_EVENT], () => setTick((n) => n + 1), vault.vaultId)
 
@@ -20,9 +21,9 @@ export function CashflowForecastCard({ vault }: {
     const store = defaultApStore()
     const ar = store.listArInvoices(vault.vaultId), ap = store.listApBills(vault.vaultId), rec = store.listRecurringTemplates(vault)
     const preliminary = buildThirteenWeekCashflowForecast(vault, ar, ap, rec)
-    const floor = Math.max(5_000, Math.round((preliminary.liquidity.totalSpotUsdCents * floorPct) / 100))
+    const floor = Math.max(5_000, Math.round((preliminary.liquidity.totalSpotUsdCents * deferredFloorPct) / 100))
     return buildThirteenWeekCashflowForecast(vault, ar, ap, rec, { operatingCashFloorUsdCents: floor })
-  }, [vault, floorPct])
+  }, [vault, deferredFloorPct])
 
   const liq = forecast.liquidity
   const maxY = Math.max(100, forecast.operatingCashFloorUsdCents * 1.25, ...forecast.weeks.map((w) => Math.max(0, w.openingUsdCents, w.endingUsdCents)))

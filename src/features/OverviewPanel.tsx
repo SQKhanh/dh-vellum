@@ -1,24 +1,35 @@
 "use client"
 
+import dynamic from "next/dynamic"
 import Link from "next/link"
 import { useEffect, useMemo, useState } from "react"
 import { ArrowRight, CheckCircle2, Inbox } from "lucide-react"
 import { deriveActionInboxItems, type InboxRole } from "@/domain/actionInbox"
-import { ADAPTIVE_POLICY_UPDATED_EVENT, evaluateAdaptivePolicies, loadAdaptivePolicyConfig } from "@/domain/adaptivePolicy"
+import { ADAPTIVE_POLICY_UPDATED_EVENT, defaultAdaptivePolicyConfig, evaluateAdaptivePolicies, loadAdaptivePolicyConfig } from "@/domain/adaptivePolicy"
 import { BUDGETS_UPDATED_EVENT, computeDepartmentBudgets, loadDepartmentBudgets } from "@/domain/budgets"
 import { formatTokens, formatUsdCents, spotOracleMicro, stroopsToUsdCentsCeil } from "@/domain/policyMath"
 import { deriveRunwaySnapshot, type DeficitRebalanceSuggestion, type MacroStressInput } from "@/domain/runwayEngine"
 import type { VaultState } from "@/domain/types"
 import { AP_STORE_UPDATED_EVENT, defaultApStore } from "@/services/apStoreService"
-import { fetchVaultClaimableInbox, type ClaimableInboxItem } from "@/services/receiptService"
-import { loadLiveEurRate } from "@/services/stellarFxService"
+import { loadLiveEurRate } from "@/services/eurRateService"
+import { fetchVaultClaimableInbox, type ClaimableInboxItem } from "@/services/horizonInboxService"
 import type { AppTab } from "./CommandHeader"
-import { CashflowForecastCard } from "./CashflowForecastCard"
-import { RunwayLabCard } from "./RunwayAndRwaLabs"
-import { RwaYieldLabCard } from "./RwaYieldLabCard"
 import { AddressLink, CopyPill, formatUtcMillis, Panel, PanelErrorBoundary, StatusLabel, useVaultNetwork } from "./shared/StatusHelpers"
 import { Btn, CLS, EurTag, KvRow, RowPanel, StatGrid, TogglePills, useSyncEvents } from "./shared/UiPrimitives"
 import { TreasuryAnalyticsPanel } from "./TreasuryAnalyticsPanel"
+
+const DynamicRunwayLabCard = dynamic(() => import("./RunwayAndRwaLabs").then((m) => m.RunwayLabCard), {
+  ssr: false,
+  loading: () => <div className="surface-panel p-6 min-h-[260px] text-xs ink-sec">Loading Runway / Macro Lab...</div>,
+})
+const DynamicCashflowForecastCard = dynamic(() => import("./CashflowForecastCard").then((m) => m.CashflowForecastCard), {
+  ssr: false,
+  loading: () => <div className="surface-panel p-6 min-h-[220px] text-xs ink-sec">Loading 13-Week Cashflow TMS...</div>,
+})
+const DynamicRwaYieldLabCard = dynamic(() => import("./RwaYieldLabCard").then((m) => m.RwaYieldLabCard), {
+  ssr: false,
+  loading: () => <div className="surface-panel p-6 min-h-[220px] text-xs ink-sec">Loading RWA Yield Lab...</div>,
+})
 
 type SubViewId = "cashflow" | "runway" | "rwa"
 const SUB_VIEWS: ReadonlyArray<{
@@ -37,8 +48,10 @@ export function ActionInboxCard({ vault, activeRole, onJump }: {
   onJump: (tab: AppTab) => void
 }) {
   const network = useVaultNetwork()
+  const [mounted, setMounted] = useState(false)
   const [, setTick] = useState(0)
   const [claimables, setClaimables] = useState<ClaimableInboxItem[]>([])
+  useEffect(() => { setMounted(true) }, [])
   useSyncEvents([AP_STORE_UPDATED_EVENT, BUDGETS_UPDATED_EVENT, ADAPTIVE_POLICY_UPDATED_EVENT], () => setTick((n) => n + 1), vault.vaultId)
   useEffect(() => {
     let active = true
@@ -48,10 +61,13 @@ export function ActionInboxCard({ vault, activeRole, onJump }: {
       .catch(() => { if (active) setClaimables([]) })
     return () => { active = false }
   }, [vault, network])
-  const store = defaultApStore(), apBills = store.listApBills(vault.vaultId)
-  const budgets = computeDepartmentBudgets(vault, loadDepartmentBudgets(vault.vaultId), apBills)
+  const apBills = mounted ? defaultApStore().listApBills(vault.vaultId) : []
+  const budgets = computeDepartmentBudgets(vault, mounted ? loadDepartmentBudgets(vault.vaultId) : {}, apBills)
   const rules = evaluateAdaptivePolicies(
-    vault, loadAdaptivePolicyConfig(vault.vaultId), budgets, deriveRunwaySnapshot(vault, undefined, store.listRecurringTemplates(vault)),
+    vault,
+    mounted ? loadAdaptivePolicyConfig(vault.vaultId) : defaultAdaptivePolicyConfig(),
+    budgets,
+    deriveRunwaySnapshot(vault, undefined, mounted ? defaultApStore().listRecurringTemplates(vault) : []),
   )
   const targetClaimAddr = claimables[0]?.claimantAddr ?? vault.config.proposer
   const claimHref = `/claim?net=${network}&addr=${encodeURIComponent(targetClaimAddr)}`
@@ -232,13 +248,13 @@ export function OverviewPanel({ vault, activeRole, externalMacro, onOpenTab, onS
       {subView === "runway" && (
         <PanelErrorBoundary panelName="Runway & Macro Lab">
           <div className="space-y-5">
-            <RunwayLabCard vault={vault} externalMacro={externalMacro} onStageRebalance={onStageRebalance} />
-            <CashflowForecastCard vault={vault} />
+            <DynamicRunwayLabCard vault={vault} externalMacro={externalMacro} onStageRebalance={onStageRebalance} />
+            <DynamicCashflowForecastCard vault={vault} />
           </div>
         </PanelErrorBoundary>
       )}
       {subView === "rwa" && (
-        <PanelErrorBoundary panelName="Stellar RWA Yield Lab"><RwaYieldLabCard vault={vault} runway={runwaySnap} /></PanelErrorBoundary>
+        <PanelErrorBoundary panelName="Stellar RWA Yield Lab"><DynamicRwaYieldLabCard vault={vault} runway={runwaySnap} /></PanelErrorBoundary>
       )}
       {subView === "cashflow" && <><OverviewProofAlertsGrid vault={vault} onOpenTab={onOpenTab} /><TreasuryAnalyticsPanel vault={vault} /></>}
     </div>

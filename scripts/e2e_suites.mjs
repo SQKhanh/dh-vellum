@@ -156,6 +156,9 @@ export async function runTransfersAndCloseSuite(page, shot) {
   await see(page, `${cnt}/${cnt} Checked`)
   await btn(page, "Quote on Live SDEX")
   await see(page, "Loaded EURC SDEX quote target")
+  await see(page, "Circle CCTP Native Cross-Chain USDC")
+  await btn(page, "Inspect Manifest JSON")
+  await see(page, "vellum.cctp-inflow.v1")
   await btn(page, "Scan Claimables")
   await see(page, "Pending Claimable Balances:", 15_000)
   const claimHref = await loc(page, "a:has-text('Open /claim Portal')").getAttribute("href")
@@ -170,7 +173,15 @@ export async function runTransfersAndCloseSuite(page, shot) {
   await seeAll(page, [
     "Incoming Claimable Balances Treasury Inbox",
     "FASB ASU 2023-08 Dual-Book Crypto Sub-Ledger", "0¢ Residual",
+    "30-Day Interactive Treasury Calendar", "ASC 830 / IAS 21 Multi-Currency FX Liability Hedge Desk",
+    "RAM-Only Scoped Auditor View-Key",
   ])
+  await loc(page, "input[aria-label='RAM-Only View Key']").fill("AuditKey-Vellum-2026!")
+  await btn(page, "Seal Scoped Audit Pack")
+  await btn(page, "Decrypt Packet in RAM")
+  await see(page, "Decrypted In-Memory Audit:")
+  await btn(page, "Zeroize View Key")
+  await see(page, "zeroized immediately")
   await clk(page, "div[aria-label='FASB Tax-Lot Cost Method'] button:has-text('HIFO')")
   await clk(page, "div[aria-label='FASB Tax-Lot Cost Method'] button:has-text('FIFO')")
   for (const b of ["IRS Form 8949 CSV", "FASB Roll-Forward CSV"]) await dlBtn(page, b)

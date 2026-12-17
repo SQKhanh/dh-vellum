@@ -8,9 +8,11 @@ import { explorerContractUrl } from "@/domain/links"
 import { formatTokens, shortenAddr } from "@/domain/policyMath"
 import type { SolvencyProofReport } from "@/domain/solvencyVerifier"
 import type { NetworkId } from "@/domain/storageAdapter"
+import type { VaultState } from "@/domain/types"
+import { SelectiveSolvencyCard } from "@/features/SelectiveSolvencyCard"
 import { downloadTextFile, PortalShell, PortalSuspense, StatusLabel, type Tone } from "@/features/shared/StatusHelpers"
 import { Btn, CLS, errMsg, InputField, KvRow, RowPanel, StatGrid } from "@/features/shared/UiPrimitives"
-import { runLiveSolvencyVerification } from "@/services/solvencyService"
+import { runLiveSolvencyWithVault } from "@/services/solvencyService"
 
 const meta = (head: string, badge: string, tone: Tone) => ({ head, badge, tone })
 
@@ -29,15 +31,21 @@ function VerifyPortalInner() {
   const sp = useSearchParams(), initialVault = sp.get("vault")?.trim() || deployment.showcaseVaultId
   const initialNet: NetworkId = sp.get("net") === "mainnet" ? "mainnet" : "testnet"
   const [vaultInput, setVaultInput] = useState(initialVault), [network, setNetwork] = useState<NetworkId>(initialNet)
-  const [report, setReport] = useState<SolvencyProofReport | null>(null), [busy, setBusy] = useState(false), [err, setErr] = useState<string | null>(null)
+  const [report, setReport] = useState<SolvencyProofReport | null>(null)
+  const [vaultState, setVaultState] = useState<VaultState | null>(null)
+  const [busy, setBusy] = useState(false), [err, setErr] = useState<string | null>(null)
 
   const verify = async (id = vaultInput, net = network) => {
     setBusy(true)
     setErr(null)
-    try { setReport(await runLiveSolvencyVerification(id, net)) }
-    catch (e) {
-      setErr(errMsg(e, "Verification failed"));
+    try {
+      const res = await runLiveSolvencyWithVault(id, net)
+      setReport(res.report)
+      setVaultState(res.vault)
+    } catch (e) {
+      setErr(errMsg(e, "Verification failed"))
       setReport(null)
+      setVaultState(null)
     } finally { setBusy(false) }
   }
   useEffect(() => {
@@ -45,13 +53,18 @@ function VerifyPortalInner() {
     let active = true
     setBusy(true)
     setErr(null)
-    void runLiveSolvencyVerification(initialVault, initialNet)
-      .then((r) => active && setReport(r))
+    void runLiveSolvencyWithVault(initialVault, initialNet)
+      .then((res) => {
+        if (!active) return
+        setReport(res.report)
+        setVaultState(res.vault)
+      })
       .catch((e) => {
         if (active) {
-        setErr(errMsg(e, "Verification failed"));
-        setReport(null)
-      }
+          setErr(errMsg(e, "Verification failed"))
+          setReport(null)
+          setVaultState(null)
+        }
       })
       .finally(() => active && setBusy(false))
     return () => { active = false }
@@ -152,6 +165,7 @@ function VerifyPortalInner() {
           </div>
         )}
       </section>
+      <SelectiveSolvencyCard vault={vaultState} report={report} />
     </PortalShell>
   )
 }

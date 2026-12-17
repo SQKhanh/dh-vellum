@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import * as horizonFx from "@/adapters/horizonFx";
+import * as horizonRead from "@/adapters/horizonRead";
 import { verifyReceiptTransaction } from "@/adapters/horizonHistory";
 import * as stellarRpc from "@/adapters/stellarRpc";
 import { makeMockVaultState } from "@/domain/testFixtures";
@@ -38,7 +38,7 @@ describe("Wave 12B Services — CAP-88 Ledger Telemetry & Horizon Claimable Inbo
 
   it("HB-34: fetchVaultClaimableInbox deduplicates Horizon claimables & tags exact claimantAddr (proposer vs delegate)", async () => {
     const v = makeMockVaultState();
-    const spyClaim = vi.spyOn(horizonFx, "fetchHorizonClaimableBalances")
+    const spyClaim = vi.spyOn(horizonRead, "fetchHorizonClaimableBalances")
       .mockResolvedValueOnce([
         { id: "cb-1", assetCode: "USDC", amount: "150.0000", sponsor: v.config.proposer, lastModifiedLedger: 100 },
       ])

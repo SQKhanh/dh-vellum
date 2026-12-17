@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useDeferredValue, useMemo, useState } from "react"
 import { Activity, ArrowRightLeft, RotateCcw, X } from "lucide-react"
 import type { RecurringTemplate } from "@/domain/apPayroll"
 import { explorerTxUrl } from "@/domain/links"
@@ -129,7 +129,8 @@ export function RunwayLabCard({ vault, externalMacro, onStageRebalance }: {
   const [templates, setTemplates] = useState<RecurringTemplate[]>(() => defaultApStore().listRecurringTemplates(vault))
   useSyncEvents([AP_STORE_UPDATED_EVENT], () => setTemplates(defaultApStore().listRecurringTemplates(vault)), vault.vaultId)
   const activeMacro = externalMacro ?? macro
-  const snap = useMemo(() => deriveRunwaySnapshot(vault, activeMacro, templates), [vault, activeMacro, templates])
+  const deferredMacro = useDeferredValue(activeMacro)
+  const snap = useMemo(() => deriveRunwaySnapshot(vault, deferredMacro, templates), [vault, deferredMacro, templates])
   const scenarios = useMemo(() => deriveThreeScenarioMatrix(vault, loadRwaSweepPrefs(), templates), [vault, templates])
   const pickDay = (day: number) => {
     setTracedDay(day);

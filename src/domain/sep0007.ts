@@ -74,18 +74,16 @@ function crc16Xmodem(bytes: Uint8Array): number {
   return c
 }
 
-export function isValidStellarAddress(raw: string, kinds: ReadonlyArray<keyof typeof STRKEY_SPEC> = ["G", "M", "W", "C"]): boolean {
+function decodeStrKeyPayload(raw: string, prefix: keyof typeof STRKEY_SPEC): Uint8Array | null {
   const s = raw.trim()
-  const prefix = s[0] as keyof typeof STRKEY_SPEC | undefined
-  if (!prefix || !kinds.includes(prefix)) return false
   const spec = STRKEY_SPEC[prefix]
-  if (!spec.rx.test(s)) return false
+  if (!spec.rx.test(s)) return null
   let bits = 0
   let val = 0
   const out: number[] = []
   for (const ch of s) {
     const idx = B32.indexOf(ch)
-    if (idx < 0) return false
+    if (idx < 0) return null
     val = (val << 5) | idx
     bits += 5
     if (bits >= 8) {
@@ -93,10 +91,65 @@ export function isValidStellarAddress(raw: string, kinds: ReadonlyArray<keyof ty
       bits -= 8
     }
   }
-  if ((bits > 0 && (val & ((1 << bits) - 1)) !== 0) || out.length !== spec.bytes || out[0] !== spec.ver) return false
+  if ((bits > 0 && (val & ((1 << bits) - 1)) !== 0) || out.length !== spec.bytes || out[0] !== spec.ver) return null
   const body = new Uint8Array(out.slice(0, out.length - 2))
   const expected = out[out.length - 2] | (out[out.length - 1] << 8)
-  return crc16Xmodem(body) === expected
+  return crc16Xmodem(body) === expected ? body.slice(1) : null
+}
+
+function encodeStrKeyPayload(verByte: number, payload: Uint8Array): string {
+  const bodyLen = 1 + payload.length
+  const raw = new Uint8Array(bodyLen + 2)
+  raw[0] = verByte
+  raw.set(payload, 1)
+  const crc = crc16Xmodem(raw.subarray(0, bodyLen))
+  raw[bodyLen] = crc & 0xff
+  raw[bodyLen + 1] = (crc >>> 8) & 0xff
+  let bits = 0
+  let val = 0
+  let out = ""
+  for (const b of raw) {
+    val = (val << 8) | b
+    bits += 8
+    while (bits >= 5) {
+      out += B32[(val >>> (bits - 5)) & 31]
+      bits -= 5
+    }
+  }
+  if (bits > 0) out += B32[(val << (5 - bits)) & 31]
+  return out
+}
+
+export function isValidStellarAddress(raw: string, kinds: ReadonlyArray<keyof typeof STRKEY_SPEC> = ["G", "M", "W", "C"]): boolean {
+  const s = raw.trim()
+  const prefix = s[0] as keyof typeof STRKEY_SPEC | undefined
+  return Boolean(prefix && kinds.includes(prefix) && decodeStrKeyPayload(s, prefix) !== null)
+}
+
+export function encodeContractStrKey(raw32: Uint8Array): string {
+  if (raw32.length !== 32) throw new Error("Contract public key payload must be 32 bytes.")
+  return encodeStrKeyPayload(STRKEY_SPEC.C.ver, raw32)
+}
+
+export function encodeMuxedContractStrKey(contractId: string, laneId: number | bigint): string {
+  const cRaw = decodeStrKeyPayload(contractId, "C")
+  if (!cRaw) throw new Error("Invalid Soroban C... contract address for W... muxing.")
+  const payload = new Uint8Array(40)
+  payload.set(cRaw, 0)
+  new DataView(payload.buffer).setBigUint64(32, BigInt(laneId), false)
+  return encodeStrKeyPayload(STRKEY_SPEC.W.ver, payload)
+}
+
+export function decodeMuxedContractStrKey(wAddr: string): {
+  contractId: string
+  laneId: bigint
+} | null {
+  const mRaw = decodeStrKeyPayload(wAddr, "W")
+  if (!mRaw || mRaw.length !== 40) return null
+  return {
+    contractId: encodeStrKeyPayload(STRKEY_SPEC.C.ver, mRaw.subarray(0, 32)),
+    laneId: new DataView(mRaw.buffer, mRaw.byteOffset + 32, 8).getBigUint64(0, false),
+  }
 }
 
 function assertCleanText(val: string, field: string, maxLen: number, isBytes = false): string {

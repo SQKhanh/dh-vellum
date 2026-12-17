@@ -9,8 +9,10 @@ import type { SandboxSignerSet } from "@/services/sandboxClient"
 import type { HorizonAccountReadiness } from "@/services/stellarFxService"
 import { AgentCliCard } from "./AgentCliCard"
 import { AnchorCorridorDeskCard } from "./AnchorCorridorDeskCard"
+import { CctpInflowCard } from "./CctpInflowCard"
 import type { ActiveRole } from "./CommandHeader"
 import { CrossBorderFxCard, DisbursementQueueCard } from "./DisbursementAndFxCards"
+import type { FxPrefillTarget } from "./CrossBorderFxCard"
 import { PreSignLiquidityStrip } from "./shared/ClearSignWidgets"
 import { Panel, PanelErrorBoundary, StatusLabel } from "./shared/StatusHelpers"
 import { CLS, StatGrid, type ToastFn } from "./shared/UiPrimitives"
@@ -140,7 +142,7 @@ export function TransfersPanel({ vault, signers, activeRole, freighterAddr, read
   freighterAddr: string | null
   readOnlyInspect?: boolean,
   prefill?: TransferPrefillAmount | null,
-  prefillFx?: TransferPrefillAmount | null
+  prefillFx?: FxPrefillTarget | null
   prefillBatch?: {
     key: number,
     rows: BatchDraftRow[]
@@ -212,6 +214,9 @@ export function TransfersPanel({ vault, signers, activeRole, freighterAddr, read
             onToast(`Staged ${amt} ${asset} vendor payout above`, "ok")
           }}
         />
+      </PanelErrorBoundary>
+      <PanelErrorBoundary panelName="Circle CCTP Cross-Chain USDC Inflow">
+        <CctpInflowCard vault={vault} />
       </PanelErrorBoundary>
       <AgentCliCard
         vault={vault} freighterAddr={readOnlyInspect ? null : freighterAddr} canCfoKill={c.isCfo && c.canWriteSandbox}

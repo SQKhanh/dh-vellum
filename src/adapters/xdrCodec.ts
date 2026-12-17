@@ -1,6 +1,6 @@
 import { Address, nativeToScVal, rpc, scValToNative, xdr } from "@stellar/stellar-sdk"
 import { TESTNET_PASSPHRASE, VELLUM_APPROVE_DOMAIN, VELLUM_GOV_DOMAIN } from "./constants"
-import { bytesToHex, sha256Bytes } from "./crypto"
+import { bytesToHex, sha256Bytes } from "./cryptoPrimitives"
 
 export interface OracleCfgInput {
   reflector: string,

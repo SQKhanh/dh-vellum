@@ -40,6 +40,10 @@ async function verifySecurityHeaders(isProd) {
   for (const p of routes) {
     const res = await fetch(`${BASE_URL}${p}`)
     assert.equal(res.status, 200)
+    if (p === "") {
+      const html = await res.text()
+      assert.ok(html.includes("Allocated Multi-Lane Reserve"), "SSR / must render Showcase metrics without blank screen")
+    }
     for (const [k, v] of hdrs) assert.equal(res.headers.get(k), v)
     if (isProd) {
       const csp = res.headers.get("content-security-policy") || ""
@@ -75,7 +79,13 @@ async function verifyMobileAndPortals(page, shot, payHref, claimHref, dep) {
       await clk(page, "div[aria-label='QR Standard Toggle'] button:has-text('SEP-0007 URI')")
       await seeAll(page, ["Copy SEP-0007", "Open Wallet (Lobstr / xBull)"], 10_000)
     }
-    if (lbl === "VerifyPortal") assert.equal((await loc(page, "main").textContent())?.includes("`"), false)
+    if (lbl === "VerifyPortal") {
+      assert.equal((await loc(page, "main").textContent())?.includes("`"), false)
+      await see(page, "Selective-Disclosure Proof of Solvency")
+      await btn(page, "Generate Merkle Proof")
+      await btn(page, "Verify Selective Proof")
+      await see(page, "VERIFIED >=")
+    }
     await auditLayout(page, `Mobile-390x844-${lbl}`)
   }
   const pHash = dep.seedTxHashes?.executePayroll1

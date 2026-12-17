@@ -1,4 +1,4 @@
-import { bytesToHex, normalizeLowSP256 } from "./crypto"
+import { bytesToHex, normalizeLowSP256 } from "./cryptoPrimitives"
 
 const toB64Url = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "")
 const fromB64Url = (s: string) => {

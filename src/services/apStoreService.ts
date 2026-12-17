@@ -1,4 +1,4 @@
-import { bytesToHex, sha256Bytes } from "@/adapters/crypto"
+import { bytesToHex, sha256Bytes } from "@/adapters/cryptoPrimitives"
 import { defaultRecurringTemplates, sanitizeApBills, sanitizeRecurringTemplates, type ApBillItem, type RecurringTemplate } from "@/domain/apPayroll"
 import { decodePdfBytesToText, extractInvoiceFieldsFromText, type ParsedInvoiceFields } from "@/domain/invoiceParser"
 import { decodeInvoiceToken, encodeInvoiceToken, type ArInvoiceDraft, type ArInvoicePayload } from "@/domain/invoicePortal"

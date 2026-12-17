@@ -1,5 +1,5 @@
 import { Keypair } from "@stellar/stellar-sdk"
-import { bytesToHex } from "@/adapters/crypto"
+import { bytesToHex } from "@/adapters/cryptoPrimitives"
 import type { AssetCode } from "@/domain/types"
 import { submitDelegateFastTransfer } from "./txBuilder"
 import { postJsonApi } from "./txRelay"

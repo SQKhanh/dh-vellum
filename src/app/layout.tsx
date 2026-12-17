@@ -8,7 +8,7 @@ import "@fontsource/source-code-pro/600.css"
 import type { Metadata } from "next"
 import { headers } from "next/headers"
 import type { ReactNode } from "react"
-import { ThemeProvider } from "@/features/shared/StatusHelpers"
+import { ThemeProvider } from "@/features/shared/ThemeProvider"
 import "./globals.css"
 
 export const metadata: Metadata = {

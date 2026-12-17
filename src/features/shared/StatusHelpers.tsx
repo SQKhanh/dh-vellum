@@ -1,32 +1,14 @@
 "use client"
 
 import Link from "next/link"
-import QRCode from "qrcode"
 import { Component, createContext, Suspense, useContext, useEffect, useState, type ErrorInfo, type ReactNode } from "react"
 import { AlertTriangle, ArrowLeft, Check, Copy, ExternalLink, RotateCcw, Shield } from "lucide-react"
 import { explorerContractUrl } from "@/domain/links"
 import { shortenAddr } from "@/domain/policyMath"
-import { createBrowserStorageAdapter, type NetworkId } from "@/domain/storageAdapter"
+import type { NetworkId } from "@/domain/storageAdapter"
+import { ThemeProvider, useTheme } from "./ThemeProvider"
 
-type Theme = "light" | "dark"
-const ThemeContext = createContext({ theme: "light" as Theme, toggleTheme: () => {} })
-export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setTheme] = useState<Theme>("light")
-  useEffect(() => {
-    const saved = createBrowserStorageAdapter().getItem("vellum:theme")
-    const init: Theme = saved === "dark" || saved === "light" ? saved : window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"
-    setTheme(init)
-    document.documentElement.classList.toggle("dark", init === "dark")
-  }, [])
-  const toggleTheme = () => setTheme((prev) => {
-    const next: Theme = prev === "light" ? "dark" : "light"
-    document.documentElement.classList.toggle("dark", next === "dark")
-    createBrowserStorageAdapter().setItem("vellum:theme", next)
-    return next
-  })
-  return <ThemeContext.Provider value={{ theme, toggleTheme }}>{children}</ThemeContext.Provider>
-}
-export const useTheme = () => useContext(ThemeContext)
+export { ThemeProvider, useTheme }
 const VaultNetworkContext = createContext<NetworkId>("testnet")
 export const NetworkProvider = ({ network, children }: {
   network: NetworkId;
@@ -200,12 +182,16 @@ export const PortalInvalidCard = ({ title, message, ctaLabel = "Console", maxWid
 )
 const QR_COLOR = { dark: "#0f172a", light: "#ffffff" }
 export async function downloadHighResQrPng(value: string, filename = "vellum-pay-qr.png"): Promise<void> {
+  const { default: QRCode } = await import("qrcode")
   const a = document.createElement("a")
   a.href = await QRCode.toDataURL(value, { width: 768, margin: 2, color: QR_COLOR })
   a.download = filename
   a.click()
 }
-export const getHighResQrSvg = (value: string): Promise<string> => QRCode.toString(value, { type: "svg", width: 512, margin: 2, color: QR_COLOR })
+export async function getHighResQrSvg(value: string): Promise<string> {
+  const { default: QRCode } = await import("qrcode")
+  return QRCode.toString(value, { type: "svg", width: 512, margin: 2, color: QR_COLOR })
+}
 
 export function QrCodeBox({ value, size = 112 }: {
   value: string;
@@ -214,8 +200,10 @@ export function QrCodeBox({ value, size = 112 }: {
   const [svgHtml, setSvgHtml] = useState("")
   useEffect(() => {
     let active = true
-    QRCode.toString(value, { type: "svg", width: size, margin: 1, color: QR_COLOR })
-      .then((s) => { if (active) setSvgHtml(s) }).catch(() => { if (active) setSvgHtml("") })
+    import("qrcode")
+      .then(({ default: QRCode }) => QRCode.toString(value, { type: "svg", width: size, margin: 1, color: QR_COLOR }))
+      .then((s) => { if (active) setSvgHtml(s) })
+      .catch(() => { if (active) setSvgHtml("") })
     return () => { active = false }
   }, [value, size])
   if (!svgHtml) return <div className="subtle-panel flex items-center justify-center text-xs ink-muted" style={{ width: size, height: size }}>QR</div>

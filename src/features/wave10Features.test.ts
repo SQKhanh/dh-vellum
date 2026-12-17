@@ -139,7 +139,7 @@ describe("Wave 10 Vellum OS 6.0 — Minor Fixes & UI Components Verification", (
     pending[3].resolve([]);
     await usdcSecond;
 
-    const pageSrc = fs.readFileSync(path.join(process.cwd(), "src", "app", "page.tsx"), "utf8");
-    expect(pageSrc).toContain("deploySubLockRef.current");
+    const consoleShellSrc = fs.readFileSync(path.join(process.cwd(), "src", "features", "TreasuryConsoleShell.tsx"), "utf8");
+    expect(consoleShellSrc).toContain("deploySubLockRef.current");
   });
 });

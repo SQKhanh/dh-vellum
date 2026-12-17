@@ -1,10 +1,10 @@
 import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
-import { Keypair } from "@stellar/stellar-sdk";
+import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
 import { VELLUM_AUTH_CONTEXT } from "./constants";
 import {
-  P256_HALF_ORDER, bytesToHex, generateMlDsa65Bundle, generatePasskeyP256,
-  hexToBytes, signMlDsa65Digest, signPasskeyP256Preimage, verifyEd25519VoucherSync,
+  P256_HALF_ORDER, bytesToHex, decodeMuxedContractAddress, encodeMuxedContractAddress, generateMlDsa65Bundle,
+  generatePasskeyP256, hexToBytes, signMlDsa65Digest, signPasskeyP256Preimage, verifyEd25519VoucherSync,
 } from "./crypto";
 import { buildApprovalPreimage, buildGovDigest, govActionToScVal } from "./xdrCodec";
 
@@ -55,5 +55,14 @@ describe("xdrCodec V5 + Protocol 30 cryptographic bindings", () => {
     const sigHex = Buffer.from(kp.sign(Buffer.from(msg, "utf8"))).toString("hex");
     expect(verifyEd25519VoucherSync(kp.publicKey(), msg, sigHex)).toBe(true);
     expect(verifyEd25519VoucherSync(kp.publicKey(), msg + "x", sigHex)).toBe(false);
+
+    for (const laneId of [101, 102, 103, 999999]) {
+      const be = Buffer.alloc(8);
+      be.writeBigUInt64BE(BigInt(laneId), 0);
+      const expected = StrKey.encodeMuxedContract(Buffer.concat([StrKey.decodeContract(SAMPLE_CONTRACT), be]));
+      const got = encodeMuxedContractAddress(SAMPLE_CONTRACT, laneId);
+      expect(got).toBe(expected);
+      expect(decodeMuxedContractAddress(got)).toEqual({ contractId: SAMPLE_CONTRACT, laneId: BigInt(laneId) });
+    }
   });
 });

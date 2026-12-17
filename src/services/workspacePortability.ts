@@ -1,4 +1,4 @@
-import { sha256Utf8Hex } from "@/adapters/crypto"
+import { sha256Utf8Hex } from "@/adapters/cryptoPrimitives"
 import {
   ADAPTIVE_POLICY_STORAGE_KEY, ADAPTIVE_POLICY_UPDATED_EVENT, loadAdaptivePolicyConfig, saveAdaptivePolicyConfig, type AdaptivePolicyConfig,
 } from "@/domain/adaptivePolicy"

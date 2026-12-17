@@ -1,5 +1,5 @@
 import type { xdr } from "@stellar/stellar-sdk"
-import { bytesToHex, encodeMuxedContractAddress } from "@/adapters/crypto"
+import { bytesToHex, encodeMuxedContractAddress, hexToBytes } from "@/adapters/cryptoPrimitives"
 import { fetchEventsClamped, fetchLedgerEntriesChunked, getLedgerTelemetry, probeVaultLedgerPulse } from "@/adapters/stellarRpc"
 import { buildContractKey, buildInstanceKey, decodeInstanceMap, decodeLedgerEntry, sc } from "@/adapters/xdrCodec"
 import deployment from "@/config/testnet-deployment.json"
@@ -8,6 +8,7 @@ import type {
   ApprovalKindLabel, CfoSignerView, DisbursementView, IncidentItem, ProposalStatus, SubAccountLane, TtlEntryView, VaultState,
 } from "@/domain/types"
 import { decodeVaultEvent, readChainlinkRefs, readOracleSnapshot, toNum } from "./oracleReader"
+import { readVaultHints, writeVaultHints } from "./vaultHints"
 
 interface CachedVaultRecord {
   ledgerSeq: number,
@@ -119,7 +120,9 @@ async function fetchFreshVaultState(vaultId: string, network: "testnet" | "mainn
   const vk = (tag: string, ...args: xdr.ScVal[]) => buildContractKey(vaultId, [sc.sym(tag), ...args])
   const xlmBalKey = buildContractKey(xlmSac, [sc.sym("Balance"), sc.addrV(vaultId)])
   const usdcBalKey = buildContractKey(usdcSac, [sc.sym("Balance"), sc.addrV(vaultId)])
-  const xlmBalB64 = xlmBalKey.toXDR("base64"), usdcBalB64 = usdcBalKey.toXDR("base64"), specIds = laneCount > 0 ? [101, 102, 103] : []
+  const xlmBalB64 = xlmBalKey.toXDR("base64"), usdcBalB64 = usdcBalKey.toXDR("base64")
+  const hints = readVaultHints(vaultId, network)
+  const specIds = hints.laneIds.length > 0 ? hints.laneIds : (laneCount > 0 ? [101, 102, 103] : [])
   const k2: xdr.LedgerKey[] = [
     vk("TotalAlloc", sc.addrV(xlmSac)), vk("TotalAlloc", sc.addrV(usdcSac)), xlmBalKey, usdcBalKey,
     ...Array.from({ length: laneCount }, (_, i) => vk("LaneIndex", sc.u64v(i))),
@@ -127,6 +130,7 @@ async function fetchFreshVaultState(vaultId: string, network: "testnet" | "mainn
     ...Array.from({ length: nextDisb - disbStart }, (_, i) => vk("Disbursement", sc.u64v(disbStart + i))),
     ...Array.from({ length: nextInc - incStart }, (_, i) => vk("Incident", sc.u64v(incStart + i))),
     ...specIds.flatMap((id) => laneKeys(vaultId, id, xlmSac, usdcSac, day)),
+    ...hints.signerHashesHex.map((h) => vk("CfoSigner", sc.bytesV(hexToBytes(h)))),
   ]
   const [persEntries, xlmOracle, usdcOracle, chainlinkRefs, rawEvents] = await Promise.all([
     fetchLedgerEntriesChunked(k2, network), readOracleSnapshot(vaultId, xlmSac, "XLM", network),
@@ -150,11 +154,15 @@ async function fetchFreshVaultState(vaultId: string, network: "testnet" | "mainn
     }
   }
   ingest(persEntries)
+  const fetchedSpec = new Set(specIds)
+  const missingSigners = signerHashes.filter((h) => !byTag.has(`CfoSigner:${bytesToHex(h)}`))
+  const missingLanes = laneIds.filter((id) => !fetchedSpec.has(id))
   const k3 = [
-    ...signerHashes.map((h) => vk("CfoSigner", sc.bytesV(h))),
-    ...laneIds.filter((id) => !specIds.includes(id)).flatMap((id) => laneKeys(vaultId, id, xlmSac, usdcSac, day)),
+    ...missingSigners.map((h) => vk("CfoSigner", sc.bytesV(h))),
+    ...missingLanes.flatMap((id) => laneKeys(vaultId, id, xlmSac, usdcSac, day)),
   ]
   if (k3.length > 0) ingest(await fetchLedgerEntriesChunked(k3, network))
+  writeVaultHints(vaultId, network, { laneIds, signerHashesHex: signerHashes.map(bytesToHex) })
   const totalAllocXlm = BigInt((byTag.get(`TotalAlloc:${xlmSac}`)?.val as bigint | string | undefined) ?? 0)
   const totalAllocUsdc = BigInt((byTag.get(`TotalAlloc:${usdcSac}`)?.val as bigint | string | undefined) ?? 0)
   const sacXlm = sacBals.get("XLM") ?? 0n, sacUsdc = sacBals.get("USDC") ?? 0n
@@ -212,6 +220,23 @@ export async function loadVaultState(vaultId: string, opts?: {
   const p = fetchFreshVaultState(vaultId, network).finally(() => { if (inFlightLoads.get(key) === p) inFlightLoads.delete(key) })
   inFlightLoads.set(key, p)
   return p
+}
+export async function loadShowcaseSsrSnapshot(timeoutMs = 5_500): Promise<{
+  vault: VaultState
+  fetchedAtMs: number
+} | null> {
+  const key = `testnet:${deployment.showcaseVaultId}`
+  const hit = vaultCache.get(key)
+  if (hit && Date.now() - hit.fetchedAtMs < 15_000) return { vault: hit.state, fetchedAtMs: hit.fetchedAtMs }
+  try {
+    const res = await Promise.race([
+      loadVaultState(deployment.showcaseVaultId, { network: "testnet" }).then((vault) => ({ vault, fetchedAtMs: Date.now() })),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs)),
+    ])
+    return res
+  } catch {
+    return null
+  }
 }
 export const checkVaultPulse = (vaultId: string, sinceLedger: number, network: "testnet" | "mainnet" = "testnet") =>
   probeVaultLedgerPulse(vaultId, sinceLedger, network)

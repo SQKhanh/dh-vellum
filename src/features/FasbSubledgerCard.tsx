@@ -31,8 +31,18 @@ export function FasbSubledgerCard({ vault, stitched = [], onToast }: {
   const network = useVaultNetwork()
   const [method, setMethod] = useState<TaxLotMethod>("FIFO")
   const [view, setView] = useState<"lots" | "disposals">("lots")
+  const [pageIdx, setPageIdx] = useState(0)
 
   const report = useMemo(() => computeFasbSubledger(vault, method, stitched), [vault, method, stitched])
+  const pageSize = 20
+  const totalRows = view === "lots" ? report.openLots.length : report.dispositions.length
+  const totalPages = Math.max(1, Math.ceil(totalRows / pageSize))
+  const curPage = Math.min(pageIdx, totalPages - 1)
+  const sliceStart = curPage * pageSize
+  const selectView = (v: "lots" | "disposals") => {
+    setView(v)
+    setPageIdx(0)
+  }
   const prefix = vault.vaultId.slice(0, 8)
   const residualMax = Math.max(...report.assets.map((a) => Math.abs(a.rollForwardResidualUsdCents)))
   const tot = report.totals
@@ -105,7 +115,7 @@ export function FasbSubledgerCard({ vault, stitched = [], onToast }: {
       </div>
 
       <div className={`${CLS.hdr} text-xs`}>
-        <TogglePills ariaLabel="Tax Lot Detail Switcher" value={view} onChange={setView} options={[
+        <TogglePills ariaLabel="Tax Lot Detail Switcher" value={view} onChange={selectView} options={[
           { id: "lots", label: `${LEDGER_VIEWS[0].label} (${report.openLots.length})` },
           { id: "disposals", label: `${LEDGER_VIEWS[1].label} (${report.dispositions.length})` },
         ]} />
@@ -114,7 +124,7 @@ export function FasbSubledgerCard({ vault, stitched = [], onToast }: {
 
       {view === "lots" ? (
         <DataTable headers={["Lot / Asset", "Ledger", "Remaining Qty", "Cost Basis", "Fair Value", "Unrealized P&L", "Tx"]} rightAlign={[1, 2, 3, 4, 5]}>
-          {report.openLots.slice(0, 8).map((l) => (
+          {report.openLots.slice(sliceStart, sliceStart + pageSize).map((l) => (
             <tr key={l.lotId} className="border-t hairline">
               <td className="cell-p font-medium whitespace-nowrap">{l.assetCode}</td>
               <td className="cell-p td-r">#{l.acquiredLedger.toLocaleString()}</td>
@@ -128,7 +138,7 @@ export function FasbSubledgerCard({ vault, stitched = [], onToast }: {
         </DataTable>
       ) : (
         <DataTable headers={["Asset", "Acq -> Disp", "Qty Disposed", "Proceeds", "Cost Basis", "Gain / Loss", "Tx"]} rightAlign={[2, 3, 4, 5]}>
-          {report.dispositions.slice(0, 8).map((d) => (
+          {report.dispositions.slice(sliceStart, sliceStart + pageSize).map((d) => (
             <tr key={d.id} className="border-t hairline">
               <td className="cell-p font-medium whitespace-nowrap">{d.assetCode}</td>
               <td className="cell-p num-tabular whitespace-nowrap">#{d.acquiredLedger} → #{d.disposedLedger}</td>
@@ -140,6 +150,15 @@ export function FasbSubledgerCard({ vault, stitched = [], onToast }: {
             </tr>
           ))}
         </DataTable>
+      )}
+      {totalPages > 1 && (
+        <div className={`${CLS.hdr} text-xs`}>
+          <span className="sub-m">Showing {sliceStart + 1}–{Math.min(sliceStart + pageSize, totalRows)} of {totalRows} (DOM windowed &lt;= 20)</span>
+          <div className={CLS.wrapGap}>
+            <Btn disabled={curPage === 0} onClick={() => setPageIdx((p) => Math.max(0, p - 1))}>Prev</Btn>
+            <Btn disabled={curPage >= totalPages - 1} onClick={() => setPageIdx((p) => Math.min(totalPages - 1, p + 1))}>Next</Btn>
+          </div>
+        </div>
       )}
     </Panel>
   )
