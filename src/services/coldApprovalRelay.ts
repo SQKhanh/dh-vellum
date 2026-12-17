@@ -8,30 +8,79 @@ import type { DisbursementView, VaultState } from "@/domain/types";
 import { prepareAndRelay, type TxResult } from "./txRelay";
 
 /** Cryptographically verifies an air-gapped ML-DSA-65 packet against live vault & proposal state. */
-export async function verifyColdApprovalPacket(rawJsonText: string, ctx: { vault: VaultState; disb: DisbursementView; network: NetworkId }): Promise<ColdApprovalPacketV1> {
+export async function verifyColdApprovalPacket(
+  rawJsonText: string,
+  ctx: {
+    vault: VaultState;
+    disb: DisbursementView;
+    network: NetworkId;
+  },
+): Promise<ColdApprovalPacketV1> {
   const pkt = parseColdApprovalPacketStrict(rawJsonText);
   const checks: Array<[boolean, string]> = [
     [pkt.network !== ctx.network, `Packet network '${pkt.network}' does not match portal '${ctx.network}'.`],
     [pkt.vaultId !== ctx.vault.vaultId, "Packet vaultId does not match the active Vault on this portal."],
-    [pkt.disbursementId !== ctx.disb.id, `Packet disbursementId #${pkt.disbursementId} does not match Proposal #${ctx.disb.id}.`],
-    [pkt.manifestHashHex !== ctx.disb.manifestHashHex.toLowerCase(), "Manifest SHA-256 mismatch: offline packet signs a different disbursement payload."],
-    [pkt.expiryLedger <= ctx.vault.ledger.sequence, `Signature packet expired at ledger #${pkt.expiryLedger} (current #${ctx.vault.ledger.sequence}).`],
+    [
+      pkt.disbursementId !== ctx.disb.id,
+      `Packet disbursementId #${pkt.disbursementId} does not match Proposal #${ctx.disb.id}.`,
+    ],
+    [
+      pkt.manifestHashHex !== ctx.disb.manifestHashHex.toLowerCase(),
+      "Manifest SHA-256 mismatch: offline packet signs a different disbursement payload.",
+    ],
+    [
+      pkt.expiryLedger <= ctx.vault.ledger.sequence,
+      `Signature packet expired at ledger #${pkt.expiryLedger} (current #${ctx.vault.ledger.sequence}).`,
+    ],
   ];
-  for (const [bad, msg] of checks) if (bad) throw new Error(msg);
+  for (const [bad, msg] of checks) {
+    if (bad) {
+      throw new Error(msg);
+    }
+  }
 
   const pkHash = bytesToHex(await sha256Bytes(hexToBytes(pkt.pqPublicKeyHex)));
-  if (pkHash !== pkt.pqPkHashHex) throw new Error("pqPkHashHex does not match SHA-256 of pqPublicKeyHex.");
-  const matchesKey = (active: boolean) => ctx.vault.cfoSigners.some((s) => s.active === active && s.kindCode === 1 && s.signerHashHex.toLowerCase() === pkHash);
-  const active = !matchesKey(false) && (matchesKey(true) || (ctx.vault.cfoSigners.length === 0 && ctx.vault.config.cfoPqPkHashHex.toLowerCase() === pkHash));
-  if (!active) throw new Error("ML-DSA-65 public key is not an active CFO root signer on this vault.");
+  if (pkHash !== pkt.pqPkHashHex) {
+    throw new Error("pqPkHashHex does not match SHA-256 of pqPublicKeyHex.");
+  }
+  const matchesKey = (active: boolean) =>
+    ctx.vault.cfoSigners.some(
+      (s) => s.active === active && s.kindCode === 1 && s.signerHashHex.toLowerCase() === pkHash,
+    );
+  const active =
+    !matchesKey(false) &&
+    (matchesKey(true) ||
+      (ctx.vault.cfoSigners.length === 0 &&
+        ctx.vault.config.cfoPqPkHashHex.toLowerCase() === pkHash));
+  if (!active) {
+    throw new Error("ML-DSA-65 public key is not an active CFO root signer on this vault.");
+  }
 
-  const digest = await sha256Bytes(await buildApprovalPreimage(pkt.vaultId, pkt.disbursementId, pkt.expiryLedger, rpcConfigFor(ctx.network).passphrase));
-  if (!verifyMlDsa65Digest(digest, pkt.pqPublicKeyHex, pkt.pqSignatureHex)) throw new Error("Invalid FIPS 204 ML-DSA-65 signature over Soroban approval digest.");
+  const digest = await sha256Bytes(
+    await buildApprovalPreimage(
+      pkt.vaultId,
+      pkt.disbursementId,
+      pkt.expiryLedger,
+      rpcConfigFor(ctx.network).passphrase,
+    ),
+  );
+  if (!verifyMlDsa65Digest(digest, pkt.pqPublicKeyHex, pkt.pqSignatureHex)) {
+    throw new Error("Invalid FIPS 204 ML-DSA-65 signature over Soroban approval digest.");
+  }
   return pkt;
 }
 
 export const submitColdApprovalPacket = (pkt: ColdApprovalPacketV1): Promise<TxResult> =>
-  prepareAndRelay(new Contract(pkt.vaultId).call(
-    "approve_disbursement", nativeToScVal(BigInt(pkt.disbursementId), { type: "u64" }), nativeToScVal(pkt.expiryLedger, { type: "u32" }),
-    xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("MlDsa65"), xdr.ScVal.scvBytes(hexToBytes(pkt.pqPublicKeyHex)), xdr.ScVal.scvBytes(hexToBytes(pkt.pqSignatureHex))]),
-  ), []);
+  prepareAndRelay(
+    new Contract(pkt.vaultId).call(
+      "approve_disbursement",
+      nativeToScVal(BigInt(pkt.disbursementId), { type: "u64" }),
+      nativeToScVal(pkt.expiryLedger, { type: "u32" }),
+      xdr.ScVal.scvVec([
+        xdr.ScVal.scvSymbol("MlDsa65"),
+        xdr.ScVal.scvBytes(hexToBytes(pkt.pqPublicKeyHex)),
+        xdr.ScVal.scvBytes(hexToBytes(pkt.pqSignatureHex)),
+      ]),
+    ),
+    [],
+  );

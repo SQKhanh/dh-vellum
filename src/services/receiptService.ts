@@ -2,12 +2,24 @@ import { Address, Contract, Keypair, TransactionBuilder, nativeToScVal } from "@
 import { TESTNET_PASSPHRASE, USDC_SAC_TESTNET, XLM_SAC_TESTNET } from "@/adapters/constants";
 import { bytesToHex, sha256Bytes } from "@/adapters/crypto";
 import { fetchHorizonSdexQuote } from "@/adapters/horizonFx";
-import { fetchHistoricalHorizonTxs, verifyReceiptTransaction, type CryptographicReceiptView } from "@/adapters/horizonHistory";
+import {
+  fetchHistoricalHorizonTxs,
+  verifyReceiptTransaction,
+  type CryptographicReceiptView,
+} from "@/adapters/horizonHistory";
 import { getRpcServer } from "@/adapters/stellarRpc";
 import deployment from "@/config/testnet-deployment.json";
 import type { ArInvoicePayload } from "@/domain/invoicePortal";
-import { formatUsdCents, spotOracleMicro, stroopsToUsdCentsCeil, tokensToStroops } from "@/domain/policyMath";
-import { buildBatchAllocationCertificatePayload, type BatchAllocationCertificateUnsigned } from "@/domain/receiptCertificate";
+import {
+  formatUsdCents,
+  spotOracleMicro,
+  stroopsToUsdCentsCeil,
+  tokensToStroops,
+} from "@/domain/policyMath";
+import {
+  buildBatchAllocationCertificatePayload,
+  type BatchAllocationCertificateUnsigned,
+} from "@/domain/receiptCertificate";
 import type { HistoricalHorizonTx } from "@/domain/reconcileAndErp";
 import { SAFE_RX, type NetworkId } from "@/domain/storageAdapter";
 import { canonicalJsonStringify } from "@/domain/workspaceBundle";
@@ -17,100 +29,265 @@ import { submitDepositToLane } from "./txBuilder";
 import { loadVaultState } from "./vaultReader";
 
 export type { CryptographicReceiptView };
-export const loadCryptographicReceipt = (txHash: string, network: NetworkId = "testnet") => verifyReceiptTransaction(txHash, network);
 
-export async function fetchStitchedAuditHistory(addresses: string[], network: NetworkId = "testnet"): Promise<HistoricalHorizonTx[]> {
-  const uniqueG = Array.from(new Set(addresses.filter((a) => SAFE_RX.acct.test(a)))).slice(0, 3);
-  return uniqueG.length > 0 ? (await Promise.all(uniqueG.map((g) => fetchHistoricalHorizonTxs(g, network, 15)))).flat() : [];
+export interface AnyAssetPayQuote {
+  xlmEstimated: string;
+  maxXlmWithSlippage: string;
+  hopCount: number;
 }
 
-export async function checkArInvoiceSettlement(invoice: ArInvoicePayload): Promise<{ paid: boolean; txHash: string | null; ledger: number | null }> {
+export interface SignedBatchAllocationCertificate extends BatchAllocationCertificateUnsigned {
+  integritySha256Hex: string;
+}
+
+export const loadCryptographicReceipt = (txHash: string, network: NetworkId = "testnet") =>
+  verifyReceiptTransaction(txHash, network);
+
+export async function fetchStitchedAuditHistory(
+  addresses: string[],
+  network: NetworkId = "testnet",
+): Promise<HistoricalHorizonTx[]> {
+  const uniqueG = Array.from(new Set(addresses.filter((a) => SAFE_RX.acct.test(a)))).slice(0, 3);
+  if (uniqueG.length === 0) {
+    return [];
+  }
+  return (await Promise.all(uniqueG.map((g) => fetchHistoricalHorizonTxs(g, network, 15)))).flat();
+}
+
+export interface InvoiceSettlementStatus {
+  paid: boolean;
+  txHash: string | null;
+  ledger: number | null;
+}
+
+export interface LiveInvoiceUsdValuation {
+  usdFormatted: string;
+  unitUsd: string;
+  source: string;
+}
+
+export async function checkArInvoiceSettlement(
+  invoice: ArInvoicePayload,
+): Promise<InvoiceSettlementStatus> {
   const expected = tokensToStroops(invoice.amountStr);
   try {
-    const state = await loadVaultState(invoice.vaultId, { forceRefresh: true, network: invoice.network });
-    const ev = state.recentEvents.find((e) => e.kind === "Muxed Deposit" && e.muxedAddress === invoice.muxedAddress && e.ledger > invoice.createdLedger && e.assetCode === invoice.assetCode && e.amountStroops !== null && BigInt(e.amountStroops) >= expected);
-    if (ev) return { paid: true, txHash: ev.txHash, ledger: ev.ledger };
-  } catch { /* fallback */ }
-  if (!SAFE_RX.acct.test(invoice.muxedAddress)) return { paid: false, txHash: null, ledger: null };
+    const state = await loadVaultState(invoice.vaultId, {
+      forceRefresh: true,
+      network: invoice.network,
+    });
+    const ev = state.recentEvents.find(
+      (e) =>
+        e.kind === "Muxed Deposit" &&
+        e.muxedAddress === invoice.muxedAddress &&
+        e.ledger > invoice.createdLedger &&
+        e.assetCode === invoice.assetCode &&
+        e.amountStroops !== null &&
+        BigInt(e.amountStroops) >= expected,
+    );
+    if (ev) {
+      return { paid: true, txHash: ev.txHash, ledger: ev.ledger };
+    }
+  } catch {
+    /* fallback to Horizon lookup */
+  }
+  if (!SAFE_RX.acct.test(invoice.muxedAddress)) {
+    return { paid: false, txHash: null, ledger: null };
+  }
   const createdMs = Date.parse(invoice.createdAtIso);
-  const hit = (await fetchHistoricalHorizonTxs(invoice.muxedAddress, invoice.network, 10)).find((o) =>
-    o.to === invoice.muxedAddress && o.ledger > invoice.createdLedger && (!Number.isFinite(createdMs) || Date.parse(o.createdAtIso) >= createdMs) && o.assetCode === invoice.assetCode && tokensToStroops(o.amount) >= expected);
-  return hit ? { paid: true, txHash: hit.hash, ledger: hit.ledger } : { paid: false, txHash: null, ledger: null };
+  const ops = await fetchHistoricalHorizonTxs(invoice.muxedAddress, invoice.network, 10);
+  const hit = ops.find(
+    (o) =>
+      o.to === invoice.muxedAddress &&
+      o.ledger > invoice.createdLedger &&
+      (!Number.isFinite(createdMs) || Date.parse(o.createdAtIso) >= createdMs) &&
+      o.assetCode === invoice.assetCode &&
+      tokensToStroops(o.amount) >= expected,
+  );
+  return hit
+    ? { paid: true, txHash: hit.hash, ledger: hit.ledger }
+    : { paid: false, txHash: null, ledger: null };
 }
 
-export async function fetchLiveInvoiceUsdValuation(invoice: ArInvoicePayload): Promise<{ usdFormatted: string; unitUsd: string; source: string } | null> {
+export async function fetchLiveInvoiceUsdValuation(
+  invoice: ArInvoicePayload,
+): Promise<LiveInvoiceUsdValuation | null> {
   const assetAddr = invoice.assetCode === "USDC" ? USDC_SAC_TESTNET : XLM_SAC_TESTNET;
-  const targets = invoice.network === "testnet" && invoice.vaultId !== deployment.showcaseVaultId ? [invoice.vaultId, deployment.showcaseVaultId] : [invoice.vaultId];
+  const targets =
+    invoice.network === "testnet" && invoice.vaultId !== deployment.showcaseVaultId
+      ? [invoice.vaultId, deployment.showcaseVaultId]
+      : [invoice.vaultId];
   for (const vid of targets) {
     try {
-      const snap = await readOracleSnapshot(vid, assetAddr, invoice.assetCode, invoice.network), spot = spotOracleMicro(snap);
-      if (spot > 0n) return { usdFormatted: formatUsdCents(stroopsToUsdCentsCeil(tokensToStroops(invoice.amountStr), spot)), unitUsd: `$${(Number(spot) / 1e8).toFixed(4)}`, source: `Protocol 30 Oracle (${snap.mode === "DUAL_OK" ? "Reflector + RedStone" : "Reflector Spot"})` };
-    } catch { /* next */ }
+      const snap = await readOracleSnapshot(vid, assetAddr, invoice.assetCode, invoice.network);
+      const spot = spotOracleMicro(snap);
+      if (spot > 0n) {
+        const usdFormatted = formatUsdCents(
+          stroopsToUsdCentsCeil(tokensToStroops(invoice.amountStr), spot),
+        );
+        return {
+          usdFormatted,
+          unitUsd: `$${(Number(spot) / 1e8).toFixed(4)}`,
+          source: `Protocol 30 Oracle (${snap.mode === "DUAL_OK" ? "Reflector + RedStone" : "Reflector Spot"})`,
+        };
+      }
+    } catch {
+      /* try next target */
+    }
   }
   return null;
 }
 
-const fundDemoKeypair = async () => {
+async function fundDemoKeypair(): Promise<Keypair> {
   const kp = Keypair.random();
   const fb = await fetch(`https://friendbot.stellar.org/?addr=${kp.publicKey()}`);
-  if (!fb.ok) throw new Error(`Friendbot faucet unavailable (${fb.status})`);
+  if (!fb.ok) {
+    throw new Error(`Friendbot faucet unavailable (${fb.status})`);
+  }
   return kp;
-};
+}
 
-export async function demoPayXlmInvoiceTestnet(invoice: ArInvoicePayload): Promise<{ hash: string }> {
-  if (invoice.network !== "testnet") throw new Error("Demo pay is restricted to Stellar Testnet.");
-  if (invoice.assetCode !== "XLM") throw new Error("Friendbot demo faucet issues XLM only — use Freighter for USDC.");
-  const [kp, srv] = [await fundDemoKeypair(), getRpcServer("testnet")];
-  const tx = new TransactionBuilder(await srv.getAccount(kp.publicKey()), { fee: "250000", networkPassphrase: TESTNET_PASSPHRASE })
-    .addOperation(new Contract(invoice.vaultId).call("deposit_to_lane", new Address(kp.publicKey()).toScVal(), new Address(invoice.muxedAddress).toScVal(), new Address(XLM_SAC_TESTNET).toScVal(), nativeToScVal(tokensToStroops(invoice.amountStr), { type: "i128" })))
-    .setTimeout(60).build();
-  const prep = await srv.prepareTransaction(tx); prep.sign(kp);
+export async function demoPayXlmInvoiceTestnet(
+  invoice: ArInvoicePayload,
+): Promise<{ hash: string }> {
+  if (invoice.network !== "testnet") {
+    throw new Error("Demo pay is restricted to Stellar Testnet.");
+  }
+  if (invoice.assetCode !== "XLM") {
+    throw new Error("Friendbot demo faucet issues XLM only — use Freighter for USDC.");
+  }
+  const kp = await fundDemoKeypair();
+  const srv = getRpcServer("testnet");
+  const tx = new TransactionBuilder(await srv.getAccount(kp.publicKey()), {
+    fee: "250000",
+    networkPassphrase: TESTNET_PASSPHRASE,
+  })
+    .addOperation(
+      new Contract(invoice.vaultId).call(
+        "deposit_to_lane",
+        new Address(kp.publicKey()).toScVal(),
+        new Address(invoice.muxedAddress).toScVal(),
+        new Address(XLM_SAC_TESTNET).toScVal(),
+        nativeToScVal(tokensToStroops(invoice.amountStr), { type: "i128" }),
+      ),
+    )
+    .setTimeout(60)
+    .build();
+  const prep = await srv.prepareTransaction(tx);
+  prep.sign(kp);
   const sent = await srv.sendTransaction(prep);
-  if (sent.status === "ERROR") throw new Error("Testnet RPC rejected demo deposit");
+  if (sent.status === "ERROR") {
+    throw new Error("Testnet RPC rejected demo deposit");
+  }
   for (let i = 0; i < 15; i++) {
     await new Promise((r) => setTimeout(r, 1_500));
     const r = await srv.getTransaction(sent.hash);
-    if (r.status === "SUCCESS") return { hash: sent.hash };
-    if (r.status === "FAILED") throw new Error("Testnet demo deposit failed on ledger");
+    if (r.status === "SUCCESS") {
+      return { hash: sent.hash };
+    }
+    if (r.status === "FAILED") {
+      throw new Error("Testnet demo deposit failed on ledger");
+    }
   }
   return { hash: sent.hash };
 }
 
-export async function payArInvoiceWithFreighter(invoice: ArInvoicePayload, freighterAddr: string) {
-  if (invoice.network !== "testnet") throw new Error("Direct payment portal is restricted to Stellar Testnet for safety.");
-  return submitDepositToLane({ vaultId: invoice.vaultId, muxedAddress: invoice.muxedAddress, assetAddress: invoice.assetCode === "USDC" ? USDC_SAC_TESTNET : XLM_SAC_TESTNET, amountStroops: tokensToStroops(invoice.amountStr), freighterAddr });
+export async function payArInvoiceWithFreighter(
+  invoice: ArInvoicePayload,
+  freighterAddr: string,
+) {
+  if (invoice.network !== "testnet") {
+    throw new Error("Direct payment portal is restricted to Stellar Testnet for safety.");
+  }
+  return submitDepositToLane({
+    vaultId: invoice.vaultId,
+    muxedAddress: invoice.muxedAddress,
+    assetAddress: invoice.assetCode === "USDC" ? USDC_SAC_TESTNET : XLM_SAC_TESTNET,
+    amountStroops: tokensToStroops(invoice.amountStr),
+    freighterAddr,
+  });
 }
 
-export interface AnyAssetPayQuote { xlmEstimated: string; maxXlmWithSlippage: string; hopCount: number }
-export async function fetchAnyAssetXlmQuote(invoice: ArInvoicePayload): Promise<AnyAssetPayQuote | null> {
-  if (invoice.assetCode !== "USDC") return null;
+export async function fetchAnyAssetXlmQuote(
+  invoice: ArInvoicePayload,
+): Promise<AnyAssetPayQuote | null> {
+  if (invoice.assetCode !== "USDC") {
+    return null;
+  }
   try {
-    const q = await fetchHorizonSdexQuote({ fromAsset: "XLM", toAsset: "USDC", sendAmount: invoice.amountStr, oracleMidRate: 0.11, network: invoice.network, quoteMode: "exact_receive" });
+    const q = await fetchHorizonSdexQuote({
+      fromAsset: "XLM",
+      toAsset: "USDC",
+      sendAmount: invoice.amountStr,
+      oracleMidRate: 0.11,
+      network: invoice.network,
+      quoteMode: "exact_receive",
+    });
     const xlm = Number(q.sendAmount);
-    return Number.isFinite(xlm) && xlm > 0 ? { xlmEstimated: xlm.toFixed(4), maxXlmWithSlippage: (xlm * 1.03).toFixed(4), hopCount: q.hopCount } : null;
-  } catch { return null; }
+    if (Number.isFinite(xlm) && xlm > 0) {
+      return {
+        xlmEstimated: xlm.toFixed(4),
+        maxXlmWithSlippage: (xlm * 1.03).toFixed(4),
+        hopCount: q.hopCount,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
-const settleUsdcViaXlm = async (invoice: ArInvoicePayload, payerAddr: string, secret?: string) => {
+async function settleUsdcViaXlm(invoice: ArInvoicePayload, payerAddr: string, secret?: string) {
   const q = await fetchAnyAssetXlmQuote(invoice);
-  if (!q) throw new Error("No live Testnet XLM -> USDC SDEX path currently available.");
-  const swap = await submitTestnetSdexAutoTrustSwap({ sourceAddress: payerAddr, destUsdcAmountStr: invoice.amountStr, maxSendXlmStr: q.maxXlmWithSlippage, ...(secret ? { secret } : { freighterAddr: payerAddr }) });
-  const dep = await submitDepositToLane({ vaultId: invoice.vaultId, muxedAddress: invoice.muxedAddress, assetAddress: USDC_SAC_TESTNET, amountStroops: tokensToStroops(invoice.amountStr), ...(secret ? { depositorSecret: secret } : { freighterAddr: payerAddr }) });
+  if (!q) {
+    throw new Error("No live Testnet XLM -> USDC SDEX path currently available.");
+  }
+  const swap = await submitTestnetSdexAutoTrustSwap({
+    sourceAddress: payerAddr,
+    destUsdcAmountStr: invoice.amountStr,
+    maxSendXlmStr: q.maxXlmWithSlippage,
+    ...(secret ? { secret } : { freighterAddr: payerAddr }),
+  });
+  const dep = await submitDepositToLane({
+    vaultId: invoice.vaultId,
+    muxedAddress: invoice.muxedAddress,
+    assetAddress: USDC_SAC_TESTNET,
+    amountStroops: tokensToStroops(invoice.amountStr),
+    ...(secret ? { depositorSecret: secret } : { freighterAddr: payerAddr }),
+  });
   return { swapHash: swap.hash, hash: dep.hash };
-};
-export async function payUsdcInvoiceWithXlmFreighter(invoice: ArInvoicePayload, payerAddr: string) {
-  if (invoice.network !== "testnet") throw new Error("Direct payment portal is restricted to Stellar Testnet for safety.");
-  if (invoice.assetCode !== "USDC") throw new Error("Auto-swap applies to USDC invoices paid with XLM.");
+}
+
+export async function payUsdcInvoiceWithXlmFreighter(
+  invoice: ArInvoicePayload,
+  payerAddr: string,
+) {
+  if (invoice.network !== "testnet") {
+    throw new Error("Direct payment portal is restricted to Stellar Testnet for safety.");
+  }
+  if (invoice.assetCode !== "USDC") {
+    throw new Error("Auto-swap applies to USDC invoices paid with XLM.");
+  }
   return settleUsdcViaXlm(invoice, payerAddr);
 }
+
 export async function demoPayUsdcWithXlmTestnet(invoice: ArInvoicePayload) {
-  if (invoice.network !== "testnet") throw new Error("Demo pay is restricted to Stellar Testnet.");
-  if (invoice.assetCode !== "USDC") throw new Error("Auto-swap demo requires a USDC invoice.");
+  if (invoice.network !== "testnet") {
+    throw new Error("Demo pay is restricted to Stellar Testnet.");
+  }
+  if (invoice.assetCode !== "USDC") {
+    throw new Error("Auto-swap demo requires a USDC invoice.");
+  }
   const kp = await fundDemoKeypair();
   return settleUsdcViaXlm(invoice, kp.publicKey(), kp.secret());
 }
-export interface SignedBatchAllocationCertificate extends BatchAllocationCertificateUnsigned { integritySha256Hex: string }
-export async function signBatchAllocationCertificate(receipt: CryptographicReceiptView): Promise<SignedBatchAllocationCertificate> {
+
+export async function signBatchAllocationCertificate(
+  receipt: CryptographicReceiptView,
+): Promise<SignedBatchAllocationCertificate> {
   const payload = buildBatchAllocationCertificatePayload(receipt);
-  return { ...payload, integritySha256Hex: bytesToHex(await sha256Bytes(new TextEncoder().encode(canonicalJsonStringify(payload)))) };
+  const bytes = new TextEncoder().encode(canonicalJsonStringify(payload));
+  return {
+    ...payload,
+    integritySha256Hex: bytesToHex(await sha256Bytes(bytes)),
+  };
 }

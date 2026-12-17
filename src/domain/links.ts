@@ -2,55 +2,125 @@ const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
 function crc16(bytes: Uint8Array): number {
   let c = 0;
-  for (const b of bytes) { c ^= b << 8; for (let i = 0; i < 8; i++) c = (c & 0x8000) !== 0 ? ((c << 1) ^ 0x1021) & 0xffff : (c << 1) & 0xffff; }
+  for (const b of bytes) {
+    c ^= b << 8;
+    for (let i = 0; i < 8; i++) {
+      c = (c & 0x8000) !== 0 ? ((c << 1) ^ 0x1021) & 0xffff : (c << 1) & 0xffff;
+    }
+  }
   return c;
 }
 
 export function muxedToBaseContractId(wAddr: string): string | null {
-  if (!wAddr.startsWith("W") || wAddr.length < 56) return null;
-  let [bits, val] = [0, 0];
+  if (!wAddr.startsWith("W") || wAddr.length < 56) {
+    return null;
+  }
+  let bits = 0;
+  let val = 0;
   const bytes: number[] = [];
   for (const ch of wAddr) {
-    const idx = B32.indexOf(ch); if (idx < 0) return null;
-    val = (val << 5) | idx; bits += 5;
-    if (bits >= 8) { bytes.push((val >>> (bits - 8)) & 0xff); bits -= 8; }
+    const idx = B32.indexOf(ch);
+    if (idx < 0) {
+      return null;
+    }
+    val = (val << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((val >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
   }
-  if (bytes.length < 35) return null;
+  if (bytes.length < 35) {
+    return null;
+  }
   const payload = new Uint8Array(35);
-  payload[0] = 2 << 3; payload.set(bytes.slice(1, 33), 1);
+  payload[0] = 2 << 3;
+  payload.set(bytes.slice(1, 33), 1);
   const crc = crc16(payload.subarray(0, 33));
-  payload[33] = crc & 0xff; payload[34] = (crc >> 8) & 0xff;
-  let [out, ob, ov] = ["", 0, 0];
-  for (const b of payload) { ov = (ov << 8) | b; ob += 8; while (ob >= 5) { out += B32[(ov >>> (ob - 5)) & 31]; ob -= 5; } }
+  payload[33] = crc & 0xff;
+  payload[34] = (crc >> 8) & 0xff;
+  let out = "";
+  let ob = 0;
+  let ov = 0;
+  for (const b of payload) {
+    ov = (ov << 8) | b;
+    ob += 8;
+    while (ob >= 5) {
+      out += B32[(ov >>> (ob - 5)) & 31];
+      ob -= 5;
+    }
+  }
   return ob > 0 ? out + B32[(ov << (5 - ob)) & 31] : out;
 }
 
 export function explorerContractUrl(address: string, network: "testnet" | "mainnet" = "testnet"): string {
   const seg = network === "mainnet" ? "public" : "testnet";
-  if (!address) return `https://stellar.expert/explorer/${seg}`;
-  if (address.startsWith("G")) return `https://stellar.expert/explorer/${seg}/account/${address}`;
-  return `https://stellar.expert/explorer/${seg}/contract/${address.startsWith("W") ? (muxedToBaseContractId(address) ?? address) : address}`;
+  if (!address) {
+    return `https://stellar.expert/explorer/${seg}`;
+  }
+  if (address.startsWith("G")) {
+    return `https://stellar.expert/explorer/${seg}/account/${address}`;
+  }
+  const id = address.startsWith("W") ? (muxedToBaseContractId(address) ?? address) : address;
+  return `https://stellar.expert/explorer/${seg}/contract/${id}`;
 }
-export const explorerTxUrl = (txHash: string, net: "testnet" | "mainnet" = "testnet") => `https://stellar.expert/explorer/${net === "mainnet" ? "public" : "testnet"}/tx/${txHash}`;
-export const approvePortalPath = (vaultId: string, disbId: number, net: "testnet" | "mainnet" = "testnet") => `/approve?vault=${encodeURIComponent(vaultId)}&id=${encodeURIComponent(String(disbId))}&net=${net}`;
-export const paystubReceiptPath = (txHash: string, itemIdx: number, net: "testnet" | "mainnet" = "testnet") => `/receipt/${encodeURIComponent(txHash)}?item=${itemIdx}&net=${net}`;
+
+export const explorerTxUrl = (txHash: string, net: "testnet" | "mainnet" = "testnet") =>
+  `https://stellar.expert/explorer/${net === "mainnet" ? "public" : "testnet"}/tx/${txHash}`;
+
+export const approvePortalPath = (
+  vaultId: string,
+  disbId: number,
+  net: "testnet" | "mainnet" = "testnet",
+) => `/approve?vault=${encodeURIComponent(vaultId)}&id=${encodeURIComponent(String(disbId))}&net=${net}`;
+
+export const paystubReceiptPath = (
+  txHash: string,
+  itemIdx: number,
+  net: "testnet" | "mainnet" = "testnet",
+) => `/receipt/${encodeURIComponent(txHash)}?item=${itemIdx}&net=${net}`;
 
 const HORIZON_OP_LABELS: Record<string, string> = {
-  invoke_host_function: "Soroban Execution", payment: "Direct Payment", path_payment_strict_receive: "SDEX Path Payment (Exact Receive)",
-  path_payment_strict_send: "SDEX Path Payment (Exact Send)", create_claimable_balance: "Claimable Escrow Created",
-  claim_claimable_balance: "Claimable Balance Claimed", change_trust: "Asset Trustline Activation", create_account: "Account Provisioned",
-};
-const HOST_FN_LABELS: Record<string, string> = {
-  HostFunctionTypeHostFunctionTypeInvokeContract: "Soroban Contract Invocation", HostFunctionTypeHostFunctionTypeCreateContract: "Soroban Contract Deployment",
-  HostFunctionTypeHostFunctionTypeCreateContractV2: "Soroban Contract Deployment", HostFunctionTypeHostFunctionTypeUploadContractWasm: "Soroban WASM Upload",
+  invoke_host_function: "Soroban Execution",
+  payment: "Direct Payment",
+  path_payment_strict_receive: "SDEX Path Payment (Exact Receive)",
+  path_payment_strict_send: "SDEX Path Payment (Exact Send)",
+  create_claimable_balance: "Claimable Escrow Created",
+  claim_claimable_balance: "Claimable Balance Claimed",
+  change_trust: "Asset Trustline Activation",
+  create_account: "Account Provisioned",
 };
 
-export function formatReceiptOperationLabel(opType: string, contractFunction: string | null): { typeLabel: string; detailLabel: string | null } {
+const HOST_FN_LABELS: Record<string, string> = {
+  HostFunctionTypeHostFunctionTypeInvokeContract: "Soroban Contract Invocation",
+  HostFunctionTypeHostFunctionTypeCreateContract: "Soroban Contract Deployment",
+  HostFunctionTypeHostFunctionTypeCreateContractV2: "Soroban Contract Deployment",
+  HostFunctionTypeHostFunctionTypeUploadContractWasm: "Soroban WASM Upload",
+};
+
+export function formatReceiptOperationLabel(
+  opType: string,
+  contractFunction: string | null,
+): { typeLabel: string; detailLabel: string | null } {
   const clean = opType.trim();
-  const typeLabel = HORIZON_OP_LABELS[clean] ?? (clean ? clean.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "Ledger Operation");
+  const typeLabel =
+    HORIZON_OP_LABELS[clean] ??
+    (clean
+      ? clean.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
+      : "Ledger Operation");
   const fn = contractFunction?.trim() ?? "";
-  if (!fn) return { typeLabel, detailLabel: null };
-  if (HOST_FN_LABELS[fn]) return { typeLabel, detailLabel: HOST_FN_LABELS[fn] };
-  if (fn.startsWith("HostFunctionType")) { const s = fn.replace(/^HostFunctionType(?:HostFunctionType)?/, "").replace(/([a-z])([A-Z])/g, "$1 $2").trim(); return { typeLabel, detailLabel: s ? `Soroban ${s}` : "Soroban Contract Invocation" }; }
+  if (!fn) {
+    return { typeLabel, detailLabel: null };
+  }
+  if (HOST_FN_LABELS[fn]) {
+    return { typeLabel, detailLabel: HOST_FN_LABELS[fn] };
+  }
+  if (fn.startsWith("HostFunctionType")) {
+    const s = fn
+      .replace(/^HostFunctionType(?:HostFunctionType)?/, "")
+      .replace(/([a-z])([A-Z])/g, "$1 $2")
+      .trim();
+    return { typeLabel, detailLabel: s ? `Soroban ${s}` : "Soroban Contract Invocation" };
+  }
   return { typeLabel, detailLabel: fn };
 }

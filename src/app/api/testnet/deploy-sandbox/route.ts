@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { enforceRateLimit, guardErrorResponse, readBoundedJsonBody } from "@/services/rateLimiter";
-import { assertValidDeployInput, deployIsolatedSandboxServer, type DeploySandboxInput } from "@/services/sandboxDeployer";
+import {
+  assertValidDeployInput,
+  deployIsolatedSandboxServer,
+  type DeploySandboxInput,
+} from "@/services/sandboxDeployer";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -9,9 +13,21 @@ const ALLOWED_RP_IDS = new Set(["dh-vellum.vercel.app", "localhost", "127.0.0.1"
 
 function resolveTrustedRpId(req: Request): string {
   const origin = req.headers.get("origin");
-  if (origin) try { const h = new URL(origin).hostname.toLowerCase(); if (ALLOWED_RP_IDS.has(h)) return h; } catch { /* ignore */ }
+  if (origin) {
+    try {
+      const h = new URL(origin).hostname.toLowerCase();
+      if (ALLOWED_RP_IDS.has(h)) {
+        return h;
+      }
+    } catch {
+      /* ignore malformed Origin */
+    }
+  }
   const hostHdr = req.headers.get("host")?.split(":")[0]?.trim().toLowerCase();
-  return hostHdr && ALLOWED_RP_IDS.has(hostHdr) ? hostHdr : (process.env.NODE_ENV === "production" ? "dh-vellum.vercel.app" : "localhost");
+  if (hostHdr && ALLOWED_RP_IDS.has(hostHdr)) {
+    return hostHdr;
+  }
+  return process.env.NODE_ENV === "production" ? "dh-vellum.vercel.app" : "localhost";
 }
 
 export async function POST(req: Request) {
