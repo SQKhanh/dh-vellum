@@ -1,113 +1,74 @@
-import { spotOracleMicro, stroopsToUsdCentsCeil } from "./policyMath";
-import { createBrowserStorageAdapter, type StorageAdapter } from "./storageAdapter";
+import { eventUsdCents, spotPair, stroopsToUsdCentsCeil } from "./policyMath";
+import { createBrowserStorageAdapter, emitStorageEvent, isPlainRecord, safeJsonParse, type StorageAdapter } from "./storageAdapter";
 import type { AssetCode, LedgerEventItem, VaultState, VendorCategory } from "./types";
 
 export interface CashflowBucket { label: string; ledger: number; inflowUsdCents: number; outflowUsdCents: number; netUsdCents: number }
 export interface VendorSpendSummary { address: string; label: string; category: VendorCategory; lanes: number[]; assets: AssetCode[]; txCount: number; totalUsdCents: number }
 export interface TreasuryAnalyticsSummary {
-  xlmUsdCents: number; usdcUsdCents: number; xlmSharePct: number; usdcSharePct: number;
-  totalInflowUsdCents: number; totalOutflowUsdCents: number; dailyBurnUsdCents: number;
-  runwayDays: number | null; cashflowSeries: CashflowBucket[]; vendors: VendorSpendSummary[];
+  xlmUsdCents: number; usdcUsdCents: number; xlmSharePct: number; usdcSharePct: number; totalInflowUsdCents: number;
+  totalOutflowUsdCents: number; dailyBurnUsdCents: number; runwayDays: number | null; cashflowSeries: CashflowBucket[]; vendors: VendorSpendSummary[];
 }
 export interface VendorTag { name: string; category: VendorCategory }
-
-export const VENDOR_TAGS_STORAGE_KEY = "vellum:vendor-tags:v1";
-export const VENDOR_TAGS_EVENT = "vellum:vendor-tags-changed";
-const VALID_CATS = new Set<VendorCategory>(["AI API", "Cloud", "Payroll", "Security", "Treasury"]);
-const DEF_CATS: VendorCategory[] = ["AI API", "Cloud", "Security", "Payroll"];
+export const [VENDOR_TAGS_STORAGE_KEY, VENDOR_TAGS_EVENT] = ["vellum:vendor-tags:v1", "vellum:vendor-tags-changed"];
+const [VALID_CATS, DEF_CATS]: [Set<VendorCategory>, VendorCategory[]] = [new Set(["AI API", "Cloud", "Payroll", "Security", "Treasury"]), ["AI API", "Cloud", "Security", "Payroll"]];
 
 export function loadVendorTagsFromStorage(storage: StorageAdapter = createBrowserStorageAdapter()): Record<string, VendorTag> {
-  const raw = storage.getItem(VENDOR_TAGS_STORAGE_KEY);
-  if (!raw) return {};
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const safe: Record<string, VendorTag> = Object.create(null);
-    for (const [addr, val] of Object.entries(parsed)) {
-      if (!addr || !val || typeof val !== "object" || Array.isArray(val)) continue;
-      const r = val as Record<string, unknown>;
-      if (typeof r.name === "string" && typeof r.category === "string" && VALID_CATS.has(r.category as VendorCategory)) {
-        safe[addr] = { name: r.name.slice(0, 80), category: r.category as VendorCategory };
-      }
-    }
-    return safe;
-  } catch { return {}; }
+  const parsed = safeJsonParse<unknown>(storage.getItem(VENDOR_TAGS_STORAGE_KEY));
+  if (!isPlainRecord(parsed)) return {};
+  const safe: Record<string, VendorTag> = Object.create(null);
+  for (const [addr, r] of Object.entries(parsed)) if (addr && isPlainRecord(r) && typeof r.name === "string" && typeof r.category === "string" && VALID_CATS.has(r.category as VendorCategory)) safe[addr] = { name: r.name.slice(0, 80), category: r.category as VendorCategory };
+  return safe;
 }
-
 export function saveVendorTagsToStorage(next: Record<string, VendorTag>, storage?: StorageAdapter): void {
-  const adapter = storage ?? createBrowserStorageAdapter();
-  adapter.setItem(VENDOR_TAGS_STORAGE_KEY, JSON.stringify(next));
-  if (!storage && typeof window !== "undefined") window.dispatchEvent(new Event(VENDOR_TAGS_EVENT));
+  (storage ?? createBrowserStorageAdapter()).setItem(VENDOR_TAGS_STORAGE_KEY, JSON.stringify(next));
+  if (!storage) emitStorageEvent(VENDOR_TAGS_EVENT);
 }
 
 export function computeTreasuryAnalytics(vault: VaultState, customTags: Record<string, VendorTag> = {}): TreasuryAnalyticsSummary {
-  const xP = spotOracleMicro(vault.xlmOracle);
-  const uP = spotOracleMicro(vault.usdcOracle);
-  const xlmUsdCents = xP > 0n ? stroopsToUsdCentsCeil(BigInt(vault.totalAllocXlmStroops || "0"), xP) : 0;
-  const usdcUsdCents = stroopsToUsdCentsCeil(BigInt(vault.totalAllocUsdcStroops || "0"), uP);
-  const totalTreasuryCents = xlmUsdCents + usdcUsdCents;
-  const xlmSharePct = totalTreasuryCents > 0 ? Math.round((xlmUsdCents / totalTreasuryCents) * 100) : 0;
-  const usdcSharePct = totalTreasuryCents > 0 ? 100 - xlmSharePct : 0;
-
+  const [xP, uP] = spotPair(vault);
+  const [xlmUsdCents, usdcUsdCents] = [stroopsToUsdCentsCeil(BigInt(vault.totalAllocXlmStroops || "0"), xP), stroopsToUsdCentsCeil(BigInt(vault.totalAllocUsdcStroops || "0"), uP)];
+  const [totalCents, xlmSharePct] = [xlmUsdCents + usdcUsdCents, xlmUsdCents + usdcUsdCents > 0 ? Math.round((xlmUsdCents / (xlmUsdCents + usdcUsdCents)) * 100) : 0];
   let [totalInflowUsdCents, totalOutflowUsdCents] = [0, 0];
   const buckets = new Map<number, CashflowBucket>();
-  for (let i = 0; i < vault.recentEvents.length; i++) {
-    const ev = vault.recentEvents[i];
+  for (const ev of vault.recentEvents) {
     const isIn = ev.kind === "Muxed Deposit";
-    const isOut = ev.kind === "Policy Transfer" || ev.kind === "Proposal Settled" || ev.kind === "Batch Settled" || ev.kind === "Disbursement Settled";
-    if (!isIn && !isOut) continue;
-    let usd = ev.usdCents && ev.usdCents > 0 ? ev.usdCents : 0;
-    if (!usd && ev.amountStroops) {
-      const p = ev.assetCode === "USDC" ? uP : xP;
-      const amt = BigInt(ev.amountStroops);
-      if (amt > 0n && p > 0n) usd = stroopsToUsdCentsCeil(amt, p);
-    }
+    if (!isIn && ev.kind !== "Policy Transfer" && ev.kind !== "Proposal Settled" && ev.kind !== "Batch Settled" && ev.kind !== "Disbursement Settled") continue;
+    const usd = eventUsdCents(ev, xP, uP);
     if (isIn) totalInflowUsdCents += usd; else totalOutflowUsdCents += usd;
     if (usd > 0) {
-      let b = buckets.get(ev.ledger);
-      if (!b) { b = { label: `L#${ev.ledger}`, ledger: ev.ledger, inflowUsdCents: 0, outflowUsdCents: 0, netUsdCents: 0 }; buckets.set(ev.ledger, b); }
+      const b = buckets.get(ev.ledger) ?? { label: `L#${ev.ledger}`, ledger: ev.ledger, inflowUsdCents: 0, outflowUsdCents: 0, netUsdCents: 0 };
       if (isIn) b.inflowUsdCents += usd; else b.outflowUsdCents += usd;
       b.netUsdCents = b.inflowUsdCents - b.outflowUsdCents;
+      buckets.set(ev.ledger, b);
     }
   }
-
-  const cashflowSeries = Array.from(buckets.values()).sort((a, b) => a.ledger - b.ledger).slice(-10);
-  const dailyBurnUsdCents = vault.lanes.reduce((acc, l) => acc + l.dailySpentUsdCents, 0);
-  const runwayDays = dailyBurnUsdCents > 0 ? Math.floor(totalTreasuryCents / dailyBurnUsdCents) : null;
-
-  const vendorMap = new Map<string, VendorSpendSummary>();
-  let vIdx = 0;
+  const [dailyBurnUsdCents, vendorMap] = [vault.lanes.reduce((acc, l) => acc + l.dailySpentUsdCents, 0), new Map<string, VendorSpendSummary>()];
   const ensure = (addr: string, laneId: number): VendorSpendSummary => {
-    let e = vendorMap.get(addr);
-    if (e) { if (!e.lanes.includes(laneId)) e.lanes.push(laneId); return e; }
-    const rawTag = Object.hasOwn(customTags, addr) ? customTags[addr] : undefined;
-    const tag = rawTag && typeof rawTag === "object" && typeof rawTag.name === "string" && VALID_CATS.has(rawTag.category) ? rawTag : undefined;
-    const idx = vIdx++;
-    e = { address: addr, label: tag?.name || `Verified Partner #${idx + 1}`, category: tag?.category || DEF_CATS[idx % DEF_CATS.length], lanes: [laneId], assets: [], txCount: 0, totalUsdCents: 0 };
-    vendorMap.set(addr, e);
-    return e;
+    const existing = vendorMap.get(addr);
+    if (existing) { if (!existing.lanes.includes(laneId)) existing.lanes.push(laneId); return existing; }
+    const tag = Object.hasOwn(customTags, addr) && isPlainRecord(customTags[addr]) && typeof customTags[addr].name === "string" && VALID_CATS.has(customTags[addr].category) ? customTags[addr] : undefined;
+    const idx = vendorMap.size;
+    const created: VendorSpendSummary = { address: addr, label: tag?.name || `Verified Partner #${idx + 1}`, category: tag?.category || DEF_CATS[idx % DEF_CATS.length], lanes: [laneId], assets: [], txCount: 0, totalUsdCents: 0 };
+    vendorMap.set(addr, created);
+    return created;
   };
-  for (const lane of vault.lanes) for (const addr of lane.allowedRecipients) ensure(addr, lane.laneId);
-  for (const d of vault.disbursements) {
-    if (d.status !== "Executed") continue;
-    const isSingle = d.items.length === 1;
-    for (const it of d.items) {
-      const v = ensure(it.to, it.laneId);
-      v.txCount += 1;
-      v.totalUsdCents += isSingle ? d.totalUsdCents : stroopsToUsdCentsCeil(BigInt(it.amountStroops || "0"), it.assetCode === "USDC" ? uP : xP);
-      if (!v.assets.includes(it.assetCode)) v.assets.push(it.assetCode);
-    }
+  for (const l of vault.lanes) for (const addr of l.allowedRecipients) ensure(addr, l.laneId);
+  for (const d of vault.disbursements) if (d.status === "Executed") for (const it of d.items) {
+    const v = ensure(it.to, it.laneId);
+    v.txCount += 1;
+    v.totalUsdCents += d.items.length === 1 ? d.totalUsdCents : stroopsToUsdCentsCeil(BigInt(it.amountStroops || "0"), it.assetCode === "USDC" ? uP : xP);
+    if (!v.assets.includes(it.assetCode)) v.assets.push(it.assetCode);
   }
-  const vendors = Array.from(vendorMap.values()).sort((a, b) => b.totalUsdCents - a.totalUsdCents);
-  return { xlmUsdCents, usdcUsdCents, xlmSharePct, usdcSharePct, totalInflowUsdCents, totalOutflowUsdCents, dailyBurnUsdCents, runwayDays, cashflowSeries, vendors };
+  return {
+    xlmUsdCents, usdcUsdCents, xlmSharePct, usdcSharePct: totalCents > 0 ? 100 - xlmSharePct : 0, totalInflowUsdCents, totalOutflowUsdCents, dailyBurnUsdCents,
+    runwayDays: dailyBurnUsdCents > 0 ? Math.floor(totalCents / dailyBurnUsdCents) : null,
+    cashflowSeries: Array.from(buckets.values()).sort((a, b) => a.ledger - b.ledger).slice(-10),
+    vendors: Array.from(vendorMap.values()).sort((a, b) => b.totalUsdCents - a.totalUsdCents),
+  };
 }
 
-export function filterLedgerEvents(events: LedgerEventItem[], filters: { query: string; laneId: number | null; asset: AssetCode | "ALL"; kind: string }): LedgerEventItem[] {
-  const q = filters.query.trim().toLowerCase();
-  return events.filter((ev) =>
-    (filters.laneId === null || ev.laneId === filters.laneId) &&
-    (filters.asset === "ALL" || ev.assetCode === filters.asset) &&
-    (filters.kind === "ALL" || ev.kind === filters.kind) &&
-    (!q || ev.detail.toLowerCase().includes(q) || ev.kind.toLowerCase().includes(q) || ev.txHash.toLowerCase().includes(q)),
-  );
+export function filterLedgerEvents(events: LedgerEventItem[], f: { query: string; laneId: number | null; asset: AssetCode | "ALL"; kind: string }): LedgerEventItem[] {
+  const q = f.query.trim().toLowerCase();
+  return events.filter((e) => (f.laneId === null || e.laneId === f.laneId) && (f.asset === "ALL" || e.assetCode === f.asset) && (f.kind === "ALL" || e.kind === f.kind)
+    && (!q || e.detail.toLowerCase().includes(q) || e.kind.toLowerCase().includes(q) || e.txHash.toLowerCase().includes(q)));
 }

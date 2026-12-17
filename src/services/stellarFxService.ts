@@ -4,90 +4,53 @@ import {
 } from "@/adapters/horizonFx";
 import type { SdexOrderbookDepthSummary } from "@/domain/anchorCorridors";
 import { compareSdexVsSwift, type SdexQuoteResult, type SwiftSavingsComparison } from "@/domain/stellarFx";
-import type { NetworkId } from "@/domain/storageAdapter";
+import { SAFE_RX, type NetworkId } from "@/domain/storageAdapter";
 import type { FxAssetCode } from "@/domain/types";
 
-const READINESS_TTL_MS = 15_000;
-const DEPTH_TTL_MS = 20_000;
-const readinessCache = new Map<string, { fetchedAtMs: number; data: HorizonAccountReadiness }>();
-const depthCache = new Map<string, { fetchedAtMs: number; data: SdexOrderbookDepthSummary[] }>();
-let eurRateCache: { fetchedAtMs: number; data: { eurPerUsd: number; usdPerEur: number; source: string } } | null = null;
+const readinessCache = new Map<string, { at: number; data: HorizonAccountReadiness }>();
+const depthCache = new Map<string, { at: number; data: SdexOrderbookDepthSummary[] }>();
+const eurCache = new Map<string, { at: number; data: { eurPerUsd: number; usdPerEur: number; source: string } }>();
 
 export type { ClaimableBalanceItem, HorizonAccountReadiness, SdexOrderbookDepthSummary };
+export const clearReadinessCache = () => { readinessCache.clear(); };
 
-export function clearReadinessCache(): void {
-  readinessCache.clear();
+async function cachedGet<T>(cache: Map<string, { at: number; data: T }>, key: string, ttlMs: number, loader: () => Promise<T>, shouldStore: (v: T) => boolean, force = false): Promise<T> {
+  const hit = !force ? cache.get(key) : undefined;
+  if (hit && Date.now() - hit.at < ttlMs) return hit.data;
+  const val = await loader();
+  if (shouldStore(val)) cache.set(key, { at: Date.now(), data: val });
+  return val;
 }
 
-export async function scanRecipientReadiness(address: string, network: NetworkId = "testnet"): Promise<HorizonAccountReadiness> {
+export const scanRecipientReadiness = (address: string, network: NetworkId = "testnet"): Promise<HorizonAccountReadiness> => {
   const clean = address.trim();
-  const key = `${network}:${clean}`;
-  const cached = readinessCache.get(key);
-  if (cached && Date.now() - cached.fetchedAtMs < READINESS_TTL_MS) return cached.data;
-  const res = await inspectHorizonAccount(clean, network);
-  if (res.exists || !res.error) readinessCache.set(key, { fetchedAtMs: Date.now(), data: res });
-  return res;
-}
+  return cachedGet(readinessCache, `${network}:${clean}`, 15_000, () => inspectHorizonAccount(clean, network), (r) => r.exists || !r.error);
+};
 
 export async function scanBatchReadiness(addresses: string[], network: NetworkId = "testnet"): Promise<Record<string, HorizonAccountReadiness>> {
-  const unique = Array.from(new Set(addresses.map((a) => a.trim()).filter((a) => /^G[A-Z2-7]{55}$/.test(a)))).slice(0, 12);
-  const results = await Promise.all(unique.map((a) => scanRecipientReadiness(a, network)));
-  const out: Record<string, HorizonAccountReadiness> = {};
-  for (const r of results) out[r.address] = r;
-  return out;
+  const unique = Array.from(new Set(addresses.map((a) => a.trim()).filter((a) => SAFE_RX.acct.test(a)))).slice(0, 12);
+  return Object.fromEntries((await Promise.all(unique.map((a) => scanRecipientReadiness(a, network)))).map((r) => [r.address, r]));
 }
 
-export async function loadLiveEurRate(): Promise<{ eurPerUsd: number; usdPerEur: number; source: string } | null> {
-  if (eurRateCache && Date.now() - eurRateCache.fetchedAtMs < 60_000) return eurRateCache.data;
-  const live = await fetchLiveEurPerUsdRate();
-  if (live) eurRateCache = { fetchedAtMs: Date.now(), data: live };
-  return live;
-}
+export const loadLiveEurRate = () =>
+  cachedGet(eurCache, "eur", 60_000, async () => (await fetchLiveEurPerUsdRate())!, Boolean) as Promise<{ eurPerUsd: number; usdPerEur: number; source: string } | null>;
 
-export async function quoteSdexWithSwiftComparison(params: {
-  fromAsset: FxAssetCode;
-  toAsset: FxAssetCode;
-  sendAmount: string;
-  xlmUsdPrice: number;
-  usdcUsdPrice: number;
-  eurcUsdPrice?: number;
-  network?: NetworkId;
-  quoteMode?: "exact_send" | "exact_receive";
+export async function quoteSdexWithSwiftComparison(p: {
+  fromAsset: FxAssetCode; toAsset: FxAssetCode; sendAmount: string; xlmUsdPrice: number; usdcUsdPrice: number;
+  eurcUsdPrice?: number; network?: NetworkId; quoteMode?: "exact_send" | "exact_receive";
 }): Promise<{ quote: SdexQuoteResult; comparison: SwiftSavingsComparison }> {
-  const eurUsd = params.eurcUsdPrice ?? ((await loadLiveEurRate())?.usdPerEur ?? 1.065);
-  const priceOf = (a: FxAssetCode) => (a === "XLM" ? params.xlmUsdPrice : a === "EURC" ? eurUsd : params.usdcUsdPrice);
-  const [srcUsd, dstUsd] = [priceOf(params.fromAsset), priceOf(params.toAsset)];
-  const mid = params.fromAsset === params.toAsset ? 1 : dstUsd > 0 ? srcUsd / dstUsd : 1;
-
-  const quote = await fetchHorizonSdexQuote({
-    fromAsset: params.fromAsset,
-    toAsset: params.toAsset,
-    sendAmount: params.sendAmount,
-    oracleMidRate: mid,
-    network: params.network,
-    quoteMode: params.quoteMode,
-  });
-  const principalUsdCents = Math.round(Number(quote.sendAmount) * srcUsd * 100);
-  return { quote, comparison: compareSdexVsSwift(principalUsdCents, quote.slippageBps) };
+  const eurUsd = p.eurcUsdPrice ?? ((await loadLiveEurRate())?.usdPerEur ?? 1.065);
+  const priceOf = (a: FxAssetCode) => (a === "XLM" ? p.xlmUsdPrice : a === "EURC" ? eurUsd : p.usdcUsdPrice);
+  const [srcUsd, dstUsd] = [priceOf(p.fromAsset), priceOf(p.toAsset)];
+  const quote = await fetchHorizonSdexQuote({ fromAsset: p.fromAsset, toAsset: p.toAsset, sendAmount: p.sendAmount, oracleMidRate: p.fromAsset === p.toAsset ? 1 : dstUsd > 0 ? srcUsd / dstUsd : 1, network: p.network, quoteMode: p.quoteMode });
+  return { quote, comparison: compareSdexVsSwift(Math.round(Number(quote.sendAmount) * srcUsd * 100), quote.slippageBps) };
 }
 
-export async function loadClaimableBalances(claimant: string, network: NetworkId = "testnet"): Promise<ClaimableBalanceItem[]> {
-  return fetchHorizonClaimableBalances(claimant, network);
-}
+export const loadClaimableBalances = (claimant: string, net: NetworkId = "testnet") => fetchHorizonClaimableBalances(claimant, net);
 
 /** Fetches live Horizon SDEX orderbook depth & spread strictly via stellar.org endpoints (0 wildcard CSP). */
-export async function loadCorridorSdexDepth(
-  settlementAsset: Extract<FxAssetCode, "USDC" | "EURC">,
-  network: NetworkId = "testnet",
-  forceRefresh = false,
-): Promise<SdexOrderbookDepthSummary[]> {
-  const key = `${network}:${settlementAsset}`;
-  const cached = depthCache.get(key);
-  if (!forceRefresh && cached && Date.now() - cached.fetchedAtMs < DEPTH_TTL_MS) return cached.data;
-  const tasks = settlementAsset === "EURC"
-    ? [fetchHorizonOrderbookDepth("USDC", "EURC", network), fetchHorizonOrderbookDepth("XLM", "USDC", network)]
-    : [fetchHorizonOrderbookDepth("XLM", "USDC", network)];
-  const rows = (await Promise.all(tasks)).filter((x): x is SdexOrderbookDepthSummary => x !== null);
-  if (rows.length > 0) depthCache.set(key, { fetchedAtMs: Date.now(), data: rows });
-  return rows;
-}
+export const loadCorridorSdexDepth = (settlementAsset: Extract<FxAssetCode, "USDC" | "EURC">, network: NetworkId = "testnet", forceRefresh = false): Promise<SdexOrderbookDepthSummary[]> =>
+  cachedGet(depthCache, `${network}:${settlementAsset}`, 20_000, async () =>
+    (await Promise.all(settlementAsset === "EURC" ? [fetchHorizonOrderbookDepth("USDC", "EURC", network), fetchHorizonOrderbookDepth("XLM", "USDC", network)] : [fetchHorizonOrderbookDepth("XLM", "USDC", network)]))
+      .filter((x): x is SdexOrderbookDepthSummary => x !== null),
+  (rows) => rows.length > 0, forceRefresh);

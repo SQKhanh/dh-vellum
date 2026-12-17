@@ -1,48 +1,35 @@
 import { Keypair, Operation, StrKey, Transaction, TransactionBuilder, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { FRIENDBOT_URL, TESTNET_HORIZON_URL, TESTNET_PASSPHRASE } from "@/adapters/constants";
-import { getRpcServer } from "@/adapters/stellarRpc";
+import { fetchHorizonJson, getRpcServer } from "@/adapters/stellarRpc";
 import { HttpGuardError } from "./rateLimiter";
 import { assertSafeRelayOperation, assertSafeRelayTransaction } from "./relayValidator";
 
-let ephemeralSponsor: Keypair | null = null;
-let sponsorInFlight: Promise<Keypair> | null = null;
+let [ephemeralSponsor, sponsorInFlight]: [Keypair | null, Promise<Keypair> | null] = [null, null];
 
-async function fetchAccountBalances(publicKey: string): Promise<{ xlm: number; usdc: number; hasUsdcTrust: boolean }> {
-  const res = await fetch(`${TESTNET_HORIZON_URL}/accounts/${publicKey}`, { cache: "no-store" });
-  if (!res.ok) return { xlm: 0, usdc: 0, hasUsdcTrust: false };
-  const data = (await res.json()) as { balances?: Array<{ asset_type: string; asset_code?: string; balance: string }> };
-  const nat = data.balances?.find((b) => b.asset_type === "native");
-  const usdc = data.balances?.find((b) => b.asset_code === "USDC");
+export async function fetchAccountBalances(publicKey: string): Promise<{ xlm: number; usdc: number; hasUsdcTrust: boolean }> {
+  const bals = (await fetchHorizonJson<{ balances?: Array<{ asset_type: string; asset_code?: string; balance: string }> }>(`${TESTNET_HORIZON_URL}/accounts/${publicKey}`))?.balances;
+  if (!bals) return { xlm: 0, usdc: 0, hasUsdcTrust: false };
+  const [nat, usdc] = [bals.find((b) => b.asset_type === "native"), bals.find((b) => b.asset_code === "USDC")];
   return { xlm: nat ? Number(nat.balance) : 0, usdc: usdc ? Number(usdc.balance) : 0, hasUsdcTrust: Boolean(usdc) };
 }
 
 export async function getSandboxSponsor(minXlm = 50): Promise<Keypair> {
   const envSec = process.env.TESTNET_SANDBOX_SECRET?.trim();
-  if (envSec?.startsWith("S")) {
-    const fixed = Keypair.fromSecret(envSec);
-    try { if ((await fetchAccountBalances(fixed.publicKey())).xlm >= minXlm) return fixed; } catch { /* fallback */ }
-  }
-  if (ephemeralSponsor) {
-    try { if ((await fetchAccountBalances(ephemeralSponsor.publicKey())).xlm >= minXlm) return ephemeralSponsor; } catch { /* reset */ }
-    ephemeralSponsor = null;
-  }
+  const tryKey = async (kp: Keypair) => { try { return (await fetchAccountBalances(kp.publicKey())).xlm >= minXlm ? kp : null; } catch { return null; } };
+  if (envSec?.startsWith("S")) { const k = await tryKey(Keypair.fromSecret(envSec)); if (k) return k; }
+  if (ephemeralSponsor) { const k = await tryKey(ephemeralSponsor); if (k) return k; ephemeralSponsor = null; }
   if (!sponsorInFlight) {
     sponsorInFlight = (async () => {
       const kp = Keypair.random();
-      const res = await fetch(`${FRIENDBOT_URL}?addr=${kp.publicKey()}`);
-      if (!res.ok) throw new HttpGuardError(503, "Testnet Friendbot sponsor funding unavailable");
-      ephemeralSponsor = kp;
-      return kp;
+      if (!(await fetch(`${FRIENDBOT_URL}?addr=${kp.publicKey()}`)).ok) throw new HttpGuardError(503, "Testnet Friendbot sponsor funding unavailable");
+      ephemeralSponsor = kp; return kp;
     })().finally(() => { sponsorInFlight = null; });
   }
   return sponsorInFlight;
 }
 
-export { fetchAccountBalances };
-
 export async function prepareTxWithSponsor(op: xdr.Operation, sourcePublicKey?: string, explicitSponsor?: Keypair) {
-  const server = getRpcServer();
-  const sponsor = explicitSponsor ?? (await getSandboxSponsor(20));
+  const [server, sponsor] = [getRpcServer(), explicitSponsor ?? (await getSandboxSponsor(20))];
   if (sourcePublicKey !== undefined) {
     if (!StrKey.isValidEd25519PublicKey(sourcePublicKey)) throw new HttpGuardError(400, "Invalid sourcePublicKey");
     if (sourcePublicKey === sponsor.publicKey()) throw new HttpGuardError(403, "Source public key cannot match sponsor");
@@ -68,16 +55,10 @@ export async function submitAndConfirmTx(tx: Transaction, signWithSponsor: boole
   throw new HttpGuardError(504, "Transaction confirmation timed out");
 }
 
-const jsonSafe = (v: unknown): unknown =>
-  typeof v === "bigint" ? v.toString() : Array.isArray(v) ? v.map(jsonSafe)
-    : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, val]) => [k, jsonSafe(val)])) : v;
+const jsonSafe = (v: unknown): unknown => typeof v === "bigint" ? v.toString() : Array.isArray(v) ? v.map(jsonSafe) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, val]) => [k, jsonSafe(val)])) : v;
 
-export async function processRelayPayload(body: {
-  mode?: "prepare" | "submit"; opXdrBase64?: string; sourcePublicKey?: string; txXdrBase64?: string; signedByFreighter?: boolean;
-}) {
-  if (!body || typeof body !== "object" || Array.isArray(body)) {
-    throw new HttpGuardError(400, "Relay payload must be a JSON object");
-  }
+export async function processRelayPayload(body: { mode?: "prepare" | "submit"; opXdrBase64?: string; sourcePublicKey?: string; txXdrBase64?: string; signedByFreighter?: boolean }) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new HttpGuardError(400, "Relay payload must be a JSON object");
   if (body.mode === "prepare") {
     if (typeof body.opXdrBase64 !== "string" || !body.opXdrBase64 || body.opXdrBase64.length > 16_384) throw new HttpGuardError(400, "Missing or oversized opXdrBase64");
     if (body.sourcePublicKey !== undefined && !StrKey.isValidEd25519PublicKey(body.sourcePublicKey)) throw new HttpGuardError(400, "Invalid sourcePublicKey");
@@ -85,8 +66,7 @@ export async function processRelayPayload(body: {
     try { op = xdr.Operation.fromXDR(body.opXdrBase64, "base64"); } catch { throw new HttpGuardError(400, "Malformed opXdrBase64"); }
     const decoded = Operation.fromXDRObject(op) as Parameters<typeof assertSafeRelayOperation>[0];
     await assertSafeRelayOperation(decoded, null);
-    const sponsor = await getSandboxSponsor(20);
-    await assertSafeRelayOperation(decoded, sponsor.publicKey());
+    await assertSafeRelayOperation(decoded, (await getSandboxSponsor(20)).publicKey());
     return { ok: true, ...(await prepareTxWithSponsor(op, body.sourcePublicKey)) };
   }
   if (body.mode === "submit") {
@@ -95,8 +75,7 @@ export async function processRelayPayload(body: {
     try { parsed = TransactionBuilder.fromXDR(body.txXdrBase64, TESTNET_PASSPHRASE); } catch { throw new HttpGuardError(400, "Malformed txXdrBase64"); }
     if (!("operations" in parsed)) throw new HttpGuardError(400, "FeeBump transactions rejected");
     await assertSafeRelayTransaction(parsed as Transaction, null);
-    const sponsor = await getSandboxSponsor(20);
-    await assertSafeRelayTransaction(parsed as Transaction, sponsor.publicKey());
+    await assertSafeRelayTransaction(parsed as Transaction, (await getSandboxSponsor(20)).publicKey());
     const res = await submitAndConfirmTx(parsed as Transaction, !body.signedByFreighter);
     return { ok: true, hash: res.hash, returnValue: jsonSafe(res.returnValue) };
   }

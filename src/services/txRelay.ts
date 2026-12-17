@@ -5,40 +5,32 @@ import { formatContractErrorMessage } from "@/domain/policyMath";
 
 export interface TxResult { hash: string; returnValue: unknown; status: string }
 
-export async function prepareAndRelay(op: xdr.Operation, authSigners: Keypair[], freighterAddr?: string | null): Promise<TxResult> {
-  const prepRes = await fetch("/api/testnet/relay", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ mode: "prepare", opXdrBase64: op.toXDR("base64"), sourcePublicKey: freighterAddr ?? undefined }),
-  });
-  const prepData = (await prepRes.json()) as { ok?: boolean; error?: string; txXdrBase64?: string; latestLedger?: number };
-  if (!prepRes.ok || !prepData.ok || !prepData.txXdrBase64) throw new Error(formatContractErrorMessage(prepData.error || "Simulation failed"));
+const relayCall = async <T>(body: Record<string, unknown>, fallback: string): Promise<T> => {
+  const res = await fetch("/api/testnet/relay", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = (await res.json()) as { ok?: boolean; error?: string } & T;
+  if (!res.ok || !data.ok) throw new Error(formatContractErrorMessage(data.error || fallback));
+  return data;
+};
 
-  let tx = TransactionBuilder.fromXDR(prepData.txXdrBase64, TESTNET_PASSPHRASE) as Transaction;
-  const validUntil = (prepData.latestLedger ?? 0) + 100;
-  const invokeOp = tx.operations[0];
-  if (authSigners.length > 0 && invokeOp?.type === "invokeHostFunction" && invokeOp.auth?.length) {
-    const signedAuths = await Promise.all(invokeOp.auth.map(async (e) => {
+export async function prepareAndRelay(op: xdr.Operation, authSigners: Keypair[], freighterAddr?: string | null): Promise<TxResult> {
+  const prep = await relayCall<{ txXdrBase64?: string; latestLedger?: number }>({ mode: "prepare", opXdrBase64: op.toXDR("base64"), sourcePublicKey: freighterAddr ?? undefined }, "Simulation failed");
+  if (!prep.txXdrBase64) throw new Error("Simulation failed");
+  let tx = TransactionBuilder.fromXDR(prep.txXdrBase64, TESTNET_PASSPHRASE) as Transaction;
+  const [validUntil, op0] = [(prep.latestLedger ?? 0) + 100, tx.operations[0]];
+  if (authSigners.length > 0 && op0?.type === "invokeHostFunction" && op0.auth?.length) {
+    const auth = await Promise.all(op0.auth.map(async (e) => {
       let cur = e;
-      for (const kp of authSigners) {
-        try { cur = await authorizeEntry(cur, kp, validUntil, TESTNET_PASSPHRASE); } catch { /* skip */ }
-      }
+      for (const kp of authSigners) { try { cur = await authorizeEntry(cur, kp, validUntil, TESTNET_PASSPHRASE); } catch { /* skip */ } }
       return cur;
     }));
     const env = tx.toEnvelope();
-    const sorobanData = env.type === "envelopeTypeTx" && env.value.tx.ext.type === "sorobanData" ? env.value.tx.ext.value : undefined;
-    const cloned = TransactionBuilder.cloneFrom(tx, { networkPassphrase: TESTNET_PASSPHRASE, sorobanData });
+    const cloned = TransactionBuilder.cloneFrom(tx, { networkPassphrase: TESTNET_PASSPHRASE, sorobanData: env.type === "envelopeTypeTx" && env.value.tx.ext.type === "sorobanData" ? env.value.tx.ext.value : undefined });
     cloned.clearOperations();
-    cloned.addOperation(Operation.invokeHostFunction({ source: invokeOp.source, func: invokeOp.func, auth: signedAuths }));
+    cloned.addOperation(Operation.invokeHostFunction({ source: op0.source, func: op0.func, auth }));
     tx = cloned.build();
   }
-  if (freighterAddr) {
-    tx = TransactionBuilder.fromXDR(await signWithFreighter(tx.toXDR(), TESTNET_PASSPHRASE, freighterAddr), TESTNET_PASSPHRASE) as Transaction;
-  }
-  const subRes = await fetch("/api/testnet/relay", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ mode: "submit", txXdrBase64: tx.toXDR(), signedByFreighter: Boolean(freighterAddr) }),
-  });
-  const subData = (await subRes.json()) as { ok?: boolean; error?: string; hash?: string; returnValue?: unknown };
-  if (!subRes.ok || !subData.ok || !subData.hash) throw new Error(formatContractErrorMessage(subData.error || "Relay submission failed"));
-  return { hash: subData.hash, returnValue: subData.returnValue ?? null, status: "SUCCESS" };
+  if (freighterAddr) tx = TransactionBuilder.fromXDR(await signWithFreighter(tx.toXDR(), TESTNET_PASSPHRASE, freighterAddr), TESTNET_PASSPHRASE) as Transaction;
+  const sub = await relayCall<{ hash?: string; returnValue?: unknown }>({ mode: "submit", txXdrBase64: tx.toXDR(), signedByFreighter: Boolean(freighterAddr) }, "Relay submission failed");
+  if (!sub.hash) throw new Error("Relay submission failed");
+  return { hash: sub.hash, returnValue: sub.returnValue ?? null, status: "SUCCESS" };
 }

@@ -1,288 +1,210 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { Keypair } from "@stellar/stellar-sdk";
 import { chromium } from "playwright";
-import {
-  auditLayout, BASE_URL, runCmdSync, spawnCmd, stopProc, testX402PrepaidVoucherFlow,
-  verifySecurityHeaders, verifyWave10AnchorChecklist, verifyWave10GroupAndSubsidiary,
-  verifyWave10ReceiptBatch, waitHealth,
-} from "./e2e_helpers.mjs";
 
-const ROOT = process.cwd();
+const [ROOT, BASE_URL, MODE] = [process.cwd(), "http://127.0.0.1:3003", process.argv.includes("--prod") ? "prod" : process.argv.includes("--dev") ? "dev" : "dual"];
 const IMG_DIR = path.join(ROOT, "docs", "images");
-const MODE = process.argv.includes("--prod") ? "prod" : process.argv.includes("--dev") ? "dev" : "dual";
+const clk = (p, sel) => p.locator(sel).first().click();
+const btn = (p, txt) => clk(p, `button:has-text('${txt}')`);
+const see = (p, txt, timeout) => p.locator(`text=${txt}`).first().waitFor(timeout ? { timeout } : undefined);
+const seeAll = async (p, list, timeout) => { for (const t of list) await see(p, t, timeout); };
+const tab = (p, name) => clk(p, `nav[aria-label='Workspace Tabs'] button:has-text('${name}')`);
+const roleBtn = (p, name) => clk(p, `div[aria-label='Active Role Selector'] button:has-text('${name}')`);
+const anaBtn = (p, name) => clk(p, `div[aria-label='Overview Deep Analytics'] button:has-text('${name}')`);
+const spawnCmd = (args) => (process.platform === "win32" ? spawn("cmd.exe", ["/d", "/s", "/c", args.join(" ")], { cwd: ROOT, stdio: "inherit" }) : spawn(args[0], args.slice(1), { cwd: ROOT, stdio: "inherit" }));
+const runCmdSync = (args) => new Promise((res, rej) => spawnCmd(args).on("exit", (c) => (c === 0 ? res() : rej(new Error(`${args.join(" ")} exited ${c}`)))));
+const stopProc = (proc) => (!proc || proc.killed ? undefined : process.platform === "win32" ? new Promise((r) => spawn("taskkill", ["/pid", String(proc.pid), "/t", "/f"], { stdio: "ignore" }).on("exit", r)) : proc.kill("SIGTERM"));
+
+async function waitHealth(ms = 90_000) {
+  for (const end = Date.now() + ms; Date.now() < end;) {
+    try { if ((await fetch(`${BASE_URL}/api/health`)).ok) return; } catch { /* wait */ }
+    await new Promise((r) => setTimeout(r, 800));
+  }
+  throw new Error(`Server at ${BASE_URL} failed health check within ${ms}ms`);
+}
+
+async function verifySecurityHeaders(isProd) {
+  for (const p of ["", "/pay", "/claim", "/verify", "/approve", "/methodology", `/receipt/${"a".repeat(64)}`]) {
+    const res = await fetch(`${BASE_URL}${p}`);
+    assert.equal(res.status, 200);
+    for (const [k, v] of [["x-content-type-options", "nosniff"], ["x-frame-options", "DENY"], ["access-control-allow-origin", null], ["x-powered-by", null]]) assert.equal(res.headers.get(k), v);
+    if (isProd) { const csp = res.headers.get("content-security-policy") || ""; assert.ok(csp.includes("nonce-") && !csp.includes("'unsafe-eval'") && !csp.includes("script-src 'self' 'unsafe-inline'"), `Bad prod CSP on ${p}: ${csp}`); }
+  }
+}
+
+async function auditLayout(page, label) {
+  const r = await page.evaluate(() => ({
+    overflow: document.documentElement.scrollWidth > window.innerWidth + 1, innerWidth: window.innerWidth, scrollWidth: document.documentElement.scrollWidth,
+    small: [...document.querySelectorAll("button, a")].flatMap((el) => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0 && (b.width < 43.5 || b.height < 43.5) ? [{ tag: el.tagName, text: (el.textContent || "").trim().slice(0, 30), w: Math.round(b.width), h: Math.round(b.height) }] : []; }),
+  }));
+  assert.ok(!r.overflow, `${label} horizontal overflow: ${r.scrollWidth} > ${r.innerWidth}`);
+  assert.equal(r.small.length, 0, `${label} undersized tap targets (<44px): ${JSON.stringify(r.small)}`);
+}
+
+async function testX402PrepaidVoucherFlow(vaultId) {
+  const post = (body) => fetch(`${BASE_URL}/api/x402/compute`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const r1 = await post({ vaultId, laneId: 103, assetCode: "XLM" });
+  assert.equal(r1.status, 402);
+  const q = await r1.json();
+  assert.ok(q.prepaidVoucherChannel?.protocol === "vellum-x402-voucher-v1" && q.challengeToken && q.recipient && q.minVoucherStepStroops === "1000000");
+  const agent = Keypair.random();
+  const openMsg = Buffer.from(`vellum:x402:open-auth:v1|${q.challengeToken}|${vaultId}|${agent.publicKey()}`, "utf8");
+  const sigHex = Buffer.from(agent.sign(openMsg)).toString("hex");
+  assert.equal(agent.verify(openMsg, Buffer.from(sigHex, "hex")), true);
+  assert.equal((await post({ mode: "open_channel", vaultId, laneId: 103, assetCode: "XLM", txHash: "a".repeat(64), challengeToken: q.challengeToken, agentPublicKey: agent.publicKey(), signatureHex: sigHex })).status, 402);
+}
 
 async function runMode(isProd) {
-  if (isProd) await runCmdSync(["npx", "next", "build"], ROOT);
+  if (isProd) await runCmdSync(["npx", "next", "build"]);
   fs.mkdirSync(IMG_DIR, { recursive: true });
-  const srv = spawnCmd(["npx", "next", isProd ? "start" : "dev", "-H", "127.0.0.1", "-p", "3003"], ROOT);
+  const srv = spawnCmd(["npx", "next", isProd ? "start" : "dev", "-H", "127.0.0.1", "-p", "3003"]);
   try {
     await waitHealth();
     await verifySecurityHeaders(isProd);
-
     const browser = await chromium.launch({ headless: true });
-    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
-    const page = await ctx.newPage();
+    const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true })).newPage();
     const errs = [];
     page.on("pageerror", (e) => errs.push(`pageerror: ${e.message}`));
     page.on("console", (m) => { if (m.type() === "error" && !m.text().includes("402")) errs.push(`console: ${m.text()}`); });
+    const shot = async (name) => { if (isProd) await page.screenshot({ path: path.join(IMG_DIR, name), fullPage: true }); };
 
     await page.goto(BASE_URL, { waitUntil: "networkidle" });
-    await page.locator("text=Vellum Treasury OS").waitFor({ timeout: 30_000 });
-    await page.locator("main > div.surface-panel button:has-text('Dismiss')").click();
-    await page.locator("text=Atomic Batch #").waitFor({ timeout: 10_000 });
-    await page.locator("svg[aria-label='Cashflow Inflow and Outflow SVG']").waitFor();
-    await page.locator("svg[aria-label='XLM Cross-Oracle Spread Gauge SVG']").waitFor();
-    await page.locator("svg[aria-label='Circle USDC Peg Corridor SVG']").waitFor();
-    await page.locator("button:has-text('XLM Asset Mix')").click();
-    await page.locator("text=XLM Asset Mix Source Trace").waitFor();
-    await page.locator("button:has-text('Close Trace')").click();
-    await page.locator("div[aria-label='Overview Deep Analytics'] button:has-text('Runway & Stress Lab')").click();
-    await page.locator("svg[aria-label='Runway Fan Chart SVG']").waitFor();
-    await page.locator("text=3-Scenario Side-by-Side Boardroom Stress Matrix").waitFor();
-    await page.locator("svg[aria-label='Runway Fan Chart SVG']").click();
-    await page.locator("text=Glass-Box Cashflow Source Provenance").waitFor();
-    await page.locator("button[aria-label='Close traceability drawer']").click();
-    await page.locator("button:has-text('Trace (')").click();
-    const traceHeader = await page.locator("text=Glass-Box Cashflow Source Provenance").textContent();
-    assert.ok(!traceHeader?.includes("(0 Tx)"), `Showcase events window empty: ${traceHeader}`);
-    await page.locator("button[aria-label='Close traceability drawer']").click();
-    await page.locator("div[aria-label='Overview Deep Analytics'] button:has-text('RWA Yield Lab (BENJI / USDY)')").click();
-    await page.locator("select[aria-label='RWA Treasury Scale Scenario']").selectOption("250k");
-    await page.locator("text=Sweepable $").waitFor();
-    await page.locator("select[aria-label='RWA Treasury Scale Scenario']").selectOption("live");
-    await page.locator("div[aria-label='Overview Deep Analytics'] button:has-text('Cashflow & Vendors')").click();
-    await page.locator("button:has-text('Live Pulse')").click();
-    await page.locator("button:has-text('Live Pulse ON')").waitFor();
-    await page.locator("button:has-text('Live Pulse ON')").click();
-    await page.locator("button:has-text('? Tour')").click();
-    await page.locator("text=Guided Evaluator Tour (1/4)").waitFor();
-    await page.locator("button:has-text('? Tour')").click();
-    await auditLayout(page, "Desktop-Light");
-    if (isProd) await page.screenshot({ path: path.join(IMG_DIR, "overview-light.png"), fullPage: true });
+    await see(page, "Vellum Treasury OS", 30_000);
+    await clk(page, "main > div.surface-panel button:has-text('Dismiss')");
+    await see(page, "Atomic Batch #", 10_000);
+    for (const s of ["Cashflow Inflow and Outflow SVG", "XLM Cross-Oracle Spread Gauge SVG", "Circle USDC Peg Corridor SVG"]) await page.locator(`svg[aria-label='${s}']`).waitFor();
+    for (const [b, s] of [["XLM Asset Mix", "XLM Asset Mix Source Trace"], ["Close Trace"]]) { await btn(page, b); if (s) await see(page, s); }
+    await anaBtn(page, "Runway & Stress Lab"); await page.locator("svg[aria-label='Runway Fan Chart SVG']").waitFor(); await see(page, "3-Scenario Side-by-Side Boardroom Stress Matrix");
+    await clk(page, "svg[aria-label='Runway Fan Chart SVG']"); await see(page, "Glass-Box Cashflow Source Provenance"); await clk(page, "button[aria-label='Close traceability drawer']");
+    await btn(page, "Trace ("); assert.ok(!(await page.locator("text=Glass-Box Cashflow Source Provenance").textContent())?.includes("(0 Tx)")); await clk(page, "button[aria-label='Close traceability drawer']");
+    await anaBtn(page, "RWA Yield Lab (BENJI / USDY)"); await page.locator("select[aria-label='RWA Treasury Scale Scenario']").selectOption("250k"); await see(page, "Sweepable $");
+    await page.locator("select[aria-label='RWA Treasury Scale Scenario']").selectOption("live"); await anaBtn(page, "Cashflow & Vendors");
+    for (const [b, s] of [["Live Pulse", "Live Pulse ON"], ["Live Pulse ON"], ["? Tour", "Guided Evaluator Tour (1/4)"], ["? Tour"]]) { await btn(page, b); if (s) await see(page, s); }
+    await auditLayout(page, "Desktop-Light"); await shot("overview-light.png");
 
-    await page.locator("button:has-text('Consolidated (')").click();
-    await page.locator("text=Consolidated NAV").waitFor();
-    await page.locator("button:has-text('Mainnet Inspect')").click();
-    await page.locator("text=Mainnet Read-Only Inspect Active").waitFor();
+    await btn(page, "Consolidated ("); await see(page, "Consolidated NAV");
+    await btn(page, "Mainnet Inspect"); await see(page, "Mainnet Read-Only Inspect Active");
     assert.equal(await page.locator("button:has-text('Launch Isolated Sandbox Vault')").isDisabled(), true);
-    await page.locator("button:has-text('Testnet Live')").click();
-    await page.locator("button:has-text('New Org Vault')").click();
-    await page.locator("button:has-text('Next Step')").click();
-    await page.locator("button:has-text('Next Step')").click();
-    await page.locator("text=Lane #101 Label").waitFor();
-    await page.locator("button[aria-label='Close wizard']").click();
+    for (const b of ["Testnet Live", "New Org Vault", "Next Step", "Next Step"]) await btn(page, b);
+    await see(page, "Lane #101 Label"); await clk(page, "button[aria-label='Close wizard']");
 
-    const runPalette = async (q, expectText) => {
-      await page.locator("button[aria-label='Open Command Palette']").click();
-      await page.locator("input[aria-label='Command palette query']").fill(q);
-      await page.locator(`text=${expectText}`).first().waitFor();
-      await page.keyboard.press("Enter");
-    };
-    await runPalette("xlm -30%", "Macro Stress XLM -30%");
-    await runPalette("policy rules", "Adaptive Policy Rules:");
-    await runPalette("unreconciled", "Reconciliation Rate:");
-    await runPalette("rebalance 20 xlm", "Stage Rebalance: 20 XLM");
-    await page.locator("text=Clear-Sign Internal Rebalance (20 XLM)").waitFor();
-    await runPalette("fx 50 usdc", "Quote SDEX FX: 50 USDC vs Bank SWIFT");
-    await runPalette("pay 25 usdc", "Prefill Transfer: 25 USDC");
-    await page.locator("text=Execute Payment or Queue Disbursement").waitFor();
-    await page.locator("nav[aria-label='Workspace Tabs'] button:has-text('Overview')").click();
+    for (const [q, exp] of [["xlm -30%", "Macro Stress XLM -30%"], ["policy rules", "Adaptive Policy Rules:"], ["unreconciled", "Reconciliation Rate:"], ["rebalance 20 xlm", "Stage Rebalance: 20 XLM"], ["fx 50 usdc", "Quote SDEX FX: 50 USDC vs Bank SWIFT"], ["pay 25 usdc", "Prefill Transfer: 25 USDC"]]) {
+      await clk(page, "button[aria-label='Open Command Palette']"); await page.locator("input[aria-label='Command palette query']").fill(q); await see(page, exp); await page.keyboard.press("Enter");
+    }
+    await see(page, "Execute Payment or Queue Disbursement"); await tab(page, "Overview");
+    await clk(page, "button[aria-label='Toggle Light or Dark theme']"); await page.waitForFunction(() => document.documentElement.classList.contains("dark"));
+    await shot("overview-dark.png"); await clk(page, "button[aria-label='Toggle Light or Dark theme']");
 
-    await page.locator("button[aria-label='Toggle Light or Dark theme']").click();
-    await page.waitForFunction(() => document.documentElement.classList.contains("dark"));
-    if (isProd) await page.screenshot({ path: path.join(IMG_DIR, "overview-dark.png"), fullPage: true });
-    await page.locator("button[aria-label='Toggle Light or Dark theme']").click();
+    await tab(page, "Sub-Accounts"); await btn(page, "Bank Statement"); await see(page, "Department Bank Statement — #"); await clk(page, "button[aria-label='Close department bank statement']");
+    await seeAll(page, ["Rich Vendor Profiles & Spend Intelligence", "Department Budgets vs Actuals"]);
+    await btn(page, "Save Budgets"); await btn(page, "Save Vendor Profile"); await see(page, "Anthropic PBC");
 
-    await page.locator("nav[aria-label='Workspace Tabs'] button:has-text('Sub-Accounts')").click();
-    await page.locator("button:has-text('Bank Statement')").first().click();
-    await page.locator("text=Department Bank Statement — #").waitFor();
-    await page.locator("button[aria-label='Close department bank statement']").click();
-    await page.locator("text=Rich Vendor Profiles & Spend Intelligence").waitFor();
-    await page.locator("text=Department Budgets vs Actuals").waitFor();
-    await page.locator("button:has-text('Save Budgets')").click();
-    await page.locator("button:has-text('Save Vendor Profile')").click();
-    await page.locator("text=Anthropic PBC").waitFor();
-
-    await page.locator("nav[aria-label='Workspace Tabs'] button:has-text('Governance')").click();
-    await page.locator("text=Adaptive Treasury Policy Rules Matrix (Fireblocks TAP)").waitFor();
-    await page.locator("text=Local What-If Preview (Showcase Read-Only — Launch Sandbox to Commit On-Chain)").waitFor();
-    await page.locator("button:has-text('Save Rule Matrix')").click();
-    await page.locator("text=Saved Adaptive Treasury Policy Matrix rules").waitFor();
-    await page.locator("text=Dual-Oracle Circuit Breaker").waitFor();
-    await page.locator("button:has-text('Verify Solvency')").click();
-    await page.locator("text=INV-1 Verified").waitFor({ timeout: 20_000 });
-    await page.locator("text=Fireblocks-Grade Policy Attack-Path Simulator (8 Scenarios)").waitFor();
-    await page.locator("button:has-text('Re-Run 8 Attack Paths')").click();
+    await tab(page, "Governance");
+    await seeAll(page, ["Adaptive Treasury Policy Rules Matrix (Fireblocks TAP)", "Local What-If Preview (Showcase Read-Only — Launch Sandbox to Commit On-Chain)", "Dual-Oracle Circuit Breaker", "Fireblocks-Grade Policy Attack-Path Simulator (8 Scenarios)"]);
+    await btn(page, "Save Rule Matrix"); await see(page, "Saved Adaptive Treasury Policy Matrix rules");
+    await btn(page, "Verify Solvency"); await see(page, "INV-1 Verified", 20_000); await btn(page, "Re-Run 8 Attack Paths");
     const area = page.locator("textarea[aria-label='Policy manifest JSON']");
     await area.fill((await area.inputValue()).replace(/"timelockSecs": \d+/, '"timelockSecs": 120'));
-    await page.locator("text=1 Pending Diff(s)").waitFor();
-    await page.locator("button:has-text('Reset to On-Chain')").click();
-    await Promise.all([page.waitForEvent("download"), page.locator("button:has-text('Export Audit CSV')").click()]);
-    if (isProd) await page.screenshot({ path: path.join(IMG_DIR, "governance-audit.png"), fullPage: true });
+    await see(page, "1 Pending Diff(s)"); await btn(page, "Reset to On-Chain");
+    await Promise.all([page.waitForEvent("download"), btn(page, "Export Audit CSV")]); await shot("governance-audit.png");
 
-    await page.locator("nav[aria-label='Workspace Tabs'] button:has-text('Transfers')").click();
-    await page.locator("text=Batch Pre-Flight Simulation").waitFor();
-    await page.locator("button:has-text('Exact Receive')").click();
-    await page.locator("label:has-text('Recipient Receives') input").fill("20");
-    await page.locator("button:has-text('Live SDEX Quote')").click();
-    await page.locator("text=Est. Send:").waitFor({ timeout: 15_000 });
-    await page.locator("button:has-text('Exact Send')").click();
-    await page.locator("select[aria-label='FX Asset Pair']").selectOption("USDC-EURC");
-    await page.locator("button:has-text('Live SDEX Quote')").click();
-    await page.locator("text=Mainnet Circle EURC SDEX Reference").waitFor({ timeout: 15_000 });
-    await page.locator("select[aria-label='FX Asset Pair']").selectOption("XLM-USDC");
-    await page.locator("button:has-text('Live SDEX Quote')").click();
-    await page.locator("text=Est. Receive:").waitFor({ timeout: 15_000 });
-    await page.locator("text=Global Anchor & Fiat Off-Ramp Desk (SEP-24 / SEP-31)").waitFor();
+    await tab(page, "Transfers"); await see(page, "Batch Pre-Flight Simulation");
+    await btn(page, "Exact Receive"); await page.locator("label:has-text('Recipient Receives') input").fill("20"); await btn(page, "Live SDEX Quote"); await see(page, "Est. Send:", 15_000);
+    await btn(page, "Exact Send"); await page.locator("select[aria-label='FX Asset Pair']").selectOption("USDC-EURC"); await btn(page, "Live SDEX Quote"); await see(page, "Mainnet Circle EURC SDEX Reference", 15_000);
+    await page.locator("select[aria-label='FX Asset Pair']").selectOption("XLM-USDC"); await btn(page, "Live SDEX Quote"); await see(page, "Est. Receive:", 15_000);
     await page.locator("select[aria-label='Off-Ramp Anchor Corridor']").selectOption("eur-circle-sepa");
-    await page.locator("text=Circle EURC SEPA (SEP-31)").waitFor();
-    await verifyWave10AnchorChecklist(page);
-    await page.locator("button:has-text('Quote on Live SDEX')").click();
-    await page.locator("text=Loaded EURC SDEX quote target").waitFor();
-    await page.locator("button:has-text('Scan Claimables')").click();
-    await page.locator("text=Pending Claimable Balances:").waitFor({ timeout: 15_000 });
+    await seeAll(page, ["Circle EURC SEPA (SEP-31)", "Live Horizon SDEX Liquidity Depth & Spread", "SEP-31 / SEP-12 Beneficiary Compliance Schema", "Best Bid/Ask:"], 15_000);
+    const checks = page.locator("section:has-text('Global Anchor & Fiat Off-Ramp Desk') input[type='checkbox']");
+    const cnt = await checks.count(); assert.ok(cnt >= 3);
+    for (let i = 0; i < cnt; i++) await checks.nth(i).check();
+    await see(page, `${cnt}/${cnt} Checked`);
+    await btn(page, "Quote on Live SDEX"); await see(page, "Loaded EURC SDEX quote target");
+    await btn(page, "Scan Claimables"); await see(page, "Pending Claimable Balances:", 15_000);
     const claimHref = await page.locator("a:has-text('Open /claim Portal')").getAttribute("href");
-    await page.locator("button:has-text('Probe Live HTTP 402 Challenge')").click();
-    await page.locator("text=HTTP 402 | X-PAYMENT-402:").waitFor({ timeout: 15_000 });
-    await page.locator("button:has-text('Python')").click();
-    await page.locator("text=import requests").waitFor();
-    await page.locator("button:has-text('MCP Tool')").click();
-    await page.locator("text=vellum_x402_pay_compute").waitFor();
-    if (isProd) await page.screenshot({ path: path.join(IMG_DIR, "transfers-queue.png"), fullPage: true });
+    await btn(page, "Probe Live HTTP 402 Challenge"); await see(page, "HTTP 402 | X-PAYMENT-402:", 15_000);
+    await btn(page, "Python"); await see(page, "import requests"); await btn(page, "MCP Tool"); await see(page, "vellum_x402_pay_compute"); await shot("transfers-queue.png");
 
-    await page.locator("nav[aria-label='Workspace Tabs'] button:has-text('Close & Billing')").click();
-    await page.locator("button:has-text('Create Shareable /pay Link')").click();
-    await page.locator("button:has-text('Download QR PNG')").waitFor();
+    await tab(page, "Close & Billing"); await btn(page, "Create Shareable /pay Link"); await page.locator("button:has-text('Download QR PNG')").waitFor();
     const payHref = await page.locator("a:has-text('Open /pay Portal')").getAttribute("href");
-    await page.locator("input[aria-label='AP Due Date']").fill("2026-12-17");
-    await page.locator("button:has-text('Save AP Bill')").click();
-    await Promise.all([page.waitForEvent("download"), page.locator("button:has-text('QuickBooks Online CSV')").click()]);
-    await Promise.all([page.waitForEvent("download"), page.locator("button:has-text('Export .vellum.json')").click()]);
-    await page.locator("button:has-text('Open Executive Board Pack')").click();
-    await page.locator("text=3-Scenario Side-by-Side Boardroom Stress Matrix").waitFor();
-    await page.locator("button:has-text('Group (')").click();
-    await verifyWave10GroupAndSubsidiary(page);
-    await page.locator("button:has-text('Single Entity')").click();
-    await auditLayout(page, "Desktop-BoardReport");
-    await page.locator("button[aria-label='Close board report']").click();
-
-    await page.locator("nav[aria-label='Workspace Tabs'] button:has-text('Overview')").click();
-    await page.locator("text=Due <= 48h").waitFor();
-    await page.locator("div[aria-label='Overview Deep Analytics'] button:has-text('RWA Yield Lab (BENJI / USDY)')").click();
-    await page.locator("text=Stellar RWA Idle-Cash Sweep").waitFor();
+    await page.locator("input[aria-label='AP Due Date']").fill("2026-12-17"); await btn(page, "Save AP Bill");
+    for (const b of ["QuickBooks Online CSV", "Export .vellum.json"]) await Promise.all([page.waitForEvent("download"), btn(page, b)]);
+    await btn(page, "Open Executive Board Pack"); await see(page, "3-Scenario Side-by-Side Boardroom Stress Matrix");
+    await btn(page, "Group (");
+    await seeAll(page, ["IFRS 10 / ASC 810 Multi-Entity Consolidation", "Gross Combined Entities", "Intercompany Eliminations (DR/CR)", "Net Consolidated Group (Gross - Elim)"]);
+    const subStart = Date.now();
+    await clk(page, "div[role='dialog'] button:has-text('Deploy Subsidiary Sandbox')"); await page.locator("div[role='dialog'] button:has-text('Group (2)')").waitFor({ timeout: 60_000 });
+    await see(page, "2/2 TESTNET Entities", 15_000); console.log(`[BENCH] Live Subsidiary Sandbox Group Consolidation: ${((Date.now() - subStart) / 1000).toFixed(2)}s`);
+    await btn(page, "Single Entity"); await auditLayout(page, "Desktop-BoardReport"); await clk(page, "button[aria-label='Close board report']");
+    await tab(page, "Overview"); await see(page, "Due <= 48h"); await anaBtn(page, "RWA Yield Lab (BENJI / USDY)"); await see(page, "Stellar RWA Idle-Cash Sweep");
 
     await page.setViewportSize({ width: 390, height: 844 });
-    for (const tab of ["Overview", "Transfers", "Sub-Accounts", "Close & Billing", "Governance"]) {
-      await page.locator(`nav[aria-label='Workspace Tabs'] button:has-text('${tab}')`).click();
-      await auditLayout(page, `Mobile-390x844-${tab}`);
-      if (tab === "Close & Billing") {
-        await page.locator("button:has-text('Open Executive Board Pack')").click();
-        await auditLayout(page, "Mobile-390x844-BoardReport");
-        await page.locator("button[aria-label='Close board report']").click();
-      }
+    for (const t of ["Overview", "Transfers", "Sub-Accounts", "Close & Billing", "Governance"]) {
+      await tab(page, t); await auditLayout(page, `Mobile-390x844-${t}`);
+      if (t === "Close & Billing") { await btn(page, "Open Executive Board Pack"); await auditLayout(page, "Mobile-390x844-BoardReport"); await clk(page, "button[aria-label='Close board report']"); }
     }
-    if (payHref) {
-      await page.goto(`${BASE_URL}${payHref}`, { waitUntil: "networkidle" });
-      await page.locator("text=Invoice INV-2026-042").waitFor();
-      await page.locator("text=DUE 2026-12-31").waitFor();
-      await page.locator("text=Demo Pay (Friendbot Wallet)").waitFor();
-      await auditLayout(page, "Mobile-390x844-PayPortal");
-    }
-    if (claimHref) {
-      await page.goto(`${BASE_URL}${claimHref}`, { waitUntil: "networkidle" });
-      await page.locator("text=Vellum Contractor Claim Portal").waitFor();
-      await page.locator("text=Pending Claimable Balances").waitFor({ timeout: 15_000 });
-      await auditLayout(page, "Mobile-390x844-ClaimPortal");
-    }
-    await page.goto(`${BASE_URL}/pay?i=TAMPERED_BAD_TOKEN`, { waitUntil: "networkidle" });
-    await page.locator("text=Invalid Payment Invoice Link").waitFor();
     const dep = JSON.parse(fs.readFileSync(path.join(ROOT, "src", "config", "testnet-deployment.json"), "utf8"));
-    await page.goto(`${BASE_URL}/verify?vault=${dep.showcaseVaultId}&net=testnet`, { waitUntil: "networkidle" });
-    await page.locator("text=CRYPTOGRAPHICALLY VERIFIED").waitFor({ timeout: 20_000 });
-    await page.locator("text=Δ = 0 stroops").first().waitFor();
-    assert.equal((await page.locator("main").textContent())?.includes("`"), false);
-    await auditLayout(page, "Mobile-390x844-VerifyPortal");
-    await page.goto(`${BASE_URL}/approve?vault=${dep.showcaseVaultId}&id=2&net=testnet`, { waitUntil: "networkidle" });
-    await page.locator("text=Cross-Device Multi-Sig Co-Sign Portal").waitFor({ timeout: 20_000 });
-    await page.locator("text=Clear-Sign Before").waitFor();
-    await auditLayout(page, "Mobile-390x844-ApprovePortal");
-    const payrollHash = dep.seedTxHashes?.executePayroll1;
-    if (payrollHash) {
-      await verifyWave10ReceiptBatch(page, BASE_URL, payrollHash);
-      await auditLayout(page, "Mobile-390x844-Paystub");
+    for (const [href, texts, lbl] of [
+      ...(payHref ? [[payHref, ["Invoice INV-2026-042", "DUE 2026-12-31", "Demo Pay (Friendbot Wallet)"], "PayPortal"]] : []),
+      ...(claimHref ? [[claimHref, ["Vellum Contractor Claim Portal", "Pending Claimable Balances"], "ClaimPortal"]] : []),
+      ["/pay?i=TAMPERED_BAD_TOKEN", ["Invalid Payment Invoice Link"], "BadPay"],
+      [`/verify?vault=${dep.showcaseVaultId}&net=testnet`, ["CRYPTOGRAPHICALLY VERIFIED", "Δ = 0 stroops"], "VerifyPortal"],
+      [`/approve?vault=${dep.showcaseVaultId}&id=2&net=testnet`, ["Cross-Device Multi-Sig Co-Sign Portal", "Clear-Sign Before"], "ApprovePortal"],
+    ]) {
+      await page.goto(`${BASE_URL}${href}`, { waitUntil: "networkidle" }); await seeAll(page, texts, 20_000);
+      if (lbl === "VerifyPortal") assert.equal((await page.locator("main").textContent())?.includes("`"), false);
+      await auditLayout(page, `Mobile-390x844-${lbl}`);
+    }
+    if (dep.seedTxHashes?.executePayroll1) {
+      await page.goto(`${BASE_URL}/receipt/${dep.seedTxHashes.executePayroll1}?net=testnet`, { waitUntil: "networkidle" });
+      await seeAll(page, ["VERIFIED SETTLEMENT RECEIPT", "Soroban Execution · Atomic Batch ("], 20_000);
+      const [dl] = await Promise.all([page.waitForEvent("download"), btn(page, "Batch Allocation Certificate (JSON)")]);
+      const cert = JSON.parse(fs.readFileSync(await dl.path(), "utf8"));
+      assert.ok(cert.schema === "vellum.batch-allocation-certificate.v1" && /^[0-9a-f]{64}$/.test(cert.integritySha256Hex) && cert.allocations.length >= 2 && cert.assetTotals.length >= 1);
+      await page.goto(`${BASE_URL}/receipt/${dep.seedTxHashes.executePayroll1}?item=0&net=testnet`, { waitUntil: "networkidle" });
+      await see(page, "Individual Batch Paystub (Item #0)", 20_000);
+      assert.equal((await page.locator("main").textContent())?.includes("900.0000000"), false); await auditLayout(page, "Mobile-390x844-Paystub");
     }
     const sampleHash = Object.values(dep.seedTxHashes || {})[0];
     if (sampleHash) {
-      await page.goto(`${BASE_URL}/receipt/${sampleHash}?net=testnet`, { waitUntil: "networkidle" });
-      await page.locator("text=VERIFIED SETTLEMENT RECEIPT").waitFor({ timeout: 20_000 });
-      assert.equal((await page.locator("main").textContent())?.includes("HostFunctionTypeHostFunctionTypeInvokeContract"), false);
-      await auditLayout(page, "Mobile-390x844-Receipt");
+      await page.goto(`${BASE_URL}/receipt/${sampleHash}?net=testnet`, { waitUntil: "networkidle" }); await see(page, "VERIFIED SETTLEMENT RECEIPT", 20_000);
+      assert.equal((await page.locator("main").textContent())?.includes("HostFunctionTypeHostFunctionTypeInvokeContract"), false); await auditLayout(page, "Mobile-390x844-Receipt");
     }
-    await page.goto(BASE_URL, { waitUntil: "networkidle" });
-    await page.locator("main > div.surface-panel button:has-text('Dismiss')").click();
-    await page.locator("svg[aria-label='Cashflow Inflow and Outflow SVG']").waitFor();
-    assert.equal(await page.locator("div[role='status']").count(), 0);
-    await auditLayout(page, "Mobile-390x844-CleanOverview");
-    if (isProd) await page.screenshot({ path: path.join(IMG_DIR, "mobile-overview.png"), fullPage: true });
-    const auditOverlay = async (open, label, closeSel) => { await open(); await auditLayout(page, label); await page.locator(closeSel).click(); };
-    await auditOverlay(() => page.locator("button[aria-label='Open Command Palette']").click(), "Mobile-390x844-CommandPalette", "button[aria-label='Close command palette']");
-    await auditOverlay(() => page.locator("button:has-text('New Org Vault')").click(), "Mobile-390x844-OrgWizard", "button[aria-label='Close wizard']");
-    await page.locator("div[aria-label='Overview Deep Analytics'] button:has-text('Runway & Stress Lab')").click();
-    await auditOverlay(() => page.locator("button:has-text('Trace (')").click(), "Mobile-390x844-Provenance", "button[aria-label='Close traceability drawer']");
-    await auditOverlay(async () => { await page.keyboard.press("?"); await page.locator("text=Keyboard Navigation").waitFor(); }, "Mobile-390x844-Shortcuts", "button[aria-label='Close shortcuts']");
+    await page.goto(BASE_URL, { waitUntil: "networkidle" }); await clk(page, "main > div.surface-panel button:has-text('Dismiss')");
+    await page.locator("svg[aria-label='Cashflow Inflow and Outflow SVG']").waitFor(); assert.equal(await page.locator("div[role='status']").count(), 0);
+    await auditLayout(page, "Mobile-390x844-CleanOverview"); await shot("mobile-overview.png");
 
-    await page.locator("a:has-text('Methodology')").click();
-    await page.locator("text=Verified Showcase Seed Transactions").waitFor();
-    await auditLayout(page, "Mobile-390x844-Methodology");
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    for (const [open, lbl, close] of [
+      [() => clk(page, "button[aria-label='Open Command Palette']"), "Mobile-390x844-CommandPalette", "button[aria-label='Close command palette']"],
+      [() => btn(page, "New Org Vault"), "Mobile-390x844-OrgWizard", "button[aria-label='Close wizard']"],
+      [async () => { await anaBtn(page, "Runway & Stress Lab"); await btn(page, "Trace ("); }, "Mobile-390x844-Provenance", "button[aria-label='Close traceability drawer']"],
+      [async () => { await page.keyboard.press("?"); await see(page, "Keyboard Navigation"); }, "Mobile-390x844-Shortcuts", "button[aria-label='Close shortcuts']"],
+    ]) { await open(); await auditLayout(page, lbl); await clk(page, close); }
+    await clk(page, "a:has-text('Methodology')"); await see(page, "Verified Showcase Seed Transactions"); await auditLayout(page, "Mobile-390x844-Methodology");
 
+    await page.setViewportSize({ width: 1440, height: 900 }); await page.goto(BASE_URL, { waitUntil: "networkidle" });
     const deployStart = Date.now();
-    await page.locator("button:has-text('Launch Isolated Sandbox Vault')").click();
-    await page.locator("span.pill:has-text('Isolated Sandbox')").waitFor({ timeout: 60_000 });
+    await btn(page, "Launch Isolated Sandbox Vault"); await page.locator("span.pill:has-text('Isolated Sandbox')").waitFor({ timeout: 60_000 });
     const deploySec = ((Date.now() - deployStart) / 1000).toFixed(2);
     console.log(`[BENCH] Isolated Sandbox 2-Block Deploy E2E UI Ready: ${deploySec}s`);
-
-    await page.locator("nav[aria-label='Workspace Tabs'] button:has-text('Transfers')").click();
-    await page.locator("div[aria-label='Active Role Selector'] button:has-text('Proposer')").click();
-    await page.locator("button:has-text('Create Batch Proposal')").click();
-    await page.locator("text=Batch #0 (2 Payouts)").waitFor({ timeout: 45_000 });
-
-    await page.locator("div[aria-label='Active Role Selector'] button:has-text('CFO Governance')").click();
-    await page.locator("button:has-text('Sandbox P-256 (w=1)')").first().click();
-    await page.locator("text=Quorum 1/1").first().waitFor({ timeout: 45_000 });
-
-    await page.locator("div[aria-label='Active Role Selector'] button:has-text('Department Delegate')").click();
-    assert.equal(await page.locator("button:has-text('Create Disbursement Proposal')").isDisabled(), true);
-    await page.locator("button:has-text('Execute Fast Path Transfer')").click();
-    await page.locator("text=Fast Path payout confirmed").waitFor({ timeout: 45_000 });
-    await page.locator("button:has-text('Run Live Prepaid Voucher Stream')").click();
-    await page.locator("text=Voucher #3").waitFor({ timeout: 45_000 });
-
-    await page.locator("div[aria-label='Active Role Selector'] button:has-text('CFO Governance')").click();
+    await tab(page, "Transfers"); await roleBtn(page, "Proposer"); await btn(page, "Create Batch Proposal"); await see(page, "Batch #0 (2 Payouts)", 45_000);
+    await roleBtn(page, "CFO Governance"); await btn(page, "Sandbox P-256 (w=1)"); await see(page, "Quorum 1/1", 45_000);
+    await roleBtn(page, "Department Delegate"); assert.equal(await page.locator("button:has-text('Create Disbursement Proposal')").isDisabled(), true);
+    await btn(page, "Execute Fast Path Transfer"); await see(page, "Fast Path payout confirmed", 45_000);
+    await btn(page, "Run Live Prepaid Voucher Stream"); await see(page, "Voucher #3", 45_000);
+    await roleBtn(page, "CFO Governance");
     const execBtn = page.locator("button:has-text('Execute Settlement')");
     await execBtn.waitFor({ state: "visible", timeout: 75_000 });
     await page.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent?.includes("Execute Settlement") && !b.disabled), { timeout: 60_000 });
-    await execBtn.click();
-    await page.locator("div.subtle-panel:has-text('Batch #0 (2 Payouts)') span:has-text('Executed')").waitFor({ timeout: 45_000 });
-
-    await page.locator("nav[aria-label='Workspace Tabs'] button:has-text('Governance')").click();
-    await page.locator("button:has-text('Global Emergency Pause')").click();
-    await page.locator("text=Verify Clear-Sign State Diff").waitFor();
-    await page.locator("button:has-text('Confirm & Sign ML-DSA-65')").click();
-    await page.locator("text=Activated Global Emergency Pause confirmed").waitFor({ timeout: 45_000 });
-
+    await execBtn.click(); await page.locator("div.subtle-panel:has-text('Batch #0 (2 Payouts)') span:has-text('Executed')").waitFor({ timeout: 45_000 });
+    await tab(page, "Governance"); await btn(page, "Global Emergency Pause"); await see(page, "Verify Clear-Sign State Diff");
+    await btn(page, "Confirm & Sign ML-DSA-65"); await see(page, "Activated Global Emergency Pause confirmed", 45_000);
     await testX402PrepaidVoucherFlow(dep.showcaseVaultId);
     assert.equal(errs.length, 0, `Browser errors detected: ${errs.join(" | ")}`);
     await browser.close();
     console.log(`E2E ${isProd ? "PROD" : "DEV"} PASSED cleanly (0 errors, layout OK, 45s timelock + Clear-Sign gov + x402, sandbox ${deploySec}s).`);
-  } finally {
-    await stopProc(srv);
-  }
+  } finally { await stopProc(srv); }
 }
-
-(async () => {
-  if (MODE === "dev" || MODE === "dual") await runMode(false);
-  if (MODE === "prod" || MODE === "dual") await runMode(true);
-})().catch((e) => { console.error(e); process.exit(1); });
+(async () => { if (MODE !== "prod") await runMode(false); if (MODE !== "dev") await runMode(true); })().catch((e) => { console.error(e); process.exit(1); });

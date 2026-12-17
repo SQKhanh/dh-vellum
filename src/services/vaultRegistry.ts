@@ -1,80 +1,32 @@
 import {
-  createBrowserStorageAdapter, removeSavedVault, safeJsonParse, sanitizeSavedVaults,
-  upsertSavedVault, type NetworkId, type OrgPresetId, type SavedVaultEntity, type StorageAdapter,
+  createBrowserStorageAdapter, removeSavedVault, SAFE_RX, safeJsonParse, sanitizeSavedVaults, upsertSavedVault,
+  type NetworkId, type OrgPresetId, type SavedVaultEntity, type StorageAdapter,
 } from "@/domain/storageAdapter";
 
-const VAULTS_KEY = "vellum:vaults:v1";
-const CONTRACT_RX = /^C[A-Z2-7]{55}$/;
-const NETWORK_KEY = "vellum:network:v1";
-const ACTIVE_KEY = "vellum:active-vault:v1";
-
+const [VAULTS_KEY, NETWORK_KEY, ACTIVE_KEY] = ["vellum:vaults:v1", "vellum:network:v1", "vellum:active-vault:v1"];
 export interface OrgPresetSpec {
   id: OrgPresetId; label: string; tagline: string; quorumThreshold: number; timelockSecs: number; pqOnlyUsdCents: number;
   lanes: Array<{ laneId: number; label: string; singleTxUsd: number; dailyUsd: number; maxTxPerDay: number }>;
 }
+const mkPreset = (id: OrgPresetSpec["id"], label: string, tagline: string, quorumThreshold: number, timelockSecs: number, pqOnlyUsdCents: number, lanes: Array<[number, string, number, number, number]>): OrgPresetSpec =>
+  ({ id, label, tagline, quorumThreshold, timelockSecs, pqOnlyUsdCents, lanes: lanes.map(([laneId, lbl, singleTxUsd, dailyUsd, maxTxPerDay]) => ({ laneId, label: lbl, singleTxUsd, dailyUsd, maxTxPerDay })) });
 
 export const ORG_PRESETS: Record<Exclude<OrgPresetId, "showcase">, OrgPresetSpec> = {
-  startup: {
-    id: "startup", label: "Startup Seed", tagline: "1 CFO Quorum · 45s sandbox/agile timelock · AI & Engineering lanes",
-    quorumThreshold: 1, timelockSecs: 45, pqOnlyUsdCents: 10_000,
-    lanes: [
-      { laneId: 101, label: "Engineering", singleTxUsd: 10, dailyUsd: 30, maxTxPerDay: 5 },
-      { laneId: 102, label: "Operations", singleTxUsd: 25, dailyUsd: 150, maxTxPerDay: 10 },
-      { laneId: 103, label: "AI Compute", singleTxUsd: 50, dailyUsd: 250, maxTxPerDay: 10 },
-    ],
-  },
-  dao: {
-    id: "dao", label: "DAO Ops", tagline: "2-of-N M-of-N Quorum · 300s timelock · Grants & Liquidity lanes",
-    quorumThreshold: 2, timelockSecs: 300, pqOnlyUsdCents: 25_000,
-    lanes: [
-      { laneId: 101, label: "Protocol Dev", singleTxUsd: 50, dailyUsd: 200, maxTxPerDay: 8 },
-      { laneId: 102, label: "Ecosystem Grants", singleTxUsd: 100, dailyUsd: 500, maxTxPerDay: 10 },
-      { laneId: 103, label: "AI Compute", singleTxUsd: 40, dailyUsd: 200, maxTxPerDay: 12 },
-    ],
-  },
-  enterprise: {
-    id: "enterprise", label: "Enterprise Treasury", tagline: "2-of-N Multi-CFO + Strict PQ >$100 · Payroll & Global Ops",
-    quorumThreshold: 2, timelockSecs: 900, pqOnlyUsdCents: 10_000,
-    lanes: [
-      { laneId: 101, label: "R&D Engineering", singleTxUsd: 100, dailyUsd: 400, maxTxPerDay: 10 },
-      { laneId: 102, label: "Payroll & Vendors", singleTxUsd: 250, dailyUsd: 1000, maxTxPerDay: 20 },
-      { laneId: 103, label: "AI Compute", singleTxUsd: 75, dailyUsd: 300, maxTxPerDay: 15 },
-    ],
-  },
+  startup: mkPreset("startup", "Startup Seed", "1 CFO Quorum · 45s sandbox/agile timelock · AI & Engineering lanes", 1, 45, 10_000, [[101, "Engineering", 10, 30, 5], [102, "Operations", 25, 150, 10], [103, "AI Compute", 50, 250, 10]]),
+  dao: mkPreset("dao", "DAO Ops", "2-of-N M-of-N Quorum · 300s timelock · Grants & Liquidity lanes", 2, 300, 25_000, [[101, "Protocol Dev", 50, 200, 8], [102, "Ecosystem Grants", 100, 500, 10], [103, "AI Compute", 40, 200, 12]]),
+  enterprise: mkPreset("enterprise", "Enterprise Treasury", "2-of-N Multi-CFO + Strict PQ >$100 · Payroll & Global Ops", 2, 900, 10_000, [[101, "R&D Engineering", 100, 400, 10], [102, "Payroll & Vendors", 250, 1000, 20], [103, "AI Compute", 75, 300, 15]]),
 };
-
 export { createBrowserStorageAdapter };
 
 export class VaultRegistryService {
   constructor(private readonly storage: StorageAdapter = createBrowserStorageAdapter()) {}
-
-  listVaults(): SavedVaultEntity[] {
-    const parsed = safeJsonParse<unknown>(this.storage.getItem(VAULTS_KEY));
-    return sanitizeSavedVaults(parsed);
-  }
-  saveVault(entity: SavedVaultEntity): SavedVaultEntity[] {
-    const next = upsertSavedVault(this.listVaults(), entity);
-    this.storage.setItem(VAULTS_KEY, JSON.stringify(next));
-    return next;
-  }
-  deleteVault(vaultId: string): SavedVaultEntity[] {
-    const next = removeSavedVault(this.listVaults(), vaultId);
-    this.storage.setItem(VAULTS_KEY, JSON.stringify(next));
-    return next;
-  }
-  getActiveVaultId(fallbackId: string): string {
-    const saved = this.storage.getItem(ACTIVE_KEY);
-    return saved && CONTRACT_RX.test(saved) ? saved : fallbackId;
-  }
-  setActiveVaultId(vaultId: string): void {
-    this.storage.setItem(ACTIVE_KEY, vaultId);
-  }
-  getNetwork(): NetworkId {
-    return this.storage.getItem(NETWORK_KEY) === "mainnet" ? "mainnet" : "testnet";
-  }
-  setNetwork(net: NetworkId): void {
-    this.storage.setItem(NETWORK_KEY, net);
-  }
+  listVaults = (): SavedVaultEntity[] => sanitizeSavedVaults(safeJsonParse(this.storage.getItem(VAULTS_KEY)));
+  private write(next: SavedVaultEntity[]) { this.storage.setItem(VAULTS_KEY, JSON.stringify(next)); return next; }
+  saveVault = (e: SavedVaultEntity) => this.write(upsertSavedVault(this.listVaults(), e));
+  deleteVault = (id: string) => this.write(removeSavedVault(this.listVaults(), id));
+  getActiveVaultId(fallback: string) { const s = this.storage.getItem(ACTIVE_KEY); return s && SAFE_RX.contract.test(s) ? s : fallback; }
+  setActiveVaultId(id: string) { this.storage.setItem(ACTIVE_KEY, id); }
+  getNetwork = (): NetworkId => (this.storage.getItem(NETWORK_KEY) === "mainnet" ? "mainnet" : "testnet");
+  setNetwork(net: NetworkId) { this.storage.setItem(NETWORK_KEY, net); }
 }
-
 export const defaultVaultRegistry = () => new VaultRegistryService();

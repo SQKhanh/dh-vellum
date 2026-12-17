@@ -38,7 +38,7 @@ npm install; npm run dev
 ```
 
 - Opens **`http://localhost:3003`** with live Showcase balances (Dual-Oracle Reflector + RedStone XLM/USDC feeds), `3-hop` batched ledger reads (`2.5s` SWR cache), and Guided Walkthrough.
-- Clicking **`Launch Isolated Sandbox Vault`** executes a **2-block** Testnet deployment via Classic Multi-Op + `VaultFactory::create_and_fund_vault` (`~12s` PROD / `~14s` DEV).
+- Clicking **`Launch Isolated Sandbox Vault`** executes a **2-block** Testnet deployment via Classic Multi-Op + `VaultFactory::create_and_fund_vault` (`~15s` PROD / `~17s` DEV).
 
 ---
 
@@ -62,7 +62,7 @@ npm run verify:recovery -- --bundle path/to/vellum-recovery-bundle.json --build-
 ```powershell
 npx tsc --noEmit                      # Strict TypeScript check (0 errors)
 npm run check:arch                    # ESLint <= 300 LOC, depcruise (0 cycles), Rust <= 300 LOC
-npm test                              # 39 Vitest suites, 301 tests (fast-check IMP-15..24 + HB-1..28 + Waves 1-11A)
+npm test                              # 39 Vitest suites, 301 tests (fast-check IMP-15..24 + HB-1..28 + Waves 1-11B)
 npx vitest bench src/domain/extremeBench.bench.ts --run
 npm run test:e2e                      # Official Dual-Mode (DEV + PROD) Playwright + Live Testnet E2E
 npm run build                         # Next.js 16.5.2 production build (0 errors, 0 warnings)

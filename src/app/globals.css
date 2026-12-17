@@ -121,3 +121,8 @@ body {
   outline: 2px solid var(--accent);
   outline-offset: -1px;
 }
+
+.ink-sec { color: var(--ink-secondary); }
+.ink-muted { color: var(--ink-muted); }
+.hairline { border-color: var(--border-hairline); }
+.ext-link { color: var(--accent-primary); min-height: 44px; display: inline-flex; align-items: center; gap: 0.25rem; }

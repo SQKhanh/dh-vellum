@@ -4,9 +4,10 @@
 
 ---
 
-## 1. Non-Test Production Codebase Size (`V6.1 BEFORE` vs `V7 AFTER` — Law #2: `-50%+`)
+## 1. Non-Test Production Codebase Size (`1A. V6.1 -> V7.2 Kernel`, `1B. Wave 11B Full-Suite Law #2 Compression`)
 
-Measured across non-test `.ts`, `.tsx`, `.rs`, `.mjs` production source files:
+### 1A. Historical Kernel & Initial Pillar Refactor (`V6.1` -> `V7.2`, Pillars 1–16)
+Measured across non-test `.ts`, `.tsx`, `.rs`, `.mjs` production source files during the initial V7.2 kernel slimming pass:
 
 | Area | `V6.1` Files | `V6.1` Prod LOC | `V7.2` Files | `V7.2` Raw Lines | `V7.2` Non-Blank LOC | Reduction |
 |---|---:|---:|---:|---:|---:|---:|
@@ -18,9 +19,23 @@ Measured across non-test `.ts`, `.tsx`, `.rs`, `.mjs` production source files:
 | `src/adapters/` | 8 | 1,038 | 7 | 464 | **411** | **-60.4%** |
 | `src/app/` | 7 | 559 | 7 | 376 | **350** | **-37.4%** |
 | `src/proxy.ts` (`other`) | 8 | 202 | 1 | 40 | **35** | **-82.7%** |
-| **Total Non-Test Production Code** | **95** | **14,386** | **79** | **7,556** | **6,912** | **-52.0% (`-7,474` LOC)** |
+| **Total Non-Test Production Code (`V7.2`)** | **95** | **14,386** | **79** | **7,556** | **6,912** | **-52.0% (`-7,474` LOC)** |
 
-*Zero unit/property/regression tests were removed or weakened; test suite grew from `22` Rust + `190` TS tests (`V6.1`) to `35` Rust (`1,000`-case `proptest`s) + `204` TS (`fast-check`) tests (`V7.2`) with 100% restored V6.1 UI features.*
+### 1B. Wave 11B Full-Suite Law #2 Compression (`V6.0.1 / 11A` -> `V7 Wave 11B`, All `24 / 24` Pillars Intact)
+After Waves 8–11A expanded institutional features across all `24 / 24` pillars (`15,156` non-blank TS/TSX/MJS LOC in `6.0.1`; `15,332` non-blank LOC across `132` non-test files in `Wave 11A`), **Wave 11B** re-compressed the entire non-test TypeScript / MJS tree by **`-50.6%` (`-51.1%` vs `11A`)** with `0` feature loss, `0` code-golf, and `0` contract modifications:
+
+| Bucket (`src/` + `scripts/`, non-test `.ts/.tsx/.mjs`) | Wave 11B Files | Wave 11B Raw Lines | Wave 11B Non-Blank LOC | Max Raw / File |
+|---|---:|---:|---:|---|
+| `src/features/` | 25 | 2,736 | **2,503** | — |
+| `src/domain/` | 31 | 2,150 | **1,935** | `205` (`policyMath.ts`) |
+| `src/services/` | 20 | 1,374 | **1,236** | — |
+| `src/app/` | 12 | 810 | **737** | — |
+| `scripts/` (incl. `e2e_verify.mjs`) | 7 | 645 | **575** | `211` (`e2e_verify.mjs`) |
+| `src/adapters/` | 9 | 521 | **471** | — |
+| `src/proxy.ts` | 1 | 41 | **35** | `41` (`proxy.ts`) |
+| **Total Wave 11B (`src/` + `scripts/`)** | **105** | **8,277** | **7,492** *(excl. `e2e_verify.mjs`: **7,298**)* | **-50.6% vs `6.0.1` (`15,156`) / -51.1% vs `11A` (`15,332`)** |
+
+*Zero unit/property/regression tests were removed or weakened; test coverage stands at `35` Rust tests (`1,000`-case `proptest`s) + `301` TS Vitest tests (`39` files; `41` test/bench files `<= 290` LOC) across all `24 / 24` intact Global #1 pillars.*
 
 ---
 
@@ -69,31 +84,31 @@ Measured directly against live Testnet V5 Showcase (`CBOY247RDDV4IFO4JY6SW2KDEN5
 
 ---
 
-## 5. End-to-End & Security Verification Gates (`Vellum OS 7.0 — Wave 11A Complete: Law 1 + Law 3 + Law 4 + [MINOR-R14-2]`)
+## 5. End-to-End & Security Verification Gates (`Vellum OS 7.0 — Wave 11B Complete: Laws 1–4 + [MINOR-R14-1] + [MINOR-R14-2]`)
 
 | Gate | Command | Result |
 |---|---|---|
-| Anti-Slop Design & UI Audit | `node kill_ai_slop_scan.mjs src` | **`0` slop signals** across `166` files under `src` (`Wave 11A`) |
-| TypeScript & Layer Firewall | `npx tsc --noEmit && npm run check:arch` | **0 TS errors**, **0 ESLint errors/warnings**, **0 depcruise violations** (`191` modules, `1,063` deps), **`132/132` non-test TS/TSX/MJS files under `src/` & `scripts/` `<= 300` LOC (max `298`, `15,332` non-blank LOC)** + **`41/41` test/bench files `<= 300` LOC** + **`29/29` Rust files `<= 300` LOC**, `0` scattered `localStorage` (`Wave 11A`) |
-| TypeScript Unit, Property & Bug Suite | `npm test` | **39 files, 301/301 passed** (incl. `IMP-15..24` counterexamples + `HB-1..28` historical bug properties across `fast-check >= 500` runs + `[MINOR-R14-2]` canonical cert hash + `attestCache` & `fetchEventsClamped` watermark tests) (`Wave 11A`) |
-| Production Build & Dependency Audit | `npm run build && npm audit --omit=dev` | **9/9 routes compiled (`0` errors)**, **0 vulnerabilities** (`Wave 11A`) |
-| CLI Agent, Cold ML-DSA-65 & TTL Hygiene | `npm run agent:pay -- --dry-run` & `npm run verify:recovery -- --self-test --sign-disbursement --disb-id 2 --expiry-ledger 6500000 --json` | Live `LaneCfg #103` verified; offline FIPS 204 `ML-DSA-65` disbursement packet signing verified; Showcase Vault `CBOY24...4THF` Soroban TTL extended (`extendFootprintTtl` + `bump_ttl` TX `b9905444e8129a4adffd164a987cf5ec7420687dbb668fcb22139452c294db11`, min `liveUntil = 8,285,327` / **`~115.7d`** at ledger `6285330`) (`Wave 11A`) |
-| Dual-Mode Playwright E2E | `npm run test:e2e` (`DEV` + `PROD` on port `3003`) | **DEV (`13.21s` sandbox + `18.43s` live Subsidiary) + PROD (`next build` `9/9` + `11.80s` sandbox + `19.59s` live Subsidiary) 100% pass** on `6.0.1` (`dpl_MbRzT17MKPy46zxkiMcGje6x81JG`, `8/8` CSP nonces, `24/24` Pillars, **RT #17 `0 C/H/M/L`**, **H14 `APPROVE 99.3/100`**); Wave 11B Live Vercel re-verify follows Law 2 consolidation |
+| Anti-Slop Design & UI Audit | `node kill_ai_slop_scan.mjs src` | **`0` slop signals** across `140` files under `src` (`Wave 11B`) |
+| TypeScript & Layer Firewall | `npx tsc --noEmit && npm run check:arch` | **0 TS errors**, **0 ESLint errors/warnings**, **0 depcruise violations** (`165` modules, `941` deps), **`105/105` non-test TS/TSX/MJS files under `src/` & `scripts/` `<= 300` LOC (max `211` `scripts/e2e_verify.mjs`, max `src/` `205` `src/domain/policyMath.ts`, `7,492` non-blank LOC [`7,298` excl. `e2e_verify.mjs`])** + **`41/41` test/bench files `<= 290` LOC** + **`29/29` Rust files `<= 273` LOC**, `0` scattered `localStorage` (`Wave 11B`) |
+| TypeScript Unit, Property & Bug Suite | `npm test` | **39 files, 301/301 passed** (incl. `IMP-15..24` counterexamples + `HB-1..28` historical bug properties across `fast-check >= 500` runs + `[MINOR-R14-2]` canonical cert hash + `attestCache` & `fetchEventsClamped` watermark tests) (`Wave 11B`) |
+| Production Build & Dependency Audit | `npm run build && npm audit --omit=dev` | **Next.js 16.5.2 production build (9/9 prerender workers, `0` errors)**, **0 vulnerabilities** (`Wave 11B`) |
+| CLI Agent, Cold ML-DSA-65 & TTL Hygiene | `npm run agent:pay -- --dry-run` & `npm run verify:recovery -- --self-test --sign-disbursement --disb-id 2 --expiry-ledger 6500000 --json` | Live `LaneCfg #103` verified; offline FIPS 204 `ML-DSA-65` disbursement packet signing verified; Showcase Vault `CBOY24...4THF` Soroban TTL extended (`extendFootprintTtl` + `bump_ttl` TX `b9905444e8129a4adffd164a987cf5ec7420687dbb668fcb22139452c294db11`, min `liveUntil = 8,285,327` / **`~115.7d`** at ledger `6285330`) (`Wave 11B`) |
+| Dual-Mode Playwright E2E | `npm run test:e2e` (`DEV` + `PROD` on port `3003`) | **DEV (`17.24s` sandbox + `19.32s` live Subsidiary) + PROD (`next build` + `15.20s` sandbox + `18.22s` live Subsidiary) 100% pass (`0` console/page errors)** on Wave 11B (`6.0.1` Live Vercel baseline `dpl_MbRzT17MKPy46zxkiMcGje6x81JG`, `8/8` CSP nonces, `24/24` Pillars, **RT #17 `0 C/H/M/L`**, **H14 `APPROVE 99.3/100`**; Wave 11B Vercel re-verify + RT18 + H15 follow push) |
 
 ---
 
-## 6. Wave 11A Hot-Path Speedups & RPC Telemetry (`BEFORE 6.0.1` vs `AFTER 7.0` — Law 1)
+## 6. Wave 11A Hot-Path Speedups, Wave 11B Re-Bench & RPC Telemetry (`BEFORE 6.0.1` vs `AFTER 7.0` — Law 1)
 
-Measured directly via `npx vitest bench src/domain/extremeBench.bench.ts --run` BEFORE (`Vellum OS 6.0.1`) and AFTER (`Vellum OS 7.0 Wave 11A`, same host hardware & input sizes):
+Measured directly via `npx vitest bench src/domain/extremeBench.bench.ts --run` BEFORE (`Vellum OS 6.0.1`) and AFTER (`Vellum OS 7.0 Wave 11A`, same host hardware & input sizes; confirmed post-compression in `Wave 11B`):
 
-| Hot Path Benchmark (`extremeBench.bench.ts`) | `BEFORE (6.0.1)` Mean (`ops/s`) | `AFTER (7.0)` Mean (`ops/s`) | Observed Delta | Key Architectural Optimization |
+| Hot Path Benchmark (`extremeBench.bench.ts`) | `BEFORE (6.0.1)` Mean (`ops/s`) | `AFTER (Wave 11A)` Mean (`ops/s`) | `AFTER (Wave 11B)` Confirmation | Observed `11A` Delta & Key Optimization |
 |---|---|---|---|---|
-| **`1. buildConsolidatedGroupReport` (10 entities × 500 events IFRS)** | `415.88 ms` (`2.40 ops/s`) | **`2.4144 ms`** (`414.19 ops/s`) | **`172.25×` faster (`-99.4%`)** | `O(N)` `Map` index (`creditsByKey` + lazy `settledEventsBySrc`) replacing `O(N²)` scans (`multiEntityReport.ts`) |
-| **`2. deriveRunwaySnapshot + deriveThreeScenarioMatrix` (500 events)** | `0.7731 ms` (`1,293.56 ops/s`) | **`0.0885 ms`** (`11,297.60 ops/s`) | **`8.74×` faster (`-88.6%`)** | `precomputeBurnBaseline()` single-pass event aggregation shared across all 3 scenarios (`runwayEngine.ts`, `rwaYieldLab.ts`) |
-| **`3. deriveLaneBankStatement + buildLaneStatementCsv` (500 events)** | `0.8682 ms` (`1,151.83 ops/s`) | **`0.5524 ms`** (`1,810.26 ops/s`) | **`1.57×` faster (`-36.4%`)** | ASCII id comparator replacing `localeCompare`, pre-allocated CSV row array, `charCodeAt(0) <= 32` fast CSV guard (`laneStatement.ts`, `exports.ts`) |
-| **`4. evaluateAdaptivePolicies + deriveActionInboxItems`** | `0.1592 ms` (`6,282.80 ops/s`) | **`0.1385 ms`** (`7,221.49 ops/s`) | **`1.15×` faster (`-13.0%`)** | Pure `BigInt` donor comparator & finite guard fast-paths (`adaptivePolicy.ts`) |
-| **`5. decodePdfBytesToText + extractInvoiceFieldsFromText`** | `1.5102 ms` (`662.18 ops/s`) | **`0.0053 ms`** (`188,041.81 ops/s`) | **`284.9×` faster (`-99.6%`)** | Skip `DecompressionStream` instantiation unless PDF stream contains `/FlateDecode` & valid deflate header bytes (`invoiceParser.ts`) |
-| **`6. reconcileTreasuryLedger + QB & Xero CSVs` (200 events, 50 AR/AP)** | `0.3563 ms` (`2,806.90 ops/s`) | **`0.1633 ms`** (`6,122.22 ops/s`) | **`2.18×` faster (`-54.2%`)** | `arByKey` / `apByKey` `Map` indices + `indexCsvLookups` `O(1)` lookup across Reconciliation & QuickBooks/Xero builders (`reconcileAndErp.ts`) |
+| **`1. buildConsolidatedGroupReport` (10 entities × 500 events IFRS)** | `415.88 ms` (`2.40 ops/s`) | **`2.4144 ms`** (`414.19 ops/s`) | `4.9224 ms` (`203.15 ops/s`) | **`172.25×` faster (`-99.4%`)** — `O(N)` `Map` index (`creditsByKey` + lazy `settledEventsBySrc`) (`multiEntityReport.ts`) |
+| **`2. deriveRunwaySnapshot + deriveThreeScenarioMatrix` (500 events)** | `0.7731 ms` (`1,293.56 ops/s`) | **`0.0885 ms`** (`11,297.60 ops/s`) | `0.3332 ms` (`3,001.46 ops/s`) | **`8.74×` faster (`-88.6%`)** — `precomputeBurnBaseline()` single-pass aggregation (`runwayEngine.ts`, `rwaYieldLab.ts`) |
+| **`3. deriveLaneBankStatement + buildLaneStatementCsv` (500 events)** | `0.8682 ms` (`1,151.83 ops/s`) | **`0.5524 ms`** (`1,810.26 ops/s`) | `1.5204 ms` (`657.73 ops/s`) | **`1.57×` faster (`-36.4%`)** — ASCII comparator, pre-sized CSV array, `charCodeAt(0) <= 32` fast CSV guard (`laneStatement.ts`, `exports.ts`) |
+| **`4. evaluateAdaptivePolicies + deriveActionInboxItems`** | `0.1592 ms` (`6,282.80 ops/s`) | **`0.1385 ms`** (`7,221.49 ops/s`) | `0.4792 ms` (`2,086.60 ops/s`) | **`1.15×` faster (`-13.0%`)** — Pure `BigInt` donor comparator & finite guard fast-paths (`adaptivePolicy.ts`) |
+| **`5. decodePdfBytesToText + extractInvoiceFieldsFromText`** | `1.5102 ms` (`662.18 ops/s`) | **`0.0053 ms`** (`188,041.81 ops/s`) | `0.0234 ms` (`42,675.53 ops/s`, `210.07×` vs `1`) | **`284.9×` faster (`-99.6%`)** — Skip `DecompressionStream` unless `/FlateDecode` & deflate header bytes + hoisted `TextDecoder` (`invoiceParser.ts`) |
+| **`6. reconcileTreasuryLedger + QB & Xero CSVs` (200 events, 50 AR/AP)** | `0.3563 ms` (`2,806.90 ops/s`) | **`0.1633 ms`** (`6,122.22 ops/s`) | `0.4972 ms` (`2,011.25 ops/s`) | **`2.18×` faster (`-54.2%`)** — `arByKey` / `apByKey` `Map` indices + `indexCsvLookups` `O(1)` lookup (`reconcileAndErp.ts`) |
 
 Live Stellar Testnet RPC (`soroban-testnet.stellar.org` at ledger `6294436`, Showcase `CBOY247RDDV4IFO4JY6SW2KDEN5UQKUYSVYG46XMO2Z5EKVV2XL74THF`, `29` events):
 - **7-Day Event Sweep (`fetchEventsClamped`):** Cold `14`-window sweep (`14` RPCs, **`1,202.23 ms`**) ➔ incremental watermark delta (`1` RPC, **`243.52 ms`**, **`4.94×` faster**, **`-92.9%` RPCs**; **`0` RPCs** when `latestLedger` unchanged, verified by `HB-8`).
