@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { canonicalInvoiceString } from "@/domain/exports"
 import { evaluateBatchFraudShield, evaluateSingleFraudShield } from "@/domain/fraudShield"
 import {
@@ -15,7 +15,7 @@ import {
 } from "@/services/txBuilder"
 import type { ActiveRole } from "./CommandHeader"
 import { useVaultNetwork } from "./shared/StatusHelpers"
-import { errMsg, type ToastFn } from "./shared/UiPrimitives"
+import { errMsg, runWithBusyLock, type ToastFn } from "./shared/UiPrimitives"
 
 const AUTH_PREFIX: Record<ApprovalAuthMode, string> = { secp256r1: "passkey", address: "addr", ml_dsa_65: "pq", webauthn: "webauthn" }
 export interface TransferPrefillAmount {
@@ -54,7 +54,7 @@ export function useTransfersController({
   const [invoiceRef, setInvoiceRef] = useState("INV-2026-0412"), [memo, setMemo] = useState("Operating vendor payout")
   const [batchRows, setBatchRows] = useState<BatchDraftRow[]>(() => prefillBatch?.rows ?? buildDefaultBatchRows(vault))
   const [deskFxPrefill, setDeskFxPrefill] = useState<TransferPrefillFx | null>(null)
-  const [busy, setBusy] = useState<string | null>(null)
+  const [busy, setBusy] = useState<string | null>(null), busyRef = useRef(false)
   const [readinessMap, setReadinessMap] = useState<Record<string, HorizonAccountReadiness>>({})
 
   useEffect(() => { if (prefillBatch && prefillBatch.rows.length >= 2) setBatchRows(prefillBatch.rows) }, [prefillBatch])
@@ -94,15 +94,19 @@ export function useTransfersController({
   }), [vault, laneId, assetCode, toAddr, amountStr, preFlight])
   const batchShield = useMemo(() => evaluateBatchFraudShield(vault, batchRows), [vault, batchRows])
 
-  const runAction = async (key: string, fn: () => Promise<{ hash: string }>, label: string) => {
-    setBusy(key)
-    try {
-      const r = await fn()
-      await onRefresh()
-      onToast(`${label} confirmed (TX ${r.hash.slice(0, 10)}...)`, "ok")
-    } catch (e) { onToast(formatContractErrorMessage(errMsg(e, String(e))), "error") }
-    finally { setBusy(null) }
-  }
+  const runAction = (key: string, fn: () => Promise<{ hash: string }>, label: string) =>
+    runWithBusyLock(
+      busyRef,
+      setBusy,
+      key,
+      async () => {
+        const r = await fn()
+        await onRefresh()
+        onToast(`${label} confirmed (TX ${r.hash.slice(0, 10)}...)`, "ok")
+        return r
+      },
+      (e) => onToast(formatContractErrorMessage(errMsg(e, String(e))), "error"),
+    )
   const handleSingle = (fast: boolean) => {
     if (!activeLane || (fast ? !canFastDelegate : !signers || !canPropose)) return
     const fields = { invoiceRef, department: activeLane.label, vendor: toAddr, asset: assetCode, amount: amountStr, memo }

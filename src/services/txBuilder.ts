@@ -60,10 +60,11 @@ const signerList = (secret?: string, freighter?: string | null) => (!freighter &
 const vecAuth = (name: string, ...parts: xdr.ScVal[]) => sc.vec([sc.sym(name), ...parts])
 const shaUtf8 = (s: string) => sha256Bytes(new TextEncoder().encode(s))
 const callVault = (id: string, fn: string, ...args: xdr.ScVal[]) => new Contract(id).call(fn, ...args)
-const depositorCtx = (s?: string, freighter?: string | null) => ({
-  from: freighter || Keypair.fromSecret(s!).publicKey(),
-  signers: s ? [Keypair.fromSecret(s)] : [],
-})
+export const depositorCtx = (s?: string, freighter?: string | null) => {
+  const from = freighter || (s ? Keypair.fromSecret(s).publicKey() : "")
+  if (!from) throw new Error("Depositor secret or Freighter address is required")
+  return { from, signers: signerList(s, freighter) }
+}
 
 export async function buildApprovalAuthScVal(
   p: ApprovalSigners & {

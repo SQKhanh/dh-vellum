@@ -4,6 +4,7 @@ import {
   HttpGuardError,
   enforceRateLimit,
   extractTrustedClientIp,
+  guardErrorResponse,
   readBoundedJsonBody,
   scrubPublicError,
 } from "./rateLimiter";
@@ -74,5 +75,17 @@ describe("rateLimiter security guards", () => {
     );
     expect(scrubbed).toBe("Contract rejected execution (#31)");
     expect(formatContractErrorMessage(scrubbed)).toContain("Cooling period still active");
+  });
+
+  it("HB-33 (LOW-RT19-2): returns static fallbackMsg for non-HttpGuardError even without rawGuardMsg", async () => {
+    const res = guardErrorResponse(new Error("postgres://admin:supersecret@10.0.0.9/db"), "Relay execution failed", 400);
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { ok: boolean; error: string };
+    expect(body.error).toBe("Relay execution failed");
+    expect(body.error).not.toContain("postgres");
+
+    const guardRes = guardErrorResponse(new HttpGuardError(403, "Cross-origin requests are not permitted"), "Relay execution failed", 400);
+    expect(guardRes.status).toBe(403);
+    expect(((await guardRes.json()) as { error: string }).error).toBe("Cross-origin requests are not permitted");
   });
 });

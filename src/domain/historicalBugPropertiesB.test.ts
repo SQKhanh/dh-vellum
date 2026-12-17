@@ -4,8 +4,9 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { computeAnchorOffRampComparison, formatAnchorAssetAmount, parseBoundedAnchorUsdCents, summarizeHorizonOrderbookDepth } from "./anchorCorridors";
 import { evaluateSingleFraudShield } from "./fraudShield";
+import { extractInvoiceFieldsFromText } from "./invoiceParser";
 import { buildLaneStatementCsv, deriveLaneBankStatement } from "./laneStatement";
-import { detectIntercompanyEliminations } from "./multiEntityReport";
+import { buildConsolidatedGroupReport, detectIntercompanyEliminations } from "./multiEntityReport";
 import { deriveApprovePortalPermissions, isNonPqApprovalDisabled } from "./policyMath";
 import { buildBatchAllocationCertificatePayload } from "./receiptCertificate";
 import { reconcileTreasuryLedger } from "./reconcileAndErp";
@@ -124,5 +125,54 @@ describe("Law 3 Historical Bugs Property Suite B (RT #12..#17 & H #12..#14, 500 
     const rec = reconcileTreasuryLedger(v, [], []);
     expect(rec.reconciledCount + rec.needsCodingCount).toBe(rec.records.length);
     expect(() => parseWorkspaceBundleStrict(`{"schema":"vellum.workspace.v1","integritySha256Hex":"short"}`)).toThrow();
+  });
+
+  it("HB-29 (RT19-1): blocks fractional jump, truncated USD decimals & Unicode/spaced minus across 500 runs", () => {
+    for (const poc of [
+      "Total Due: $50.12345678 USDC",
+      "Total Due: $50.995",
+      "Total Due: \u2212$50.00 USDC",
+      "Total Due: \u2013$50.00 USDC",
+      "Credit- 50.00 USDC",
+    ]) {
+      expect(extractInvoiceFieldsFromText(poc).amountStr).toBeUndefined();
+    }
+    expect(extractInvoiceFieldsFromText("Total Due: $50.99").amountStr).toBe("50.99");
+    expect(extractInvoiceFieldsFromText("Amount Due: 50.1234567 USDC").amountStr).toBe("50.1234567");
+
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 999 }),
+        fc.integer({ min: 10_000_000, max: 999_999_999 }),
+        fc.constantFrom("-", "\u2212", "\u2013", "Credit- "),
+        (whole, dec8, negPrefix) => {
+          expect(extractInvoiceFieldsFromText(`Total Due: $${whole}.${dec8} USDC`).amountStr).toBeUndefined();
+          expect(extractInvoiceFieldsFromText(`Total Due: $${whole}.995`).amountStr).toBeUndefined();
+          expect(extractInvoiceFieldsFromText(`Total Due: ${negPrefix}$${whole}.50 USDC`).amountStr).toBeUndefined();
+        },
+      ),
+      { numRuns: 500 },
+    );
+  });
+
+  it("HB-30 (RT19-2): sanitizes malformed & negative vault alloc stroops without crash or negative elimination (500 runs)", () => {
+    fc.assert(
+      fc.property(
+        fc.oneof(fc.constant("not-a-number"), fc.constant("-10000000"), fc.integer({ max: -1 }).map(String), fc.string({ maxLength: 16 })),
+        fc.oneof(fc.constant("bad"), fc.constant("-500"), fc.string({ maxLength: 12 })),
+        (badXlm, badUsdc) => {
+          const p = makeMockVaultState({ totalAllocXlmStroops: badXlm, totalAllocUsdcStroops: badUsdc });
+          const summary = buildConsolidatedGroupReport([
+            { entity: { vaultId: p.vaultId, name: "P", network: "testnet", preset: "enterprise", pinned: true, addedAtIso: "" }, vault: p },
+          ]);
+          expect(summary.grossTotalXlmStroops).toBeGreaterThanOrEqual(0n);
+          expect(summary.eliminationXlmStroops).toBeGreaterThanOrEqual(0n);
+          expect(summary.eliminationUsdcStroops).toBeGreaterThanOrEqual(0n);
+          expect(/^\d+$/.test(summary.rows[0].xlmStroops)).toBe(true);
+          expect(/^\d+$/.test(summary.rows[0].usdcStroops)).toBe(true);
+        },
+      ),
+      { numRuns: 500 },
+    );
   });
 });

@@ -1,6 +1,6 @@
-# Vellum Formal Security & Implicit Invariants Specification (`IMP-1` .. `IMP-24`)
+# Vellum Formal Security & Implicit Invariants Specification (`IMP-1` .. `IMP-24` & `HB-1` .. `HB-33`)
 
-> **Methodology:** Every implicit assumption in Soroban contracts (`contracts/vellum-vault/src/`) and TypeScript services/domain (`src/`) was audited via counterexample construction (failed against `V6.1` or `Vellum OS 6.0.1` before fixes) and universally quantified property-based testing (`proptest >= 1,000` cases + `fast-check >= 500` runs + `28` historical bug properties `HB-1..28`).
+> **Methodology:** Every implicit assumption in Soroban contracts (`contracts/vellum-vault/src/`) and TypeScript services/domain (`src/`) was audited via counterexample construction (failed against `V6.1`, `Vellum OS 6.0.1`, or `7.0.3` before fixes) and universally quantified property-based testing (`proptest >= 1,000` cases + `fast-check >= 500` runs + `33` historical bug properties `HB-1..33`).
 
 ---
 
@@ -42,7 +42,7 @@
 
 ---
 
-## Historical Bugs Property Mapping (`HB-1` .. `HB-28` — Law 3)
+## Historical Bugs Property Mapping (`HB-1` .. `HB-33` — Law 3)
 
 | ID | Origin (`RT` / `Hearing`) | Property / Regression Verified | Test File & Anchor |
 |---|---|---|---|
@@ -74,3 +74,8 @@
 | **`HB-26`** | Wave 7 / ERP | `reconcileTreasuryLedger` partitions every event cleanly (`reconciled + needsCoding == total`) | `historicalBugPropertiesB.test.ts` (`HB-23..28`) |
 | **`HB-27`** | RT #17 / Portability | `parseWorkspaceBundleStrict` rejects malformed/short `integritySha256Hex` hashes | `historicalBugPropertiesB.test.ts` (`HB-23..28`) |
 | **`HB-28`** | Hearing #14-MIN-2 | `signBatchAllocationCertificate` hashes deterministic deep-sorted `canonicalJsonStringify` | `services/wave11Services.test.ts` + `implicitInvariantsWave11B.test.ts` |
+| **`HB-29`** | RT #19-MED-1 | `extractInvoiceFieldsFromText` enforces `(?<![\d.])` & `(?!\.\d)(?!\d)` plus Unicode minus `\u2212`/`\u2013` and `Credit- ` blocking (`500` runs) | `historicalBugPropertiesB.test.ts` (`HB-29`) |
+| **`HB-30`** | RT #19-MED-2 | `buildConsolidatedGroupReport` uses `toAmt()` across alloc stroops & normalizes `row.xlmStroops`/`usdcStroops` (`500` runs, non-negative eliminations) | `historicalBugPropertiesB.test.ts` (`HB-30`) |
+| **`HB-31`** | RT #19-MED-3 | `runWithBusyLock` enforces synchronous `busyRef` re-entry guard & `/claim` uses pure `fetchClaimState` inside `withWallet`/`handleConnect` | `features/wave11Features.test.ts` (`HB-31`) |
+| **`HB-32`** | RT #19-LOW-1 | `depositorCtx` omits sandbox `Keypair` when `freighterAddr` signs & throws explicitly if both creds absent | `services/wave11Services.test.ts` (`HB-32`) |
+| **`HB-33`** | RT #19-LOW-2 | `guardErrorResponse` returns static `fallbackMsg` on non-`HttpGuardError` regardless of `rawGuardMsg` | `services/rateLimiter.test.ts` (`HB-33`) |

@@ -194,7 +194,7 @@ export function buildConsolidatedGroupReport(
     if (!vault) continue
     loadedCount += 1
     loadedPairs.push({ entity, vault })
-    const [xP, uP] = spotPair(vault), ax = BigInt(vault.totalAllocXlmStroops || "0"), au = BigInt(vault.totalAllocUsdcStroops || "0")
+    const [xP, uP] = spotPair(vault), ax = toAmt(vault.totalAllocXlmStroops), au = toAmt(vault.totalAllocUsdcStroops)
     const xUsd = stroopsToUsdCentsCeil(ax, xP), uUsd = stroopsToUsdCentsCeil(au, uP)
     grossXUsd += xUsd
     grossUUsd += uUsd
@@ -202,7 +202,7 @@ export function buildConsolidatedGroupReport(
     grossU += au
     rows.push({
       vaultId: vault.vaultId, name: entity.name, network: entity.network,
-      xlmStroops: vault.totalAllocXlmStroops, usdcStroops: vault.totalAllocUsdcStroops,
+      xlmStroops: ax.toString(), usdcStroops: au.toString(),
       navUsdCents: xUsd + uUsd, navEurCents: toEur(xUsd + uUsd), laneCount: vault.lanes.length,
       timelockSecs: vault.config.timelockSecs, hasPqRoot: vault.config.cfoPqPkHashHex.length === 64,
     })
@@ -211,10 +211,10 @@ export function buildConsolidatedGroupReport(
   let exUsd = 0, euUsd = 0, exS = 0n, euS = 0n
   for (const el of eliminations) {
     if (el.assetCode === "USDC") {
-      euS += BigInt(el.amountStroops)
+      euS += toAmt(el.amountStroops)
       euUsd += el.usdCents
     } else {
-      exS += BigInt(el.amountStroops)
+      exS += toAmt(el.amountStroops)
       exUsd += el.usdCents
     }
   }

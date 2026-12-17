@@ -107,7 +107,7 @@ export function guardErrorResponse(
 ) {
   const isGuard = err instanceof HttpGuardError, status = isGuard ? err.status : fallbackStatus
   const rawOrScrub = (s: string) => (opts?.rawGuardMsg ? s : scrubPublicError(err, s))
-  const error = isGuard ? rawOrScrub(err.message) : rawOrScrub(fallbackMsg)
+  const error = isGuard ? rawOrScrub(err.message) : fallbackMsg
   const headers: Record<string, string> = {}
   if (opts?.noStore) headers["Cache-Control"] = "no-store"
   if (isGuard && err.retryAfterSec) headers["Retry-After"] = String(err.retryAfterSec)

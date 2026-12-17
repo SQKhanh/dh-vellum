@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { Keypair } from "@stellar/stellar-sdk";
 import { describe, expect, it, vi } from "vitest";
 import { TESTNET_PASSPHRASE } from "@/adapters/constants";
 import { bytesToHex, generateMlDsa65Bundle, sha256Bytes, signMlDsa65Digest } from "@/adapters/crypto";
@@ -11,6 +12,7 @@ import { makeMockVaultState } from "@/domain/testFixtures";
 import { canonicalJsonStringify } from "@/domain/workspaceBundle";
 import { verifyColdApprovalPacket } from "./coldApprovalRelay";
 import { signBatchAllocationCertificate } from "./receiptService";
+import { depositorCtx } from "./txBuilder";
 
 describe("Wave 11A Services & Adapters Security + Law 1/3/4 Verification", () => {
   it("HB-8: Incremental 7d event watermark cache executes 0 redundant RPCs at equal ledger & strictly 1 delta RPC on advance", async () => {
@@ -83,5 +85,19 @@ describe("Wave 11A Services & Adapters Security + Law 1/3/4 Verification", () =>
     const unsignedPayload = buildBatchAllocationCertificatePayload(receipt, signed.exportedAtIso);
     const expected = createHash("sha256").update(canonicalJsonStringify(unsignedPayload)).digest("hex");
     expect(signed.integritySha256Hex).toBe(expected);
+  });
+
+  it("HB-32 (LOW-RT19-1): depositorCtx suppresses sandbox keypair when Freighter signs and throws when missing both", () => {
+    const sb = Keypair.random();
+    const freighter = Keypair.random().publicKey();
+    const withFreighter = depositorCtx(sb.secret(), freighter);
+    expect(withFreighter.from).toBe(freighter);
+    expect(withFreighter.signers).toHaveLength(0);
+
+    const withSandboxOnly = depositorCtx(sb.secret(), null);
+    expect(withSandboxOnly.from).toBe(sb.publicKey());
+    expect(withSandboxOnly.signers).toHaveLength(1);
+
+    expect(() => depositorCtx(undefined, null)).toThrow(/Depositor secret or Freighter address is required/);
   });
 });

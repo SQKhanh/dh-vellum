@@ -18,8 +18,10 @@ const LATIN1 = new TextDecoder("latin1"), UTF8 = new TextDecoder("utf-8", { fata
 const INV_RX = /\b(?:Invoice|Bill|Inv)\s*(?:#|No\.?|Number)?\s*[:#-]?\s*([A-Z0-9][A-Z0-9-]{2,26})\b/i
 const VENDOR_RX = /^(?:From|Vendor|Billed\s*By|Issuer|Supplier)\s*[:-]\s*(.{2,64})$/im
 const ADDR_RX = /\b(G[A-Z2-7]{55})\b/
-const CRYPTO_RX = /(-?)((?:\d[\d,]*)(?:\.\d{1,7})?)\s*(USDC|XLM)\b/gi
-const USD_RX = /(?:Total(?:\s+Due)?|Amount\s*Due|Balance\s*Due)\s*:?\s*([+-]?\s*\$?\s*[+-]?)((?:\d[\d,]*)(?:\.\d{1,2})?)\b/gi
+const MINUS_RX = /[-\u2212\u2013]/
+const CRYPTO_RX = /([-\u2212\u2013]?)(?<![\d.])((?:\d[\d,]*)(?:\.\d{1,7})?)(?!\.\d)(?!\d)\s*(USDC|XLM)\b/gi
+const USD_RX =
+  /(?:Total(?:\s+Due)?|Amount\s*Due|Balance\s*Due)\s*:?\s*([+\-\u2212\u2013]?\s*\$?\s*[+\-\u2212\u2013]?)(?<![\d.])((?:\d[\d,]*)(?:\.\d{1,2})?)(?!\.\d)(?!\d)/gi
 const ISO_DATE_RX = /\b(\d{4}-\d{2}-\d{2})\b/g
 const US_DATE_RX = /(?:Due(?:\s*Date)?\s*[:-]?\s*)(\d{1,2})\/(\d{1,2})\/(20\d{2})\b/gi
 const CLEAN_NUM_RX = /^(?:\d{1,3}(?:,\d{3})*|\d+)(?:\.\d{1,7})?$/
@@ -35,7 +37,7 @@ export function isValidUtcIsoDate(iso: string): boolean {
   return d <= MONTH_DAYS[m - 1] + (leap ? 1 : 0)
 }
 function parsePosNum(sign: string, rawNum: string, maxDecimals: number): string | null {
-  if (sign === "-" || !CLEAN_NUM_RX.test(rawNum)) return null
+  if (MINUS_RX.test(sign) || !CLEAN_NUM_RX.test(rawNum)) return null
   const clean = rawNum.includes(",") ? rawNum.replace(/,/g, "") : rawNum, dot = clean.indexOf(".")
   if (dot >= 0 && clean.length - dot - 1 > maxDecimals) return null
   const num = Number(clean)
@@ -56,9 +58,10 @@ export function extractInvoiceFieldsFromText(rawText: string): ParsedInvoiceFiel
   if (addr?.[1]) setSig("vendorAddress", addr[1])
   CRYPTO_RX.lastIndex = 0
   for (let m: RegExpExecArray | null; (m = CRYPTO_RX.exec(text)) !== null; ) {
-    let k = m.index - 1, hasDollar = false
-    for (; k >= 0 && (text[k] === "$" || text[k] === " " || text[k] === "\t"); k--) if (text[k] === "$") hasDollar = true
-    const blocked = k >= 0 && text[k] === "-" && (hasDollar || k === 0 || !/[A-Za-z]/.test(text[k - 1]))
+    let k = m.index + m[1].length - 1, sawSep = false
+    for (; k >= 0 && (text[k] === "$" || text[k] === " " || text[k] === "\t" || text[k] === "\u00a0"); k--) sawSep = true
+    const ch = k >= 0 ? text[k] : ""
+    const blocked = ch === "\u2212" || ch === "\u2013" || (ch === "-" && (sawSep || k === 0 || !/[A-Za-z]/.test(text[k - 1])))
     const parsed = blocked ? null : parsePosNum(m[1], m[2], 7)
     if (parsed) {
       out.assetCode = m[3].toUpperCase() === "USDC" ? "USDC" : "XLM"
@@ -69,7 +72,7 @@ export function extractInvoiceFieldsFromText(rawText: string): ParsedInvoiceFiel
   if (!out.amountStr) {
     USD_RX.lastIndex = 0
     for (let m: RegExpExecArray | null; (m = USD_RX.exec(text)) !== null; ) {
-      const parsed = parsePosNum(m[1].includes("-") ? "-" : "", m[2], 2)
+      const parsed = parsePosNum(MINUS_RX.test(m[1]) ? "-" : "", m[2], 2)
       if (parsed) {
         out.assetCode = "USDC";
         setSig("amountStr", parsed);

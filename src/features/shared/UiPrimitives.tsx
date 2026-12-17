@@ -21,17 +21,31 @@ export const CLS = {
   btnS: "btn-secondary btn-c", btnP: "btn-primary btn-c", input: "field-input inp-b w-full",
 } as const
 
+export async function runWithBusyLock<T>(
+  busyRef: { current: boolean }, setBusy: (key: string | null) => void,
+  key: string, fn: () => Promise<T>, onError: (err: unknown) => void,
+): Promise<T | undefined> {
+  if (busyRef.current) return undefined
+  busyRef.current = true
+  setBusy(key)
+  try { return await fn() } catch (e) {
+    onError(e)
+    return undefined
+  } finally {
+    busyRef.current = false
+    setBusy(null)
+  }
+}
+
 export function useBusyOp(onError: (msg: string) => void) {
   const [busy, setBusy] = useState<string | null>(null)
-  const errRef = useRef(onError)
+  const busyRef = useRef(false), errRef = useRef(onError)
   errRef.current = onError
-  const run = useCallback(async <T,>(key: string, fn: () => Promise<T>): Promise<T | undefined> => {
-    setBusy(key)
-    try { return await fn() } catch (e) {
-      errRef.current(errMsg(e, String(e)))
-      return undefined
-    } finally { setBusy(null) }
-  }, [])
+  const run = useCallback(
+    <T,>(key: string, fn: () => Promise<T>) =>
+      runWithBusyLock(busyRef, setBusy, key, fn, (e) => errRef.current(errMsg(e, String(e)))),
+    [],
+  )
   return { busy, setBusy, run }
 }
 export function useSyncEvents(events: readonly string[], sync: () => void, depKey = "") {

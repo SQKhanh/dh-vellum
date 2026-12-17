@@ -27,15 +27,16 @@ function ClaimPortalInner() {
   const { busy, run } = useBusyOp((text) => setMsg({ text, tone: "error" }))
 
   useEffect(() => setOrigin(window.location.origin), [])
+  const fetchClaimState = useCallback(async (addr: string) => {
+    const [r, c] = await Promise.all([scanRecipientReadiness(addr, net), loadClaimableBalances(addr, net)])
+    setReadiness(r)
+    setClaimables(c)
+  }, [net])
   const scan = useCallback(async (addr = targetAddr) => {
     const clean = addr.trim()
     if (!/^G[A-Z2-7]{55}$/.test(clean)) return setMsg({ text: "Enter a valid 56-character Stellar G... address.", tone: "error" })
-    await run("scan", async () => {
-      const [r, c] = await Promise.all([scanRecipientReadiness(clean, net), loadClaimableBalances(clean, net)])
-      setReadiness(r)
-      setClaimables(c)
-    })
-  }, [targetAddr, net, run])
+    await run("scan", () => fetchClaimState(clean))
+  }, [targetAddr, fetchClaimState, run])
   const scanRef = useRef(scan)
   scanRef.current = scan
   useEffect(() => { if (/^G[A-Z2-7]{55}$/.test(initialAddr)) void scanRef.current(initialAddr) }, [initialAddr, net])
@@ -46,14 +47,14 @@ function ClaimPortalInner() {
       if (!addr) return setMsg({ text: miss, tone: "error" })
       setFreighterAddr(addr)
       const res = await fn(addr)
-      await scan(addr)
+      await fetchClaimState(addr)
       setMsg({ text: okText, tone: "ok", txHash: res.hash })
     })
   const handleConnect = () => void run("wallet", async () => {
     const a = await connectFreighterWallet()
     setFreighterAddr(a)
     setTargetAddr(a)
-    await scan(a)
+    await fetchClaimState(a)
     setMsg({ text: `Connected Freighter ${shortenAddr(a, 5, 5)}`, tone: "ok" })
   })
   const validAddr = /^G[A-Z2-7]{55}$/.test(targetAddr)
