@@ -38,7 +38,7 @@ npm install; npm run dev
 ```
 
 - Opens **`http://localhost:3003`** with live Showcase balances (Dual-Oracle Reflector + RedStone XLM/USDC feeds), `3-hop` batched ledger reads (`2.5s` SWR cache), and Guided Walkthrough.
-- Clicking **`Launch Isolated Sandbox Vault`** executes a **2-block** Testnet deployment via Classic Multi-Op + `VaultFactory::create_and_fund_vault` (`15.17s` DEV / `21.63s` PROD in `7.0.4`).
+- Clicking **`Launch Isolated Sandbox Vault`** executes a **2-block** Testnet deployment via Classic Multi-Op + `VaultFactory::create_and_fund_vault` (`12.04s` PROD in `7.0.5` / `15.17s` DEV in `7.0.4`).
 
 ---
 

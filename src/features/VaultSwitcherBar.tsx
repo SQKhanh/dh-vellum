@@ -77,7 +77,7 @@ export function VaultSwitcherBar({
           <Btn onClick={() => setShowConnect((v) => !v)}>+ Track C... Contract</Btn>
           {onDeploySubsidiary && (
             <Btn icon={Plus} disabled={network === "mainnet" || deployingSubsidiary} onClick={onDeploySubsidiary}>
-              {deployingSubsidiary ? "Deploying Sub..." : "+ Subsidiary Sandbox"}
+              {deployingSubsidiary ? "Deploying Sub..." : "Subsidiary Sandbox"}
             </Btn>
           )}
           <Btn variant="primary" icon={Plus} disabled={network === "mainnet"} onClick={onOpenWizard}>New Org Vault</Btn>
