@@ -75,7 +75,7 @@ export function useConsoleShortcuts(handlers: {
 }
 
 export function CommandHeader(p: {
-  vault: VaultState,
+  vault: VaultState | null,
   network?: NetworkId,
   showcaseId: string,
   sandboxId: string | null,
@@ -110,15 +110,21 @@ export function CommandHeader(p: {
           <div className="min-w-0">
             <div className={CLS.wrapGap}>
               <h1 className="text-2xl font-bold tracking-tight">Vellum Treasury OS</h1>
-              <span className="pill">Protocol {p.vault.ledger.protocolVersion} · {isMainnet ? "Mainnet Inspect" : "Testnet"}</span>
+              <span className="pill">
+                {p.vault ? `Protocol ${p.vault.ledger.protocolVersion}` : "No Vault"} · {isMainnet ? "Mainnet Inspect" : "Testnet"}
+              </span>
               <span className="pill">{p.isSandboxMode ? "Isolated Sandbox" : "Showcase Vault"}</span>
             </div>
-            <p className="text-xs code-addr ink-sec">Vault: {shortenAddr(p.vault.vaultId, 8, 8)} · Ledger #{p.vault.ledger.sequence.toLocaleString()}</p>
+            <p className="text-xs code-addr ink-sec">
+              {p.vault
+                ? `Vault: ${shortenAddr(p.vault.vaultId, 8, 8)} · Ledger #${p.vault.ledger.sequence.toLocaleString()}`
+                : "Mainnet Inspect — Attach a C... Soroban vault below"}
+            </p>
           </div>
         </div>
         <div className={CLS.wrapGap}>
           <Btn
-            icon={Search} onClick={p.onOpenCommandPalette} className="font-semibold"
+            icon={Search} onClick={p.onOpenCommandPalette} disabled={!p.vault} className="font-semibold"
             style={{ borderColor: "var(--border-strong)" }} aria-label="Open Command Palette"
           >⌘K</Btn>
           {p.onToggleLivePulse && (
@@ -143,7 +149,7 @@ export function CommandHeader(p: {
               {p.isSandboxMode ? "View Showcase Vault" : "Switch to Sandbox"}
             </Btn>
           )}
-          <Btn square onClick={p.onRefresh} disabled={p.refreshing} aria-label="Refresh vault state">
+          <Btn square onClick={p.onRefresh} disabled={p.refreshing || !p.vault} aria-label="Refresh vault state">
             <RefreshCw className={`h-4 w-4 ${p.refreshing ? "animate-spin" : ""}`} />
           </Btn>
           <Btn square onClick={toggleTheme} aria-label="Toggle Light or Dark theme">

@@ -44,7 +44,7 @@ export function ConfidentialAuditCard({ vault, onToast }: {
   const handleOpen = async () => {
     setStatusNote(null)
     try {
-      const out = await openConfidentialAuditPack(sealedJson, viewKey, vault.vaultId)
+      const out = await openConfidentialAuditPack(sealedJson, viewKey, vault.vaultId, network)
       setDecrypted(out)
       onToast(`Decrypted ${out.scopeLabel} in RAM (${out.rows.length} row(s))`, "ok")
     } catch (e) {

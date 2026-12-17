@@ -68,8 +68,12 @@ describe("Wave 13 — Formal Security & Performance Invariants (IMP-29 .. IMP-31
         expect(json).not.toContain("sacUsdcStroops");
         expect(json).not.toContain("surplusUsdCents");
         expect(json).not.toContain(v.lanes[0].muxedAddress);
-        const ok = await verifySelectiveSolvencyProof(json, { vaultId: v.vaultId, ledgerSequence: v.ledger.sequence, liveWasmSha256Hex: v.wasmHashHex });
+        const ok = await verifySelectiveSolvencyProof(json, {
+          vaultId: v.vaultId, network: "testnet", verifiedNavUsdCents: navCents,
+          ledgerSequence: v.ledger.sequence, liveWasmSha256Hex: v.wasmHashHex ?? null,
+        });
         expect(ok.valid).toBe(true);
+        expect(ok.status).toBe("ATTESTED_VERIFIED");
         const tampered = json.replace(`"thresholdUsdCents":${thrCents}`, `"thresholdUsdCents":${thrCents + 1}`);
         const bad = await verifySelectiveSolvencyProof(tampered);
         expect(bad.valid).toBe(false);

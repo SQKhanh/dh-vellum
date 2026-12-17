@@ -1,6 +1,7 @@
 import type { ApBillItem, RecurringTemplate } from "./apPayroll"
 import { computeTrueLiquidityBreakdown } from "./cashflowForecast"
 import { spotOracleMicro, stroopsToUsdCentsCeil, tokensToStroops } from "./policyMath"
+import { SAFE_RX } from "./storageAdapter"
 import type { FxAssetCode, VaultState } from "./types"
 
 export type LiabilityCurrency = "USDC" | "XLM" | "EUR"
@@ -36,6 +37,14 @@ interface CurrencyBucket {
 }
 
 const DEFAULT_EUR_USD = 1.065
+const MAX_I128 = (1n << 127n) - 1n
+const safeAmt = (raw: string | null | undefined): bigint => {
+  if (!raw || raw.length > 40 || !SAFE_RX.unsignedInt.test(raw)) return 0n
+  const v = BigInt(raw)
+  return v <= MAX_I128 ? v : 0n
+}
+const resolveLiabilityCurrency = (cur: string | undefined, fallbackAsset: string): LiabilityCurrency =>
+  cur === "EUR" ? "EUR" : cur === "XLM" || (!cur && fallbackAsset === "XLM") ? "XLM" : "USDC"
 
 export function computeFxLiabilityHedge(params: {
   vault: VaultState
@@ -47,8 +56,8 @@ export function computeFxLiabilityHedge(params: {
   const eurUsd = params.eurUsdRate && Number.isFinite(params.eurUsdRate) && params.eurUsdRate > 0.5 ? params.eurUsdRate : DEFAULT_EUR_USD
   const xMicro = spotOracleMicro(vault.xlmOracle), uMicro = spotOracleMicro(vault.usdcOracle)
   const freeBreakdown = computeTrueLiquidityBreakdown(vault)
-  const laneXlm = vault.lanes.reduce((s, l) => s + BigInt(l.xlmBalanceStroops || "0"), 0n)
-  const laneUsdc = vault.lanes.reduce((s, l) => s + BigInt(l.usdcBalanceStroops || "0"), 0n)
+  const laneXlm = vault.lanes.reduce((s, l) => s + safeAmt(l.xlmBalanceStroops), 0n)
+  const laneUsdc = vault.lanes.reduce((s, l) => s + safeAmt(l.usdcBalanceStroops), 0n)
   const freeRatioDen = Math.max(1, freeBreakdown.totalSpotUsdCents)
   const freeRatio = freeBreakdown.freeAvailableUsdCents / freeRatioDen
   const xlmAvailUsd = Math.round(stroopsToUsdCentsCeil(laneXlm, xMicro) * freeRatio)
@@ -62,7 +71,7 @@ export function computeFxLiabilityHedge(params: {
   const usdFor = (code: LiabilityCurrency, amtStr: string): number => {
     if (code === "EUR") {
       const n = Number(amtStr)
-      return Number.isFinite(n) && n > 0 ? Math.round(n * eurUsd * 100) : 0
+      return Number.isFinite(n) && n > 0 && n <= 1e11 ? Math.round(n * eurUsd * 100) : 0
     }
     const str = tokensToStroops(amtStr)
     return stroopsToUsdCentsCeil(str, code === "USDC" ? uMicro : xMicro)
@@ -70,13 +79,13 @@ export function computeFxLiabilityHedge(params: {
 
   for (const b of apBills) {
     if (b.status === "Settled") continue
-    const cur: LiabilityCurrency = b.assetCode === "XLM" ? "XLM" : "USDC"
+    const cur = resolveLiabilityCurrency(b.settlementCurrency, b.assetCode)
     buckets[cur].ap += usdFor(cur, b.amountStr)
   }
   for (const t of templates) {
     const runs30d = t.frequency === "Biweekly" ? 2 : 1
     for (const row of t.rows) {
-      const cur: LiabilityCurrency = row.assetCode === "XLM" ? "XLM" : "USDC"
+      const cur = resolveLiabilityCurrency(row.settlementCurrency, row.assetCode)
       buckets[cur].rec += usdFor(cur, row.amountStr) * runs30d
     }
   }

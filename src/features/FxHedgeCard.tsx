@@ -14,7 +14,7 @@ export function FxHedgeCard({ vault, apBills, templates, onPrefillFxHedge }: {
   vault: VaultState
   apBills: ApBillItem[]
   templates: RecurringTemplate[]
-  onPrefillFxHedge?: (assetCode: FxAssetCode, amountStr: string) => void
+  onPrefillFxHedge?: (assetCode: FxAssetCode, amountStr: string, toAssetCode?: FxAssetCode) => void
 }) {
   const [eurUsd, setEurUsd] = useState<number | null>(null)
   useEffect(() => {
@@ -76,7 +76,7 @@ export function FxHedgeCard({ vault, apBills, templates, onPrefillFxHedge }: {
               {onPrefillFxHedge && (
                 <Btn
                   variant="primary" icon={ArrowRightLeft} className="shrink-0"
-                  onClick={() => onPrefillFxHedge(h.toAsset === "EURC" ? "EURC" : h.fromAsset, h.suggestedAmountStr)}
+                  onClick={() => onPrefillFxHedge(h.fromAsset, h.suggestedAmountStr, h.toAsset)}
                 >Prefill SDEX Hedge</Btn>
               )}
             </div>

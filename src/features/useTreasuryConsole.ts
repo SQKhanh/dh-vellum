@@ -28,6 +28,7 @@ export interface PrefillPayTarget {
 export interface PrefillFxTarget {
   key: number
   assetCode: FxAssetCode
+  toAssetCode?: FxAssetCode
   amountStr: string
 }
 export interface PrefillBatchTarget {
@@ -43,6 +44,10 @@ export function useTreasuryConsole(
   const { toggleTheme } = useTheme()
   const [vaultId, setVaultId] = useState(deployment.showcaseVaultId)
   const [network, setNetwork] = useState<NetworkId>("testnet")
+  const refreshReqIdRef = useRef(0)
+  const lastVaultByNetRef = useRef<Partial<Record<NetworkId, string>>>({
+    testnet: deployment.showcaseVaultId,
+  })
   const [entities, setEntities] = useState<SavedVaultEntity[]>([])
   const [sandboxId, setSandboxId] = useState<string | null>(null)
   const [vault, setVault] = useState<VaultState | null>(initialShowcaseVault)
@@ -69,12 +74,13 @@ export function useTreasuryConsole(
   } | null>(null)
 
   const setFlag = <K extends keyof typeof flags>(k: K, v: (typeof flags)[K]) => setFlags((f) => ({ ...f, [k]: v }))
-  const clearPrefills = () => {
+  const clearPrefills = useCallback(() => {
     setPrefillPay(null)
+    setPrefillFx(null)
     setPrefillBatch(null)
     setExternalMacro(null)
     setStagedRebalance(null)
-  }
+  }, [])
   const notify = useCallback((msg: string, tone: "ok" | "error") => {
     setToast({ msg, tone })
     setTimeout(() => setToast((cur) => (cur?.msg === msg ? null : cur)), 6500)
@@ -84,38 +90,60 @@ export function useTreasuryConsole(
     const reg = defaultVaultRegistry()
     const savedNet = reg.getNetwork()
     const savedId = reg.getActiveVaultId(deployment.showcaseVaultId)
-    setEntities(reg.listVaults())
+    const savedEntities = reg.listVaults()
+    setEntities(savedEntities)
     setNetwork(savedNet)
+    if (savedNet === "mainnet" && savedId === deployment.showcaseVaultId) {
+      const mainEnt = savedEntities.find((e) => e.network === "mainnet")
+      const nextId = mainEnt?.vaultId ?? ""
+      if (nextId) {
+        reg.setActiveVaultId(nextId)
+        lastVaultByNetRef.current.mainnet = nextId
+      }
+      setVaultId(nextId)
+      setVault(nextId ? readPublicVaultSnapshot(nextId, "mainnet")?.state ?? null : null)
+      return
+    }
+    lastVaultByNetRef.current[savedNet] = savedId
     setVaultId(savedId)
     if (savedNet === "testnet" && savedId === deployment.showcaseVaultId && initialShowcaseVault) {
       writePublicVaultSnapshot(initialShowcaseVault, "testnet")
     } else {
       const snap = readPublicVaultSnapshot(savedId, savedNet)
-      if (snap) setVault(snap.state)
+      setVault(snap?.state ?? null)
     }
   }, [initialShowcaseVault, ssrFetchedAtMs])
 
   const refresh = useCallback(async (id = vaultId, net: NetworkId = network, force = true) => {
-    if (net === "mainnet" && id === deployment.showcaseVaultId) {
-      setSigners(null)
+    const reqId = ++refreshReqIdRef.current
+    if (net === "mainnet" && (!id || id === deployment.showcaseVaultId)) {
+      if (refreshReqIdRef.current === reqId) {
+        setVault(null)
+        setSigners(null)
+        setFlag("refreshing", false)
+      }
       return notify("Mainnet Inspect ready — attach a Mainnet C... Soroban vault via + Track C... Contract.", "ok")
     }
     if (!force) {
       const cachedSnap = readPublicVaultSnapshot(id, net)
-      if (cachedSnap) setVault(cachedSnap.state)
+      if (cachedSnap && refreshReqIdRef.current === reqId) setVault(cachedSnap.state)
     }
     setFlag("refreshing", true)
     try {
       const next = await loadFreshVaultAction(id, net, force)
+      if (refreshReqIdRef.current !== reqId) return
       setVault(next)
       writePublicVaultSnapshot(next, net)
       setVaultCacheByKey((m) => ({ ...m, [`${net}:${id}`]: next }))
-      setSigners(net === "mainnet" || next.isShowcase ? null : await readCachedSandboxSigners(id))
+      const nextSigners = net === "mainnet" || next.isShowcase ? null : await readCachedSandboxSigners(id)
+      if (refreshReqIdRef.current !== reqId) return
+      setSigners(nextSigners)
     } catch (e) {
+      if (refreshReqIdRef.current !== reqId) return
       const m = errMsg(e, "Failed to load vault state")
       notify(net === "mainnet" ? `Mainnet inspect skipped: ${m} — attach a valid Mainnet C... contract via + Track C... Contract.` : m, "error")
     } finally {
-      setFlag("refreshing", false)
+      if (refreshReqIdRef.current === reqId) setFlag("refreshing", false)
     }
   }, [vaultId, network, notify])
 
@@ -148,6 +176,7 @@ export function useTreasuryConsole(
       }))
       reg.setNetwork("testnet")
       reg.setActiveVaultId(res.vaultId)
+      lastVaultByNetRef.current.testnet = res.vaultId
       setNetwork("testnet")
       setSandboxId(res.vaultId)
       setVaultId(res.vaultId)
@@ -181,6 +210,36 @@ export function useTreasuryConsole(
     }
   }
 
+  const selectVaultEntity = useCallback((id: string, nextNet: NetworkId = network) => {
+    refreshReqIdRef.current += 1
+    setFlag("refreshing", false)
+    clearPrefills()
+    setToast(null)
+    setSigners(null)
+    const reg = defaultVaultRegistry()
+    reg.setNetwork(nextNet)
+    if (id) {
+      reg.setActiveVaultId(id)
+      lastVaultByNetRef.current[nextNet] = id
+    }
+    setNetwork(nextNet)
+    setVaultId(id)
+    const ssrMatch = nextNet === "testnet" && id === initialShowcaseVault?.vaultId ? initialShowcaseVault : null
+    const cached = id ? (vaultCacheByKey[`${nextNet}:${id}`] ?? readPublicVaultSnapshot(id, nextNet)?.state ?? ssrMatch) : null
+    setVault(nextNet === "mainnet" && id === deployment.showcaseVaultId ? null : cached)
+  }, [network, clearPrefills, vaultCacheByKey, initialShowcaseVault])
+
+  const switchNetwork = useCallback((nextNet: NetworkId) => {
+    const remembered = lastVaultByNetRef.current[nextNet]
+    const isRememberedValid = Boolean(
+      remembered &&
+        ((remembered === deployment.showcaseVaultId && nextNet === "testnet") ||
+          entities.some((e) => e.network === nextNet && e.vaultId === remembered)),
+    )
+    const fallbackId = entities.find((e) => e.network === nextNet)?.vaultId ?? (nextNet === "testnet" ? deployment.showcaseVaultId : "")
+    selectVaultEntity(isRememberedValid && remembered ? remembered : fallbackId, nextNet)
+  }, [entities, selectVaultEntity])
+
   const handleCommandExec = (exec: CommandExecution) => {
     if (exec.tab) setActiveTab(exec.tab)
     if (exec.type === "prefill_pay" && exec.assetCode && exec.amountStr) {
@@ -200,13 +259,7 @@ export function useTreasuryConsole(
     } else if (exec.type === "open_board_report") {
       setOpenBoardKey((k) => k + 1)
     } else if (exec.type === "switch_vault" && exec.targetVaultId) {
-      const reg = defaultVaultRegistry()
-      if (exec.targetNetwork) {
-        reg.setNetwork(exec.targetNetwork)
-        setNetwork(exec.targetNetwork)
-      }
-      reg.setActiveVaultId(exec.targetVaultId)
-      setVaultId(exec.targetVaultId)
+      selectVaultEntity(exec.targetVaultId, exec.targetNetwork ?? network)
     } else if (vault) {
       void buildConsoleCsvExport(exec.type, vault).then((out) => {
         if (out) downloadTextFile(out[0], out[1])
@@ -219,5 +272,6 @@ export function useTreasuryConsole(
     activeTab, setActiveTab, activeRole, setActiveRole, freighterAddr, setFreighterAddr, flags, setFlag, externalMacro, setExternalMacro,
     stagedRebalance, setStagedRebalance, prefillPay, setPrefillPay, setPrefillFx, prefillFx, prefillBatch, setPrefillBatch, openBoardKey,
     toast, setToast, notify, refresh, deployAndActivate, deploySubsidiary, handleCommandExec,
+    selectVaultEntity, switchNetwork, clearPrefills,
   }
 }

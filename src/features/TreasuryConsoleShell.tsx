@@ -43,11 +43,12 @@ export function TreasuryConsoleShell({ initialShowcaseVault = null, ssrFetchedAt
   const readOnlyInspect = c.network === "mainnet"
   const reg = defaultVaultRegistry()
   const safeDeploySub = () => { if (!deploySubLockRef.current) void c.deploySubsidiary() }
-  const base = {
-    vault: c.vault!, signers: readOnlyInspect ? null : c.signers, activeRole: c.activeRole,
+  const v = c.vault
+  const base = v ? {
+    vault: v, signers: readOnlyInspect ? null : c.signers, activeRole: c.activeRole,
     freighterAddr: readOnlyInspect ? null : c.freighterAddr, readOnlyInspect,
-    onRefresh: () => c.refresh(c.vault!.vaultId, c.network, true), onToast: c.notify,
-  }
+    onRefresh: () => c.refresh(v.vaultId, c.network, true), onToast: c.notify,
+  } : null
   const onConnect = () => void connectFreighterAction()
     .then((a) => {
       c.setFreighterAddr(a)
@@ -57,7 +58,7 @@ export function TreasuryConsoleShell({ initialShowcaseVault = null, ssrFetchedAt
 
   return (
     <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 space-y-4">
-      {c.flags.showBanner && (!c.vault || c.vault.isShowcase) && (
+      {c.flags.showBanner && (!v || v.isShowcase) && c.network !== "mainnet" && (
         <div className="surface-panel p-4 flex items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <Info className="i4 ink-accent" />
@@ -74,132 +75,130 @@ export function TreasuryConsoleShell({ initialShowcaseVault = null, ssrFetchedAt
           {c.toast.tone === "ok" ? <CheckCircle2 className="i4" /> : <AlertCircle className="i4" />}<span>{c.toast.msg}</span>
         </div>
       )}
-      {!c.vault ? (
-        <div className="surface-panel p-10 min-h-[112px] text-center text-sm ink-sec">Synchronizing live Stellar ledger state...</div>
-      ) : (
-        <NetworkProvider network={c.network}>
-          <CommandHeader
-            vault={c.vault} network={c.network} showcaseId={deployment.showcaseVaultId} sandboxId={c.sandboxId}
-            isSandboxMode={!c.vault.isShowcase} activeTab={c.activeTab} activeRole={c.activeRole} freighterAddr={c.freighterAddr}
-            deploying={c.flags.deploying} refreshing={c.flags.refreshing} tourOpen={c.flags.tourOpen} livePulse={c.flags.livePulse}
-            onSelectTab={c.setActiveTab} onSelectRole={c.setActiveRole} onConnectFreighter={onConnect}
-            onSwitchVault={(id) => {
-              reg.setActiveVaultId(id)
-              c.setVaultId(id)
-            }}
-            onDeploySandbox={() => void c.deployAndActivate()}
-            onRefresh={() => void c.refresh(c.vault!.vaultId, c.network, true)}
-            onToggleTour={() => c.setFlag("tourOpen", !c.flags.tourOpen)}
-            onToggleLivePulse={() => c.setFlag("livePulse", !c.flags.livePulse)}
-            onOpenCommandPalette={() => c.setFlag("paletteOpen", true)}
-          />
-          <VaultSwitcherBar
-            entities={c.entities} activeVaultId={c.vaultId} network={c.network}
-            vaultCacheByKey={c.vaultCacheByKey} deployingSubsidiary={c.flags.deployingSub}
-            onSelectVault={(ent) => {
-              reg.setNetwork(ent.network)
-              reg.setActiveVaultId(ent.vaultId)
-              c.setPrefillPay(null)
-              c.setPrefillBatch(null)
-              c.setExternalMacro(null)
-              c.setStagedRebalance(null)
-              c.setNetwork(ent.network)
-              c.setVaultId(ent.vaultId)
-            }}
-            onChangeNetwork={(net) => {
-              reg.setNetwork(net)
-              c.setToast(null)
-              c.setNetwork(net)
-            }}
-            onAddCustomVault={(id, name) => {
-              const e = { vaultId: id, name, network: c.network, preset: "enterprise" as const, pinned: false, addedAtIso: new Date().toISOString() }
-              c.setEntities(reg.saveVault(e))
-              reg.setActiveVaultId(id)
-              c.setVaultId(id)
-            }}
-            onRemoveVault={(id) => {
-              c.setEntities(reg.deleteVault(id))
-              if (c.vaultId === id) c.setVaultId(deployment.showcaseVaultId)
-            }}
-            onOpenWizard={() => c.setFlag("wizardOpen", true)} onDeploySubsidiary={safeDeploySub}
-          />
-          {c.flags.tourOpen && (
-            <DynamicWalkthrough
-              vaultId={c.vault.vaultId} network={c.network} sampleDisbId={c.vault.disbursements[0]?.id ?? 0}
-              isSandboxMode={!c.vault.isShowcase} readOnlyInspect={readOnlyInspect}
-              onDeploySandbox={() => void c.deployAndActivate()} onOpenTab={c.setActiveTab} onClose={() => c.setFlag("tourOpen", false)}
-            />
-          )}
-          {c.activeTab === "overview" && (
-            <PanelErrorBoundary panelName="Overview">
-              <OverviewPanel
-                vault={c.vault} activeRole={c.activeRole} externalMacro={c.externalMacro} onOpenTab={c.setActiveTab}
-                onStageRebalance={(s) => {
-                  c.setStagedRebalance(s)
-                  c.setActiveTab("subaccounts")
-                }}
+      <NetworkProvider network={c.network}>
+        <CommandHeader
+          vault={v} network={c.network} showcaseId={deployment.showcaseVaultId} sandboxId={c.sandboxId}
+          isSandboxMode={Boolean(v && !v.isShowcase)} activeTab={c.activeTab} activeRole={c.activeRole} freighterAddr={c.freighterAddr}
+          deploying={c.flags.deploying} refreshing={c.flags.refreshing} tourOpen={c.flags.tourOpen} livePulse={c.flags.livePulse}
+          onSelectTab={c.setActiveTab} onSelectRole={c.setActiveRole} onConnectFreighter={onConnect}
+          onSwitchVault={(id) => c.selectVaultEntity(id, c.network)}
+          onDeploySandbox={() => void c.deployAndActivate()}
+          onRefresh={() => { if (v) void c.refresh(v.vaultId, c.network, true) }}
+          onToggleTour={() => c.setFlag("tourOpen", !c.flags.tourOpen)}
+          onToggleLivePulse={() => c.setFlag("livePulse", !c.flags.livePulse)}
+          onOpenCommandPalette={() => c.setFlag("paletteOpen", true)}
+        />
+        <VaultSwitcherBar
+          entities={c.entities} activeVaultId={c.vaultId} network={c.network}
+          vaultCacheByKey={c.vaultCacheByKey} deployingSubsidiary={c.flags.deployingSub}
+          onSelectVault={(ent) => c.selectVaultEntity(ent.vaultId, ent.network)}
+          onChangeNetwork={(net) => c.switchNetwork(net)}
+          onAddCustomVault={(id, name) => {
+            const e = { vaultId: id, name, network: c.network, preset: "enterprise" as const, pinned: false, addedAtIso: new Date().toISOString() }
+            c.setEntities(reg.saveVault(e))
+            c.selectVaultEntity(id, c.network)
+          }}
+          onRemoveVault={(id) => {
+            c.setEntities(reg.deleteVault(id))
+            if (c.vaultId === id) c.selectVaultEntity(c.network === "testnet" ? deployment.showcaseVaultId : "", c.network)
+          }}
+          onOpenWizard={() => c.setFlag("wizardOpen", true)} onDeploySubsidiary={safeDeploySub}
+        />
+        {!v || !base ? (
+          c.network === "mainnet" ? (
+            <section className="surface-panel p-8 text-center space-y-2">
+              <h2 className="text-sm font-semibold">Mainnet Read-Only Inspect Mode</h2>
+              <p className="text-xs ink-sec max-w-xl mx-auto">
+                Testnet Showcase state is cleared so networks never mix. Click{" "}
+                <strong>+ Track C... Contract</strong> above to inspect any live Mainnet Soroban vault, or switch back to{" "}
+                <strong>Testnet Live</strong>.
+              </p>
+            </section>
+          ) : (
+            <div className="surface-panel p-10 min-h-[112px] text-center text-sm ink-sec">Synchronizing live Stellar ledger state...</div>
+          )
+        ) : (
+          <>
+            {c.flags.tourOpen && (
+              <DynamicWalkthrough
+                vaultId={v.vaultId} network={c.network} sampleDisbId={v.disbursements[0]?.id ?? 0}
+                isSandboxMode={!v.isShowcase} readOnlyInspect={readOnlyInspect}
+                onDeploySandbox={() => void c.deployAndActivate()} onOpenTab={c.setActiveTab} onClose={() => c.setFlag("tourOpen", false)}
               />
-            </PanelErrorBoundary>
-          )}
-          {c.activeTab === "transfers" && (
-            <PanelErrorBoundary panelName="Transfers">
-              <DynamicTransfersPanel key={c.vault.vaultId} {...base} prefill={c.prefillPay} prefillFx={c.prefillFx} prefillBatch={c.prefillBatch} />
-            </PanelErrorBoundary>
-          )}
-          {c.activeTab === "subaccounts" && (
-            <PanelErrorBoundary panelName="Sub-Accounts">
-              <DynamicSubAccountsPanel key={c.vault.vaultId} {...base} stagedRebalance={c.stagedRebalance} />
-            </PanelErrorBoundary>
-          )}
-          {c.activeTab === "close" && (
-            <PanelErrorBoundary panelName="Close & Billing">
-              <DynamicBillingClosePanel
-                key={c.vault.vaultId} vault={c.vault} openBoardKey={c.openBoardKey} deployingSubsidiary={c.flags.deployingSub}
-                onDeploySubsidiary={safeDeploySub}
-                allEntities={c.entities.map((e) => ({
-                  entity: e, vault: c.vaultCacheByKey[`${e.network}:${e.vaultId}`] ?? (e.network === c.network && e.vaultId === c.vaultId ? c.vault : null),
-                }))}
-                onStageBatch={(rows) => {
-                  c.setPrefillBatch({ key: Date.now(), rows })
-                  c.setActiveTab("transfers")
-                }}
-                onStageSingle={(assetCode, amountStr) => {
-                  c.setPrefillPay({ key: Date.now(), assetCode, amountStr })
-                  c.setActiveTab("transfers")
-                }}
-                onPrefillFxHedge={(assetCode, amountStr) => {
-                  c.setPrefillFx({ key: Date.now(), assetCode, amountStr })
-                  c.setActiveTab("transfers")
-                }}
-                onToast={c.notify}
+            )}
+            {c.activeTab === "overview" && (
+              <PanelErrorBoundary panelName="Overview">
+                <OverviewPanel
+                  vault={v} activeRole={c.activeRole} externalMacro={c.externalMacro} onOpenTab={c.setActiveTab}
+                  onStageRebalance={(s) => {
+                    c.setStagedRebalance(s)
+                    c.setActiveTab("subaccounts")
+                  }}
+                />
+              </PanelErrorBoundary>
+            )}
+            {c.activeTab === "transfers" && (
+              <PanelErrorBoundary panelName="Transfers">
+                <DynamicTransfersPanel
+                  key={`${c.network}:${v.vaultId}`} {...base} prefill={c.prefillPay} prefillFx={c.prefillFx} prefillBatch={c.prefillBatch}
+                />
+              </PanelErrorBoundary>
+            )}
+            {c.activeTab === "subaccounts" && (
+              <PanelErrorBoundary panelName="Sub-Accounts">
+                <DynamicSubAccountsPanel key={`${c.network}:${v.vaultId}`} {...base} stagedRebalance={c.stagedRebalance} />
+              </PanelErrorBoundary>
+            )}
+            {c.activeTab === "close" && (
+              <PanelErrorBoundary panelName="Close & Billing">
+                <DynamicBillingClosePanel
+                  key={`${c.network}:${v.vaultId}`} vault={v} openBoardKey={c.openBoardKey} deployingSubsidiary={c.flags.deployingSub}
+                  onDeploySubsidiary={safeDeploySub}
+                  allEntities={c.entities.map((e) => ({
+                    entity: e, vault: c.vaultCacheByKey[`${e.network}:${e.vaultId}`] ?? (e.network === c.network && e.vaultId === c.vaultId ? v : null),
+                  }))}
+                  onStageBatch={(rows) => {
+                    c.setPrefillBatch({ key: Date.now(), rows })
+                    c.setActiveTab("transfers")
+                  }}
+                  onStageSingle={(assetCode, amountStr) => {
+                    c.setPrefillPay({ key: Date.now(), assetCode, amountStr })
+                    c.setActiveTab("transfers")
+                  }}
+                  onPrefillFxHedge={(assetCode, amountStr, toAssetCode) => {
+                    c.setPrefillFx({ key: Date.now(), assetCode, toAssetCode, amountStr })
+                    c.setActiveTab("transfers")
+                  }}
+                  onToast={c.notify}
+                />
+              </PanelErrorBoundary>
+            )}
+            {c.activeTab === "governance" && (
+              <PanelErrorBoundary panelName="Governance">
+                <DynamicGovernancePanel
+                  key={`${c.network}:${v.vaultId}`} vault={v} signers={base.signers} activeRole={c.activeRole}
+                  readOnlyInspect={readOnlyInspect} onRefresh={base.onRefresh} onSignersUpdated={c.setSigners} onToast={c.notify}
+                />
+              </PanelErrorBoundary>
+            )}
+            {c.flags.wizardOpen && (
+              <DynamicOrgSetupModal
+                open={c.flags.wizardOpen} deploying={c.flags.deploying} freighterAddr={c.freighterAddr}
+                onClose={() => c.setFlag("wizardOpen", false)} onDeploy={(p) => void c.deployAndActivate(p)}
               />
-            </PanelErrorBoundary>
-          )}
-          {c.activeTab === "governance" && (
-            <PanelErrorBoundary panelName="Governance">
-              <DynamicGovernancePanel
-                key={c.vault.vaultId} vault={c.vault} signers={base.signers} activeRole={c.activeRole}
-                readOnlyInspect={readOnlyInspect} onRefresh={base.onRefresh} onSignersUpdated={c.setSigners} onToast={c.notify}
+            )}
+            {c.flags.paletteOpen && (
+              <DynamicCommandPaletteModal
+                open={c.flags.paletteOpen} vault={v} readOnlyInspect={readOnlyInspect} savedVaults={c.entities}
+                apBills={defaultApStore().listApBills(v.vaultId)} onClose={() => c.setFlag("paletteOpen", false)} onExecute={c.handleCommandExec}
               />
-            </PanelErrorBoundary>
-          )}
-          {c.flags.wizardOpen && (
-            <DynamicOrgSetupModal
-              open={c.flags.wizardOpen} deploying={c.flags.deploying} freighterAddr={c.freighterAddr}
-              onClose={() => c.setFlag("wizardOpen", false)} onDeploy={(p) => void c.deployAndActivate(p)}
-            />
-          )}
-          {c.flags.paletteOpen && (
-            <DynamicCommandPaletteModal
-              open={c.flags.paletteOpen} vault={c.vault} readOnlyInspect={readOnlyInspect} savedVaults={c.entities}
-              apBills={defaultApStore().listApBills(c.vault.vaultId)} onClose={() => c.setFlag("paletteOpen", false)} onExecute={c.handleCommandExec}
-            />
-          )}
-          {c.flags.shortcutsOpen && (
-            <DynamicShortcutsHelpModal open={c.flags.shortcutsOpen} onClose={() => c.setFlag("shortcutsOpen", false)} />
-          )}
-        </NetworkProvider>
-      )}
+            )}
+            {c.flags.shortcutsOpen && (
+              <DynamicShortcutsHelpModal open={c.flags.shortcutsOpen} onClose={() => c.setFlag("shortcutsOpen", false)} />
+            )}
+          </>
+        )}
+      </NetworkProvider>
     </main>
   )
 }

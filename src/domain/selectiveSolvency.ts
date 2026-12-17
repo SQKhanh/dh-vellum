@@ -27,14 +27,29 @@ export interface SelectiveSolvencyProofV1 {
   proofDigestHex: string
 }
 
+export type SelectiveVerifyStatus = "ATTESTED_VERIFIED" | "STRUCTURAL_ONLY_UNATTESTED" | "REJECTED"
+
 export interface SelectiveVerificationResult {
   valid: boolean
+  attested: boolean
+  status: SelectiveVerifyStatus
   reason: string
   vaultId: string | null
   thresholdUsdCents: number
   ledgerMatched: boolean | null
 }
 
+export interface SelectiveVerifyAnchor {
+  vaultId: string
+  network: "testnet" | "mainnet"
+  verifiedNavUsdCents: number
+  ledgerSequence: number
+  liveWasmSha256Hex: string | null
+}
+
+const MAX_PROOF_JSON_CHARS = 64 * 1024
+const MAX_LEDGER_DRIFT = 720
+const FORBIDDEN_LEAK_KEYS = ["sacXlmStroops", "sacUsdcStroops", "verifiedNavUsdCents", "surplusUsdCents", "lanes"]
 const bytesToHex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("")
 
 async function sha256TextHex(txt: string): Promise<string> {
@@ -70,7 +85,7 @@ export async function generateSelectiveSolvencyProof(params: {
   if (!report.solvencyVerified) throw new Error("Cannot issue Selective Solvency Proof when INV-1 / invariants fail.")
   const navUsdCents = computeVerifiedNavUsdCents(vault)
   const thr = Math.floor(params.thresholdUsdCents)
-  if (!Number.isFinite(thr) || thr <= 0) throw new Error("Attestation threshold USD must be strictly positive.")
+  if (!Number.isSafeInteger(thr) || thr <= 0) throw new Error("Attestation threshold USD must be strictly positive.")
   if (thr > navUsdCents) throw new Error("Threshold exceeds verified on-chain Vault NAV; proof refuses overstatement.")
   const saltBytes = new Uint8Array(16)
   const saltHex = params.saltHex && /^[0-9a-f]{32}$/i.test(params.saltHex)
@@ -110,51 +125,90 @@ export async function generateSelectiveSolvencyProof(params: {
   }
 }
 
-export interface SelectiveVerifyAnchor {
-  vaultId: string
-  ledgerSequence?: number
-  liveWasmSha256Hex?: string | null
-}
-
-const failVerify = (
+const rejectVerify = (
   reason: string, vaultId: string | null = null, thresholdUsdCents = 0, ledgerMatched: boolean | null = null,
-): SelectiveVerificationResult => ({ valid: false, reason, vaultId, thresholdUsdCents, ledgerMatched })
+): SelectiveVerificationResult => ({
+  valid: false, attested: false, status: "REJECTED", reason, vaultId, thresholdUsdCents, ledgerMatched,
+})
+
+function hasForbiddenKeys(root: unknown): boolean {
+  const stack: unknown[] = [root]
+  while (stack.length > 0) {
+    const cur = stack.pop()
+    if (!cur || typeof cur !== "object") continue
+    if (Array.isArray(cur)) {
+      for (const x of cur) stack.push(x)
+      continue
+    }
+    for (const [k, v] of Object.entries(cur)) {
+      if (FORBIDDEN_LEAK_KEYS.includes(k)) return true
+      stack.push(v)
+    }
+  }
+  return false
+}
 
 export async function verifySelectiveSolvencyProof(
   rawJson: string, liveAnchor?: SelectiveVerifyAnchor,
 ): Promise<SelectiveVerificationResult> {
   try {
+    if (typeof rawJson !== "string" || rawJson.length === 0 || rawJson.length > MAX_PROOF_JSON_CHARS) {
+      return rejectVerify("Proof payload empty or exceeds size limit.")
+    }
     const parsed = parseJsonNoBlockedKeys(rawJson) as Partial<SelectiveSolvencyProofV1>
-    if (!parsed || parsed.schema !== "vellum.selective-solvency.v1") return failVerify("Invalid proof schema.")
+    if (!parsed || parsed.schema !== "vellum.selective-solvency.v1") return rejectVerify("Invalid proof schema.")
+    if (hasForbiddenKeys(parsed)) return rejectVerify("Proof illegally embeds forbidden raw reserve fields.")
     const c = parsed.disclosedClaim, br = parsed.merkleBranch
-    if (!c || !br || br.leafIndex !== 2 || !SAFE_RX.contract.test(c.vaultId)) {
-      return failVerify("Malformed disclosed claim or Merkle branch.")
+    if (!c || !br || br.leafIndex !== 2 || !SAFE_RX.contract.test(c.vaultId) || (c.network !== "testnet" && c.network !== "mainnet")) {
+      return rejectVerify("Malformed disclosed claim, network, or Merkle branch.")
     }
     if (!Number.isSafeInteger(c.thresholdUsdCents) || c.thresholdUsdCents <= 0 || c.reserveAdequate !== true) {
-      return failVerify("Invalid or non-positive threshold assertion.", c.vaultId)
+      return rejectVerify("Invalid or non-positive threshold assertion.", c.vaultId)
     }
     for (const h of [c.claimSaltHex, br.siblingLeafHex, br.siblingPairHex, parsed.merkleRootHex, parsed.proofDigestHex]) {
-      if (typeof h !== "string" || !SAFE_RX.hex64.test(h)) return failVerify("Malformed 256-bit Merkle hash.", c.vaultId)
+      if (typeof h !== "string" || !SAFE_RX.hex64.test(h)) return rejectVerify("Malformed 256-bit Merkle hash.", c.vaultId)
     }
     const h2 = await sha256TextHex(stableJson(c))
     const h23 = await sha256TextHex(`${h2}|${br.siblingLeafHex}`)
     const root = await sha256TextHex(`${br.siblingPairHex}|${h23}`)
-    if (root !== parsed.merkleRootHex) return failVerify("Merkle Root mismatch (tampered claim or branch).", c.vaultId, c.thresholdUsdCents)
+    if (root !== parsed.merkleRootHex) return rejectVerify("Merkle Root mismatch (tampered claim or branch).", c.vaultId, c.thresholdUsdCents)
     const dig = await sha256TextHex(`${root}|${stableJson(c)}`)
-    if (dig !== parsed.proofDigestHex) return failVerify("Proof digest mismatch.", c.vaultId, c.thresholdUsdCents)
-    if (liveAnchor) {
-      if (c.vaultId !== liveAnchor.vaultId) return failVerify("Proof vaultId does not match inspected Vault.", c.vaultId, c.thresholdUsdCents, false)
-      if (liveAnchor.liveWasmSha256Hex && c.liveWasmSha256Hex && c.liveWasmSha256Hex !== liveAnchor.liveWasmSha256Hex) {
-        return failVerify("Live WASM hash mismatch.", c.vaultId, c.thresholdUsdCents, false)
+    if (dig !== parsed.proofDigestHex) return rejectVerify("Proof digest mismatch.", c.vaultId, c.thresholdUsdCents)
+
+    if (!liveAnchor) {
+      return {
+        valid: false,
+        attested: false,
+        status: "STRUCTURAL_ONLY_UNATTESTED",
+        reason: "Hash structure intact, but reserve ceiling is UNATTESTED offline — bind Live RPC Vault Anchor to verify solvency.",
+        vaultId: c.vaultId, thresholdUsdCents: c.thresholdUsdCents, ledgerMatched: null,
       }
     }
-    const ledgerMatched = liveAnchor?.ledgerSequence !== undefined ? c.ledgerSequence === liveAnchor.ledgerSequence : null
+    if (c.vaultId !== liveAnchor.vaultId) return rejectVerify("Proof vaultId does not match inspected Vault.", c.vaultId, c.thresholdUsdCents, false)
+    if (c.network !== liveAnchor.network) return rejectVerify("Proof network does not match inspected network.", c.vaultId, c.thresholdUsdCents, false)
+    if (liveAnchor.liveWasmSha256Hex && (!c.liveWasmSha256Hex || c.liveWasmSha256Hex.toLowerCase() !== liveAnchor.liveWasmSha256Hex.toLowerCase())) {
+      return rejectVerify("Live WASM hash mismatch or null WASM bypass rejected.", c.vaultId, c.thresholdUsdCents, false)
+    }
+    if (!Number.isSafeInteger(c.ledgerSequence) || c.ledgerSequence <= 0 || c.ledgerSequence > liveAnchor.ledgerSequence) {
+      return rejectVerify("Proof ledgerSequence precedes genesis or claims a future ledger.", c.vaultId, c.thresholdUsdCents, false)
+    }
+    if (liveAnchor.ledgerSequence - c.ledgerSequence > MAX_LEDGER_DRIFT) {
+      return rejectVerify(
+        `Stale proof: ledger #${c.ledgerSequence} exceeds ${MAX_LEDGER_DRIFT}-ledger live freshness window.`,
+        c.vaultId, c.thresholdUsdCents, false,
+      )
+    }
+    if (!Number.isFinite(liveAnchor.verifiedNavUsdCents) || c.thresholdUsdCents > liveAnchor.verifiedNavUsdCents) {
+      return rejectVerify("Threshold exceeds live Verified On-Chain NAV (overstatement rejected).", c.vaultId, c.thresholdUsdCents, true)
+    }
     return {
       valid: true,
-      reason: "VERIFIED: Cryptographic Merkle threshold proof intact without disclosing exact balances or sub-accounts.",
-      vaultId: c.vaultId, thresholdUsdCents: c.thresholdUsdCents, ledgerMatched,
+      attested: true,
+      status: "ATTESTED_VERIFIED",
+      reason: "VERIFIED & LIVE-ANCHORED: Merkle threshold proof & reserve ceiling verified against live Soroban Vault state.",
+      vaultId: c.vaultId, thresholdUsdCents: c.thresholdUsdCents, ledgerMatched: c.ledgerSequence === liveAnchor.ledgerSequence,
     }
   } catch {
-    return failVerify("Invalid JSON or security filter rejection.")
+    return rejectVerify("Invalid JSON or security filter rejection.")
   }
 }

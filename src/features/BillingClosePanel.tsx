@@ -165,7 +165,7 @@ export function BillingClosePanel({
   onDeploySubsidiary?: () => void
   onStageBatch: (rows: BatchDraftRow[]) => void
   onStageSingle: (assetCode: AssetCode, amountStr: string) => void
-  onPrefillFxHedge?: (assetCode: FxAssetCode, amountStr: string) => void
+  onPrefillFxHedge?: (assetCode: FxAssetCode, amountStr: string, toAssetCode?: FxAssetCode) => void
   onToast: ToastFn
 }) {
   const [arInvoices, setArInvoices] = useState<ArInvoicePayload[]>(() => defaultApStore().listArInvoices(vault.vaultId))

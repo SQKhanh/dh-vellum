@@ -3,7 +3,10 @@
 import Link from "next/link"
 import { useMemo, useState } from "react"
 import { Copy, Download, ExternalLink, FileSpreadsheet, FileUp, Link2, Play, Plus } from "lucide-react"
-import { computePeriodKey, GL_ACCOUNT_LABELS, stageRecurringBatchRun, type ApBillItem, type GlAccountCode, type RecurringTemplate } from "@/domain/apPayroll"
+import {
+  computePeriodKey, GL_ACCOUNT_LABELS, stageRecurringBatchRun,
+  type ApBillItem, type GlAccountCode, type RecurringTemplate, type SettlementCurrency,
+} from "@/domain/apPayroll"
 import type { ArInvoicePayload } from "@/domain/invoicePortal"
 import { formatUsdCents, type BatchDraftRow } from "@/domain/policyMath"
 import type { AssetCode, VaultState } from "@/domain/types"
@@ -148,7 +151,8 @@ export function ApRecurringCard({ vault, bills, onBillsChange, onStageBatch, onS
   const [storedProfiles, setStoredProfiles] = useState<Record<string, StoredVendorProfile>>({})
   const [b, setB] = useState({
     invNo: "BILL-2026-109", vendorName: "AWS Cloud Infrastructure", vendorAddr: vault.lanes[0]?.allowedRecipients[0] ?? "",
-    glCode: "6100" as GlAccountCode, dueDateIso: "2026-12-31", assetCode: "XLM" as AssetCode, amountStr: "15",
+    glCode: "6100" as GlAccountCode, dueDateIso: "2026-12-31", assetCode: "XLM" as AssetCode,
+    settlementCurrency: "XLM" as SettlementCurrency, amountStr: "15",
   })
   const [att, setAtt] = useState<{
     sha: string | null,
@@ -175,7 +179,8 @@ export function ApRecurringCard({ vault, bills, onBillsChange, onStageBatch, onS
     const next: ApBillItem[] = [{
       id: `ap-${Date.now()}`, invoiceNumber: b.invNo.trim() || "BILL-001", vendorName: b.vendorName.trim() || "Vendor",
       vendorAddress: b.vendorAddr.trim(), glCode: b.glCode, laneId: vault.lanes[0]?.laneId ?? 101,
-      assetCode: b.assetCode, amountStr: b.amountStr, dueDateIso: /^\d{4}-\d{2}-\d{2}$/.test(due) ? due : "2026-12-31",
+      assetCode: b.settlementCurrency === "XLM" ? "XLM" : "USDC", settlementCurrency: b.settlementCurrency,
+      amountStr: b.amountStr, dueDateIso: /^\d{4}-\d{2}-\d{2}$/.test(due) ? due : "2026-12-31",
       memo: GL_ACCOUNT_LABELS[b.glCode], attachmentSha256: att.sha ?? undefined, status: "Draft", createdAtIso: new Date().toISOString(),
     }, ...bills]
     onBillsChange(defaultApStore().saveApBills(vault.vaultId, next))
@@ -224,7 +229,17 @@ export function ApRecurringCard({ vault, bills, onBillsChange, onStageBatch, onS
               {Object.entries(GL_ACCOUNT_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
             <div className="flex flex-wrap gap-1.5 min-w-0">
-              <AssetSelect className="field-input inp-b w-20 shrink-0" value={b.assetCode} onValueChange={(assetCode) => setB((s) => ({ ...s, assetCode }))} />
+              <select
+                aria-label="AP Settlement Currency" className="field-input inp-b w-20 shrink-0" value={b.settlementCurrency}
+                onChange={(e) => {
+                  const sc = e.target.value as SettlementCurrency
+                  setB((s) => ({ ...s, settlementCurrency: sc, assetCode: sc === "XLM" ? "XLM" : "USDC" }))
+                }}
+              >
+                <option value="XLM">XLM</option>
+                <option value="USDC">USDC</option>
+                <option value="EUR">EUR</option>
+              </select>
               <input
                 value={b.amountStr} aria-label="AP Amount" className={`${CLS.input} num-tabular min-w-[72px] flex-1`}
                 onChange={(e) => setField(setB, "amountStr")(e.target.value)}
@@ -245,7 +260,7 @@ export function ApRecurringCard({ vault, bills, onBillsChange, onStageBatch, onS
           {bills.slice(0, 3).map((item) => (
             <RowPanel
               key={item.id} className="surface-panel !p-2.5"
-              left={<span><strong>{item.invoiceNumber}</strong> · {item.vendorName} ({item.amountStr} {item.assetCode})</span>}
+              left={<span><strong>{item.invoiceNumber}</strong> · {item.vendorName} ({item.amountStr} {item.settlementCurrency ?? item.assetCode})</span>}
               right={<Btn onClick={() => onStageSingle(item.assetCode, item.amountStr)} className="px-2.5">Pay Bill</Btn>}
             />
           ))}

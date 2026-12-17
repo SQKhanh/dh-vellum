@@ -5,41 +5,61 @@ import { eventUsdCents, formatTokens, formatUsdCents, spotPair, stroopsToUsdCent
 import type { LedgerEventItem, VaultState } from "./types"
 
 export interface HistoricalHorizonTx {
-  hash: string,
-  ledger: number,
+  hash: string
+  ledger: number
   createdAtIso: string
-  amount: string,
-  assetCode: string,
-  from: string,
+  amount: string
+  assetCode: string
+  from: string
   to: string
 }
 export interface ReconciledRecord {
-  id: string,
-  ledger: number,
-  txHash: string,
+  id: string
+  ledger: number
+  txHash: string
   direction: "INFLOW" | "OUTFLOW"
-  kind: string,
-  detail: string,
-  assetCode: string,
-  usdCents: number,
+  kind: string
+  detail: string
+  assetCode: string
+  usdCents: number
   glLabel: string
-  matchStatus: "RECONCILED_AR" | "RECONCILED_AP" | "NEEDS_CODING",
+  matchStatus: "RECONCILED_AR" | "RECONCILED_AP" | "NEEDS_CODING"
   matchedRef: string | null
 }
 export interface ReconciliationSummary {
-  records: ReconciledRecord[],
-  reconciledCount: number,
+  records: ReconciledRecord[]
+  reconciledCount: number
   needsCodingCount: number
-  reconciliationRatePct: number,
+  reconciliationRatePct: number
   reconciledUsdCents: number
 }
+interface FifoQueue<T> {
+  items: T[]
+  head: number
+}
+
+function pushFifo<T>(map: Map<string, FifoQueue<T>>, key: string, item: T): void {
+  const q = map.get(key)
+  if (q) q.items.push(item)
+  else map.set(key, { items: [item], head: 0 })
+}
+
+function popFifo<T>(map: Map<string, FifoQueue<T>>, key: string): T | undefined {
+  const q = map.get(key)
+  if (!q || q.head >= q.items.length) return undefined
+  return q.items[q.head++]
+}
+
 export function reconcileTreasuryLedger(
   vault: VaultState, arInvoices: ArInvoicePayload[], apBills: ApBillItem[], historical: HistoricalHorizonTx[] = [],
 ): ReconciliationSummary {
   const [xP, uP] = spotPair(vault), seenHashes = new Set<string>(), records: ReconciledRecord[] = []
   let reconciledCount = 0, reconciledUsdCents = 0
-  const arByKey = new Map(arInvoices.map((inv) => [`${inv.muxedAddress}|${inv.assetCode}|${tokensToStroops(inv.amountStr)}`, inv]))
-  const apByKey = new Map(apBills.map((b) => [`${b.laneId}|${b.assetCode}|${tokensToStroops(b.amountStr)}`, b]))
+  const arQueues = new Map<string, FifoQueue<ArInvoicePayload>>()
+  const apQueues = new Map<string, FifoQueue<ApBillItem>>()
+  for (const inv of arInvoices) pushFifo(arQueues, `${inv.muxedAddress}|${inv.assetCode}|${tokensToStroops(inv.amountStr)}`, inv)
+  for (const b of apBills) pushFifo(apQueues, `${b.laneId}|${b.assetCode}|${tokensToStroops(b.amountStr)}`, b)
+
   for (const ev of vault.recentEvents) {
     if (ev.kind !== "Muxed Deposit" && ev.kind !== "Policy Transfer" && ev.kind !== "Disbursement Settled") continue
     const isIn = ev.kind === "Muxed Deposit"
@@ -49,17 +69,17 @@ export function reconcileTreasuryLedger(
     const defGl: GlAccountCode = ev.laneId === 103 ? "6400" : ev.laneId === 101 ? "6200" : "6100"
     let glLabel = GL_ACCOUNT_LABELS[defGl]
     if (isIn && ev.muxedAddress && ev.assetCode) {
-      const ar = arByKey.get(`${ev.muxedAddress}|${ev.assetCode}|${amtKey}`)
+      const ar = popFifo(arQueues, `${ev.muxedAddress}|${ev.assetCode}|${amtKey}`)
       if (ar) {
-        matchStatus = "RECONCILED_AR";
-        matchedRef = ar.id;
+        matchStatus = "RECONCILED_AR"
+        matchedRef = ar.id
         glLabel = `AR · ${ar.category}`
       }
     } else if (!isIn && ev.laneId !== null && ev.assetCode) {
-      const bill = apByKey.get(`${ev.laneId}|${ev.assetCode}|${amtKey}`)
+      const bill = popFifo(apQueues, `${ev.laneId}|${ev.assetCode}|${amtKey}`)
       if (bill) {
-        matchStatus = "RECONCILED_AP";
-        matchedRef = bill.invoiceNumber;
+        matchStatus = "RECONCILED_AP"
+        matchedRef = bill.invoiceNumber
         glLabel = GL_ACCOUNT_LABELS[bill.glCode]
       }
     }
@@ -89,13 +109,20 @@ export function reconcileTreasuryLedger(
     reconciledUsdCents,
   }
 }
+
 function indexLookups(vault: VaultState, apBills: ApBillItem[]) {
+  const billByVA = new Map<string, ApBillItem>()
+  for (const b of apBills) {
+    const k = `${b.vendorAddress}|${b.assetCode}`
+    if (!billByVA.has(k)) billByVA.set(k, b)
+  }
   return {
     laneById: new Map(vault.lanes.map((l) => [l.laneId, l])),
-    billByVA: new Map(apBills.map((b) => [`${b.vendorAddress}|${b.assetCode}`, b] as const)),
+    billByVA,
     dateStr: new Date((vault.ledger.closeTimeSec || 1_765_000_000) * 1000).toISOString().slice(0, 10),
   }
 }
+
 export function buildQuickBooksJournalCsv(vault: VaultState, apBills: ApBillItem[]): string {
   const rows = ["Date,Transaction Type,Num,Name,Class,Account,Memo/Description,Split,Debit,Credit"]
   const { laneById, billByVA, dateStr } = indexLookups(vault, apBills)
@@ -105,10 +132,11 @@ export function buildQuickBooksJournalCsv(vault: VaultState, apBills: ApBillItem
     const desc = `Disb #${d.id} · ${formatTokens(it.amountStroops)} ${it.assetCode} · ${d.manifestHashHex.slice(0, 12)}`
     const cls = lane ? `Lane-${lane.laneId}-${lane.label}` : `Lane-${it.laneId}`, vaultAcct = `1010 Soroban Vault ${it.assetCode}`
     rows.push(csvRow(dateStr, "Bill Payment", `DISB-${d.id}`, it.to, cls, acct, desc, vaultAcct, usd, "0.00"))
-    rows.push(csvRow(dateStr, "Bill Payment", `DISB-${d.id}`, it.to, cls, vaultAcct, desc, acct, "0.00", usd))
+    rows.push(csvRow(dateStr, "Bill Payment", `DISB-${d.id}`, it.to, cls, acct, desc, acct, "0.00", usd))
   })
   return rows.join("\n")
 }
+
 export function buildXeroAccountingCsv(vault: VaultState, apBills: ApBillItem[]): string {
   const rows = [
     "ContactName,InvoiceNumber,InvoiceDate,DueDate,Total,AccountCode,Description,TrackingName1,TrackingOption1,Currency",

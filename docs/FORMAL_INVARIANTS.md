@@ -1,6 +1,6 @@
-# Vellum Formal Security & Implicit Invariants Specification (`IMP-1` .. `IMP-31` & `HB-1` .. `HB-38`)
+# Vellum Formal Security & Implicit Invariants Specification (`IMP-1` .. `IMP-31` & `HB-1` .. `HB-43`)
 
-> **Methodology:** Every implicit assumption in Soroban contracts (`contracts/vellum-vault/src/`) and TypeScript services/domain (`src/`) was audited via counterexample construction (failed against `V6.1`, `Vellum OS 6.0.1`, `7.0.3`, or `8.0.0` before fixes) and universally quantified property-based testing (`proptest >= 1,000` cases + `fast-check >= 500` runs + `38` historical bug properties `HB-1..38`).
+> **Methodology:** Every implicit assumption in Soroban contracts (`contracts/vellum-vault/src/`) and TypeScript services/domain (`src/`) was audited via counterexample construction (failed against `V6.1`, `Vellum OS 6.0.1`, `7.0.3`, `8.0.0`, or `9.0.0` before fixes) and universally quantified property-based testing (`proptest >= 1,000` cases + `fast-check >= 500` runs + `43` historical bug properties `HB-1..43`).
 
 ---
 
@@ -49,7 +49,7 @@
 
 ---
 
-## Historical Bugs Property Mapping (`HB-1` .. `HB-38` — Law 3)
+## Historical Bugs Property Mapping (`HB-1` .. `HB-43` — Law 3)
 
 | ID | Origin (`RT` / `Hearing`) | Property / Regression Verified | Test File & Anchor |
 |---|---|---|---|
@@ -91,3 +91,8 @@
 | **`HB-36`** | RT #21-MED-3 | `SAFE_RX.muxed` & `sep0007` `STRKEY_SPEC.W` lock canonical `^W[A-Z2-7]{68}$` (`69` chars), rejecting `70+` char `W...A` suffixes (`500` runs) | `domain/wave12BEngines.test.ts` (`HB-36`) |
 | **`HB-37`** | RT #21-LOW-1 | `fasbSubledger.ts` & `cashflowForecast.ts` cap `safeAmt <= i128_max` & clamp finite USD cents, blocking `10^315` `Infinity -> BigInt` `RangeError` (`500` runs) | `domain/wave12BEngines.test.ts` (`HB-37`) |
 | **`HB-38`** | RT #21-LOW-2 | `computeRwaYieldPlan` validates `totalAllocUsdcStroops` against `SAFE_RX.unsignedInt` & `<= 40` chars, preventing `SyntaxError` on malformed inputs (`500` runs) | `domain/wave12BEngines.test.ts` (`HB-38`) |
+| **`HB-39`** | RT #23-HIGH-1 | `verifySelectiveSolvencyProof` & `SelectiveSolvencyCard` require `SelectiveVerifyAnchor` (`network`, `liveWasmSha256Hex`, `<= 720` ledger drift, `thresholdUsdCents <= verifiedNavUsdCents`), reject `$10B` forged/`null`-WASM proofs, and mark offline checks `STRUCTURAL_ONLY_UNATTESTED` (`valid: false`, `500` runs) | `domain/rt23Bugs.test.ts` + `features/wave13Features.test.ts` (`HB-39`) |
+| **`HB-40`** | RT #23-MED-1 | `openConfidentialAuditPack` enforces `512 KB`/`350 KB` caps, matches outer metadata against `aadUtf8`, checks `xrayCommitmentHex` & post-decrypt claims (`500` runs), while `TreasuryConsoleShell` keys dynamic workspace tabs by `${c.network}:${v.vaultId}` | `domain/rt23Bugs.test.ts` + `features/wave13Features.test.ts` (`HB-40`) |
+| **`HB-41`** | RT #23-MED-2 | `useTreasuryConsole` enforces monotonic `refreshReqIdRef` async cancellation, clears all 5 prefills, drops Testnet Showcase state under `Mainnet Inspect`, and disables `⌘K`/Refresh when `vault === null` across `CommandHeader` & `VaultSwitcherBar` | `features/wave13Features.test.ts` (`HB-41`) |
+| **`HB-42`** | RT #23-MED-3 | `ApRecurringCard` persists `settlementCurrency` (`XLM`/`USDC`/`EUR`), `computeFxLiabilityHedge` routes `EUR` liabilities to `USDC -> EURC`, `CrossBorderFxCard` honors `toAssetCode`, and `safeAmt` (`<= i128_max`) + `safeCloseSec` prevent BigInt/Date crashes (`500` runs) | `domain/rt23Bugs.test.ts` + `features/wave13Features.test.ts` (`HB-42`) |
+| **`HB-43`** | RT #23-LOW-1 | `reconcileTreasuryLedger` consumes AR/AP obligations once via FIFO `FifoQueue<T>` (first-seen `billByVA` in `indexLookups`) without last-wins overwrite, and `verifyMuxedMatchesVaultLane` rejects non-integer/negative `laneId` safely (`500` runs) | `domain/rt23Bugs.test.ts` (`HB-43`) |

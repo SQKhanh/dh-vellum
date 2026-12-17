@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import { CheckCircle2, Download, ShieldCheck, XCircle } from "lucide-react"
+import { AlertTriangle, CheckCircle2, Download, ShieldCheck, XCircle } from "lucide-react"
 import { formatUsdCents } from "@/domain/policyMath"
 import {
   computeVerifiedNavUsdCents, generateSelectiveSolvencyProof, verifySelectiveSolvencyProof,
@@ -36,23 +36,39 @@ export function SelectiveSolvencyCard({ vault, report }: {
       setProofObj(pf)
       setProofJson(json)
       setVerifyInput(json)
+      setVerifyRes(null)
     } catch (e) {
       setGenErr(errMsg(e, "Proof generation failed"))
     }
   }
 
   const handleVerify = async () => {
-    const anchor = bindLive && report
-      ? { vaultId: report.vaultId, ledgerSequence: report.ledgerSequence, liveWasmSha256Hex: report.liveWasmSha256Hex }
+    const anchor = bindLive && report && vault
+      ? {
+          vaultId: report.vaultId,
+          network: report.network,
+          verifiedNavUsdCents: computeVerifiedNavUsdCents(vault),
+          ledgerSequence: report.ledgerSequence,
+          liveWasmSha256Hex: report.liveWasmSha256Hex,
+        }
       : undefined
     setVerifyRes(await verifySelectiveSolvencyProof(verifyInput, anchor))
   }
+
+  const toneCls = verifyRes?.status === "ATTESTED_VERIFIED"
+    ? "ink-ok"
+    : verifyRes?.status === "STRUCTURAL_ONLY_UNATTESTED" ? "ink-warn" : "ink-danger"
+  const badgeText = verifyRes?.status === "ATTESTED_VERIFIED"
+    ? `VERIFIED >= ${formatUsdCents(verifyRes.thresholdUsdCents)} (LIVE ANCHORED)`
+    : verifyRes?.status === "STRUCTURAL_ONLY_UNATTESTED"
+      ? "STRUCTURAL ONLY — UNATTESTED OFFLINE"
+      : "TAMPERED / REJECTED"
 
   return (
     <Panel
       title="Selective-Disclosure Proof of Solvency (Salted Merkle Threshold)"
       subtitle="Prove Vault reserves exceed a public USD floor without revealing exact balances, NAV, or CAP-84 sub-account splits."
-      right={<StatusLabel tone="ok" text="Zero-Balance-Leak Merkle V1" />}
+      right={<StatusLabel tone="ok" text="Live-Anchored Merkle V1" />}
     >
       <div className="grid gap-4 lg:grid-cols-2 text-xs">
         <div className={CLS.sub}>
@@ -104,10 +120,12 @@ export function SelectiveSolvencyCard({ vault, report }: {
           </label>
           <Btn variant="primary" disabled={!verifyInput.trim()} onClick={() => void handleVerify()}>Verify Selective Proof</Btn>
           {verifyRes && (
-            <div role="status" className={`surface-panel p-3 space-y-1 ${verifyRes.valid ? "ink-ok" : "ink-danger"}`}>
+            <div role="status" className={`surface-panel p-3 space-y-1 ${toneCls}`}>
               <div className="flex items-center gap-1.5 font-bold">
-                {verifyRes.valid ? <CheckCircle2 className="i4" /> : <XCircle className="i4" />}
-                <span>{verifyRes.valid ? `VERIFIED >= ${formatUsdCents(verifyRes.thresholdUsdCents)}` : "TAMPERED / REJECTED"}</span>
+                {verifyRes.status === "ATTESTED_VERIFIED"
+                  ? <CheckCircle2 className="i4" />
+                  : verifyRes.status === "STRUCTURAL_ONLY_UNATTESTED" ? <AlertTriangle className="i4" /> : <XCircle className="i4" />}
+                <span>{badgeText}</span>
               </div>
               <div className="ink-sec">{verifyRes.reason}</div>
             </div>

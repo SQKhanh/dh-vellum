@@ -28,6 +28,7 @@ export const FX_CORRIDORS: Array<{
 export interface FxPrefillTarget {
   key: number,
   assetCode: FxAssetCode,
+  toAssetCode?: FxAssetCode,
   amountStr: string
 }
 
@@ -58,7 +59,11 @@ export function CrossBorderFxCard({ vault, signers, freighterAddr, readOnlyInspe
   useEffect(() => {
     if (!prefillFx) return
     quoteSeqRef.current += 1
-    setCorridorId(prefillFx.assetCode === "USDC" ? "USDC-XLM" : prefillFx.assetCode === "EURC" ? "EURC-USDC" : "XLM-USDC")
+    const exact = prefillFx.toAssetCode
+      ? FX_CORRIDORS.find((c) => c.from === prefillFx.assetCode && c.to === prefillFx.toAssetCode)
+      : undefined
+    const fb = prefillFx.assetCode === "USDC" ? "USDC-XLM" : prefillFx.assetCode === "EURC" ? "EURC-USDC" : "XLM-USDC"
+    setCorridorId(exact?.id ?? fb)
     setSendAmount(prefillFx.amountStr)
     setQuoteData(null)
   }, [prefillFx])

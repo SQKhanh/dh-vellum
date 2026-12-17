@@ -42,6 +42,11 @@ export interface TreasuryCalendarReport {
 }
 
 const DAY_SEC = 86_400
+const MAX_EPOCH_SEC = 32_503_680_000
+
+function safeCloseSec(raw: number): number {
+  return Number.isFinite(raw) && raw > 0 && raw < MAX_EPOCH_SEC ? Math.floor(raw) : 1_765_000_000
+}
 
 function addDaysIso(baseDateIso: string, delta: number): string {
   const ms = Date.parse(`${baseDateIso}T00:00:00Z`)
@@ -60,20 +65,25 @@ export function buildThirtyDayTreasuryCalendar(params: {
   templates: RecurringTemplate[]
 }): TreasuryCalendarReport {
   const { vault, apBills, templates } = params
-  const baseSec = vault.ledger.closeTimeSec > 0 ? vault.ledger.closeTimeSec : 1_765_000_000
+  const baseSec = safeCloseSec(vault.ledger.closeTimeSec)
   const startDateIso = new Date(baseSec * 1000).toISOString().slice(0, 10)
   const endDateIso = addDaysIso(startDateIso, 29)
   const xMicro = spotOracleMicro(vault.xlmOracle), uMicro = spotOracleMicro(vault.usdcOracle)
   const liq = computeTrueLiquidityBreakdown(vault)
-  const usdFor = (asset: "XLM" | "USDC", amtStr: string) =>
-    stroopsToUsdCentsCeil(tokensToStroops(amtStr), asset === "USDC" ? uMicro : xMicro)
+  const usdFor = (asset: "XLM" | "USDC", amtStr: string, settlementCurrency?: string) => {
+    if (settlementCurrency === "EUR") {
+      const n = Number(amtStr)
+      return Number.isFinite(n) && n > 0 && n <= 1e11 ? Math.round(n * 1.065 * 100) : 0
+    }
+    return stroopsToUsdCentsCeil(tokensToStroops(amtStr), asset === "USDC" ? uMicro : xMicro)
+  }
 
   const days: TreasuryCalendarDay[] = Array.from({ length: 30 }, (_, dayOffset) => ({
     dayOffset, dateIso: addDaysIso(startDateIso, dayOffset), events: [],
     outflowUsdCents: 0, projectedFreeCashUsdCents: liq.freeAvailableUsdCents, shortfall: false,
   }))
   const pushEv = (dayOffset: number, ev: Omit<CalendarEventItem, "dayOffset" | "dateIso">) => {
-    if (dayOffset < 0 || dayOffset >= 30) return
+    if (!Number.isFinite(dayOffset) || dayOffset < 0 || dayOffset >= 30) return
     const d = days[dayOffset]
     d.events.push({ ...ev, dayOffset, dateIso: d.dateIso })
     if (ev.source === "AP_BILL" || ev.source === "RECURRING_PAYROLL") d.outflowUsdCents += ev.usdCents
@@ -86,19 +96,19 @@ export function buildThirtyDayTreasuryCalendar(params: {
     pushEv(Math.max(0, diff), {
       id: `ap-${b.id}`, source: "AP_BILL",
       title: `${diff < 0 ? "Overdue AP" : "AP Due"}: ${b.invoiceNumber} (${b.vendorName})`,
-      usdCents: usdFor(b.assetCode, b.amountStr), billRef: b,
+      usdCents: usdFor(b.assetCode, b.amountStr, b.settlementCurrency), billRef: b,
     })
   }
   for (const t of templates) {
     const step = t.frequency === "Biweekly" ? 14 : 30
-    const usd = t.rows.reduce((s, r) => s + usdFor(r.assetCode, r.amountStr), 0)
+    const usd = t.rows.reduce((s, r) => s + usdFor(r.assetCode, r.amountStr, r.settlementCurrency), 0)
     if (usd <= 0) continue
     for (let d = 0; d < 30; d += step) {
       pushEv(d, { id: `rec-${t.id}-${d}`, source: "RECURRING_PAYROLL", title: `Payroll: ${t.name} (${t.frequency})`, usdCents: usd })
     }
   }
   for (const d of vault.disbursements) {
-    if (d.status !== "Approved" && d.status !== "Pending") continue
+    if ((d.status !== "Approved" && d.status !== "Pending") || !Number.isFinite(d.executableAfterTs)) continue
     const diff = Math.max(0, Math.floor((d.executableAfterTs - baseSec) / DAY_SEC))
     if (diff >= 30) continue
     pushEv(diff, {

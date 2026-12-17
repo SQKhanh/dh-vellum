@@ -50,11 +50,13 @@ export function VaultSwitcherBar({
           <select
             aria-label="Active Organization Vault" value={activeVaultId} className="field-input px-2.5 font-medium max-w-full sm:max-w-xs"
             onChange={(e) => {
-              const f = entities.find((x) => x.vaultId === e.target.value);
+              const f = entities.find((x) => x.network === network && x.vaultId === e.target.value)
               if (f) onSelectVault(f)
             }}
           >
-            {(netEntities.length > 0 ? netEntities : entities).map((v) => (
+            {netEntities.length === 0 ? (
+              <option value={activeVaultId}>No {netLbl} Vault Attached — Click + Track C...</option>
+            ) : netEntities.map((v) => (
               <option key={`${v.network}:${v.vaultId}`} value={v.vaultId}>{v.name} ({shortenAddr(v.vaultId, 5, 4)})</option>
             ))}
           </select>

@@ -35,6 +35,16 @@ export interface DecryptedConfidentialAudit {
   }>
 }
 
+interface AadMetadata {
+  vaultId: string
+  network: NetworkId
+  ledgerSequence: number
+  scopeLabel: string
+  periodLabel: string
+}
+
+const MAX_ENVELOPE_CHARS = 512 * 1024
+const MAX_CIPHERTEXT_B64 = 350 * 1024
 const enc = new TextEncoder(), dec = new TextDecoder()
 const toB64 = (b: Uint8Array) => btoa(String.fromCharCode(...b))
 const fromB64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0))
@@ -53,14 +63,12 @@ async function deriveViewCryptoKey(viewKey: string, salt: Uint8Array): Promise<C
   )
 }
 
-function stableAad(p: {
-  vaultId: string
-  network: NetworkId
-  ledgerSequence: number
-  scopeLabel: string
-  periodLabel: string
-}): string {
-  return JSON.stringify(p)
+async function computeXrayCommitmentHex(iv: Uint8Array, salt: Uint8Array, ct: Uint8Array): Promise<string> {
+  const combined = new Uint8Array(iv.length + salt.length + ct.length)
+  combined.set(iv, 0)
+  combined.set(salt, iv.length)
+  combined.set(ct, iv.length + salt.length)
+  return hexOf(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", combined)))
 }
 
 export async function sealConfidentialAuditPack(params: {
@@ -99,17 +107,15 @@ export async function sealConfidentialAuditPack(params: {
   const salt = globalThis.crypto.getRandomValues(new Uint8Array(16))
   const iv = globalThis.crypto.getRandomValues(new Uint8Array(12))
   const key = await deriveViewCryptoKey(params.viewKey, salt)
-  const aadUtf8 = stableAad({ vaultId: vault.vaultId, network, ledgerSequence: vault.ledger.sequence, scopeLabel, periodLabel })
+  const aadObj: AadMetadata = { vaultId: vault.vaultId, network, ledgerSequence: vault.ledger.sequence, scopeLabel, periodLabel }
+  const aadUtf8 = JSON.stringify(aadObj)
   const ctBuf = await globalThis.crypto.subtle.encrypt(
     { name: "AES-GCM", iv, additionalData: enc.encode(aadUtf8) },
     key,
     enc.encode(JSON.stringify(plainPayload)),
   )
   const ct = new Uint8Array(ctBuf)
-  const xrayCommitmentHex = hexOf(new Uint8Array(await globalThis.crypto.subtle.digest(
-    "SHA-256",
-    Uint8Array.from([...iv, ...salt, ...ct.slice(0, 32)]),
-  )))
+  const xrayCommitmentHex = await computeXrayCommitmentHex(iv, salt, ct)
   return {
     schema: "vellum.confidential-audit.v1",
     vaultId: vault.vaultId,
@@ -130,28 +136,51 @@ export async function sealConfidentialAuditPack(params: {
 }
 
 export async function openConfidentialAuditPack(
-  rawEnvelopeJson: string, viewKey: string, expectedVaultId?: string,
+  rawEnvelopeJson: string, viewKey: string, expectedVaultId?: string, expectedNetwork?: NetworkId,
 ): Promise<DecryptedConfidentialAudit> {
+  if (typeof rawEnvelopeJson !== "string" || rawEnvelopeJson.length > MAX_ENVELOPE_CHARS) {
+    throw new Error("Confidential envelope exceeds maximum 512 KB size cap.")
+  }
   const parsed = parseJsonNoBlockedKeys(rawEnvelopeJson) as Partial<ScopedConfidentialEnvelopeV1>
   if (!parsed || parsed.schema !== "vellum.confidential-audit.v1" || parsed.cipher !== "AES-256-GCM") {
     throw new Error("Unsupported or malformed Confidential Audit envelope.")
   }
   if (!SAFE_RX.contract.test(parsed.vaultId ?? "")) throw new Error("Invalid Vault contract in confidential packet.")
-  if (expectedVaultId && parsed.vaultId !== expectedVaultId) throw new Error("Confidential packet belongs to a different Vault.")
-  if (!parsed.saltB64 || !parsed.ivB64 || !parsed.ciphertextB64 || !parsed.aadUtf8) throw new Error("Incomplete AES-GCM packet fields.")
+  if (!parsed.saltB64 || !parsed.ivB64 || !parsed.ciphertextB64 || !parsed.aadUtf8 || parsed.ciphertextB64.length > MAX_CIPHERTEXT_B64) {
+    throw new Error("Incomplete or oversized AES-GCM packet fields.")
+  }
+  const aad = parseJsonNoBlockedKeys(parsed.aadUtf8) as Partial<AadMetadata>
+  if (
+    !aad || aad.vaultId !== parsed.vaultId || aad.network !== parsed.network ||
+    aad.ledgerSequence !== parsed.ledgerSequence || aad.scopeLabel !== parsed.scopeLabel || aad.periodLabel !== parsed.periodLabel
+  ) {
+    throw new Error("Envelope outer metadata does not match authenticated AAD binding (spoof rejected).")
+  }
+  if (expectedVaultId && (aad.vaultId !== expectedVaultId || parsed.vaultId !== expectedVaultId)) {
+    throw new Error("Confidential packet belongs to a different Vault.")
+  }
+  if (expectedNetwork && aad.network !== expectedNetwork) {
+    throw new Error("Confidential packet network does not match active portal network.")
+  }
 
-  const key = await deriveViewCryptoKey(viewKey, fromB64(parsed.saltB64))
+  const salt = fromB64(parsed.saltB64), iv = fromB64(parsed.ivB64), ct = fromB64(parsed.ciphertextB64)
+  if ((await computeXrayCommitmentHex(iv, salt, ct)) !== parsed.xrayCommitmentHex) {
+    throw new Error("X-Ray ciphertext commitment mismatch (tampered envelope).")
+  }
+  const key = await deriveViewCryptoKey(viewKey, salt)
   let plainBuf: ArrayBuffer
   try {
-    plainBuf = await globalThis.crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: fromB64(parsed.ivB64), additionalData: enc.encode(parsed.aadUtf8) },
-      key,
-      fromB64(parsed.ciphertextB64),
-    )
+    plainBuf = await globalThis.crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData: enc.encode(parsed.aadUtf8) }, key, ct)
   } catch {
     throw new Error("Decryption failed: invalid RAM View Key or tampered confidential ciphertext/AAD.")
   }
   const res = parseJsonNoBlockedKeys(dec.decode(plainBuf)) as DecryptedConfidentialAudit
   for (const k of Object.keys(res)) if (BLOCKED_KEYS.has(k)) throw new Error("Blocked key in payload.")
+  if (res.vaultId !== aad.vaultId || (expectedVaultId && res.vaultId !== expectedVaultId)) {
+    throw new Error("Decrypted payload vaultId failed AAD binding verification.")
+  }
+  if (res.scopeLabel !== aad.scopeLabel || res.periodLabel !== aad.periodLabel) {
+    throw new Error("Decrypted payload scope/period failed AAD verification.")
+  }
   return res
 }

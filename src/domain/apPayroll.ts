@@ -8,6 +8,7 @@ export const GL_ACCOUNT_LABELS: Record<GlAccountCode, string> = {
   "6100": "6100 Cloud & Infrastructure", "6200": "6200 Engineering & Payroll",
   "6300": "6300 Security & Audits", "6400": "6400 AI Compute & APIs", "6500": "6500 Legal & Ops",
 }
+export type SettlementCurrency = "XLM" | "USDC" | "EUR"
 export interface ApBillItem {
   id: string,
   invoiceNumber: string,
@@ -16,6 +17,7 @@ export interface ApBillItem {
   glCode: GlAccountCode,
   laneId: number,
   assetCode: AssetCode,
+  settlementCurrency?: SettlementCurrency
   amountStr: string
   dueDateIso: string,
   memo: string,
@@ -27,6 +29,7 @@ export interface ApBillItem {
 export interface RecurringRunRow {
   laneId: number,
   assetCode: AssetCode,
+  settlementCurrency?: SettlementCurrency
   to: string
   amountStr: string,
   glCode: GlAccountCode,
@@ -70,7 +73,10 @@ export function sanitizeApBills(raw: unknown): ApBillItem[] {
       id: r.id.slice(0, 48), invoiceNumber: strSlice(r.invoiceNumber, "BILL-001", 40),
       vendorName: strSlice(r.vendorName, "Vendor", 60), vendorAddress: r.vendorAddress,
       glCode: toGlCode(r.glCode), laneId: intOr(r.laneId, 101),
-      assetCode: r.assetCode === "USDC" ? "USDC" : "XLM", amountStr: r.amountStr,
+      assetCode: r.assetCode === "USDC" ? "USDC" : "XLM",
+      ...(r.settlementCurrency === "EUR" || r.settlementCurrency === "USDC" || r.settlementCurrency === "XLM"
+        ? { settlementCurrency: r.settlementCurrency } : {}),
+      amountStr: r.amountStr,
       dueDateIso: SAFE_RX.isoDate.test(due) && isValidUtcIsoDate(due) ? due : "2026-12-31",
       memo: strSlice(r.memo, "", 96), attachmentSha256: shaOrUndef(r.attachmentSha256),
       status: r.status === "Staged" || r.status === "Settled" ? r.status : "Draft",
@@ -89,6 +95,8 @@ export function sanitizeRecurringTemplates(raw: unknown): RecurringTemplate[] {
       isPlainRecord(rr) && typeof rr.to === "string" && SAFE_RX.acct.test(rr.to) &&
       typeof rr.amountStr === "string" && tokensToStroops(rr.amountStr) > 0n ? [{
         laneId: intOr(rr.laneId, 101), assetCode: rr.assetCode === "USDC" ? "USDC" : "XLM",
+        ...(rr.settlementCurrency === "EUR" || rr.settlementCurrency === "USDC" || rr.settlementCurrency === "XLM"
+          ? { settlementCurrency: rr.settlementCurrency } : {}),
         to: rr.to, amountStr: rr.amountStr, glCode: toGlCode(rr.glCode), memo: strSlice(rr.memo, "Monthly run", 64),
       }] : [],
     )

@@ -75,7 +75,7 @@ export function stellarStroops7ToCctp6Exact(stroops7: bigint): bigint {
 }
 
 export function verifyMuxedMatchesVaultLane(wAddr: string, vaultId: string, laneId: number): boolean {
-  if (!SAFE_RX.contract.test(vaultId) || !SAFE_RX.muxed.test(wAddr)) return false
+  if (!Number.isSafeInteger(laneId) || laneId < 0 || !SAFE_RX.contract.test(vaultId) || !SAFE_RX.muxed.test(wAddr)) return false
   const dec = decodeMuxedContractStrKey(wAddr)
   return Boolean(dec && dec.contractId === vaultId && dec.laneId === BigInt(laneId))
 }
