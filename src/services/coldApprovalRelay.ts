@@ -34,9 +34,13 @@ export async function verifyColdApprovalPacket(
   if (computedPkHash !== pkt.pqPkHashHex) {
     throw new Error("pqPkHashHex does not match SHA-256 of pqPublicKeyHex.");
   }
-  const activeSigner = ctx.vault.cfoSigners.some(
-    (s) => s.active && s.kindCode === 1 && s.signerHashHex.toLowerCase() === computedPkHash,
-  ) || ctx.vault.config.cfoPqPkHashHex.toLowerCase() === computedPkHash;
+  const revokedMatch = ctx.vault.cfoSigners.some(
+    (s) => !s.active && s.kindCode === 1 && s.signerHashHex.toLowerCase() === computedPkHash,
+  );
+  const activeSigner = !revokedMatch && (
+    ctx.vault.cfoSigners.some((s) => s.active && s.kindCode === 1 && s.signerHashHex.toLowerCase() === computedPkHash) ||
+    (ctx.vault.cfoSigners.length === 0 && ctx.vault.config.cfoPqPkHashHex.toLowerCase() === computedPkHash)
+  );
   if (!activeSigner) {
     throw new Error("ML-DSA-65 public key is not an active CFO root signer on this vault.");
   }

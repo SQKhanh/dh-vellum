@@ -12,6 +12,7 @@ import { formatUsdCents, spotOracleMicro, stroopsToUsdCentsCeil, tokensToStroops
 import {
   buildBatchAllocationCertificatePayload, type BatchAllocationCertificateUnsigned,
 } from "@/domain/receiptCertificate";
+import { canonicalJsonStringify } from "@/domain/workspaceBundle";
 import type { HistoricalHorizonTx } from "@/domain/reconcileAndErp";
 import type { NetworkId } from "@/domain/storageAdapter";
 import { submitTestnetSdexAutoTrustSwap } from "./claimableTxBuilder";
@@ -196,6 +197,6 @@ export async function signBatchAllocationCertificate(
   receipt: CryptographicReceiptView,
 ): Promise<SignedBatchAllocationCertificate> {
   const payload = buildBatchAllocationCertificatePayload(receipt);
-  const digest = await sha256Bytes(new TextEncoder().encode(JSON.stringify(payload)));
+  const digest = await sha256Bytes(new TextEncoder().encode(canonicalJsonStringify(payload)));
   return { ...payload, integritySha256Hex: bytesToHex(digest) };
 }

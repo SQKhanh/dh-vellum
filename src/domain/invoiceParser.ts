@@ -172,6 +172,14 @@ export async function decodePdfBytesToText(bytes: Uint8Array): Promise<string> {
     let dataEnd = endIdx;
     while (dataEnd > dataStart && (bytes[dataEnd - 1] === 0x0a || bytes[dataEnd - 1] === 0x0d)) dataEnd -= 1;
     scans += 1;
+    const dictCtx = latin.slice(Math.max(0, startIdx - 220), startIdx);
+    const hasFlateTag = /\/FlateDecode\b/i.test(dictCtx);
+    const firstByte = bytes[dataStart] ?? 0;
+    const hasBinaryHeader = firstByte === 0x78 || firstByte >= 0x80;
+    if (!hasFlateTag && !hasBinaryHeader) {
+      pos = endIdx + 9;
+      continue;
+    }
     const budget = Math.min(MAX_STREAM_OUT_BYTES, MAX_TOTAL_OUT_BYTES - totalInflatedBytes);
     const slice = bytes.subarray(dataStart, dataEnd);
     const inflated = await tryInflateStream(slice, budget);

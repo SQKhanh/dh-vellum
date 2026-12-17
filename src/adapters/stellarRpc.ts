@@ -64,26 +64,78 @@ export async function fetchLedgerEntriesChunked(keys: xdr.LedgerKey[], network: 
   return res.flatMap((r) => r.entries ?? []);
 }
 
-/** Sweeps Soroban contract events backwards in 9,000-ledger windows up to ~120k ledgers (~7d RPC retention) without missing older activity ([MAJOR-1]). */
+interface EventsWatermarkEntry {
+  scannedUpToLedger: number;
+  floorLedger: number;
+  byId: Map<string, rpc.Api.EventResponse>;
+}
+
+const serverEventWatermarks = new WeakMap<object, Map<string, EventsWatermarkEntry>>();
+
+export function clearEventsWatermarkCache(): void {
+  // Server instances are lightweight wrappers; resetting via a fresh map reference clears all per-server caches.
+  serverWatermarkEpoch += 1;
+}
+let serverWatermarkEpoch = 0;
+
+/** Incremental 7d Soroban event sweep using ledger watermark (1 RPC delta instead of 14-window cold rescan). */
 export async function fetchEventsClamped(
   contractIds: string[], oldestLedger: number, latestLedger: number, lookback = 120_000,
   network: "testnet" | "mainnet" = "testnet", serverOverride?: rpc.Server,
 ) {
   const floor = Math.max(oldestLedger + 2, latestLedger - lookback);
-  if (floor > latestLedger) return [];
+  if (floor > latestLedger || contractIds.length === 0) return [];
   const server = serverOverride ?? getRpcServer(network);
+  let cacheByKey = serverEventWatermarks.get(server);
+  if (!cacheByKey) {
+    cacheByKey = new Map();
+    serverEventWatermarks.set(server, cacheByKey);
+  }
+  const cacheKey = `${serverWatermarkEpoch}:${network}:${lookback}:${contractIds.join(",")}`;
+  const prev = cacheByKey.get(cacheKey);
+
+  if (prev && prev.floorLedger <= floor) {
+    for (const [id, ev] of prev.byId) if (ev.ledger < floor) prev.byId.delete(id);
+    if (latestLedger <= prev.scannedUpToLedger) {
+      return Array.from(prev.byId.values()).sort((a, b) => a.ledger - b.ledger || String(a.id).localeCompare(String(b.id)));
+    }
+    const deltaStart = Math.max(floor, prev.scannedUpToLedger + 1);
+    const gap = latestLedger - deltaStart;
+    if (gap <= 27_000) {
+      let deltaOk = true;
+      for (let end = latestLedger; end >= deltaStart; end -= 9000) {
+        const start = Math.max(deltaStart, end - 8999);
+        const page = await withRpcRetry(() => server.getEvents({ startLedger: start, endLedger: end, filters: [{ type: "contract", contractIds }], limit: 100 })).catch(() => null);
+        if (!page) deltaOk = false;
+        for (const ev of page?.events ?? []) prev.byId.set(ev.id, ev);
+      }
+      if (deltaOk) {
+        prev.scannedUpToLedger = latestLedger;
+        prev.floorLedger = floor;
+      }
+      return Array.from(prev.byId.values()).sort((a, b) => a.ledger - b.ledger || String(a.id).localeCompare(String(b.id)));
+    }
+  }
+
   const ranges: Array<{ start: number; end: number }> = [];
   for (let end = latestLedger; end >= floor && ranges.length < 14; end -= 9000) {
     ranges.push({ start: Math.max(floor, end - 8999), end });
   }
   const byId = new Map<string, rpc.Api.EventResponse>();
+  let fullScanComplete = true;
   for (let i = 0; i < ranges.length; i += 4) {
     const batch = ranges.slice(i, i + 4);
     const pages = await Promise.all(
       batch.map((r) => withRpcRetry(() => server.getEvents({ startLedger: r.start, endLedger: r.end, filters: [{ type: "contract", contractIds }], limit: 100 })).catch(() => null)),
     );
-    for (const p of pages) for (const ev of p?.events ?? []) byId.set(ev.id, ev);
+    for (const p of pages) {
+      if (!p) fullScanComplete = false;
+      for (const ev of p?.events ?? []) byId.set(ev.id, ev);
+    }
     if (byId.size >= 60) break;
+  }
+  if (fullScanComplete) {
+    cacheByKey.set(cacheKey, { scannedUpToLedger: latestLedger, floorLedger: floor, byId });
   }
   return Array.from(byId.values()).sort((a, b) => a.ledger - b.ledger || String(a.id).localeCompare(String(b.id)));
 }

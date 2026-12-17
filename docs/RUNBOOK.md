@@ -62,8 +62,8 @@ npm run verify:recovery -- --bundle path/to/vellum-recovery-bundle.json --build-
 ```powershell
 npx tsc --noEmit                      # Strict TypeScript check (0 errors)
 npm run check:arch                    # ESLint <= 300 LOC, depcruise (0 cycles), Rust <= 300 LOC
-npm test                              # 33 Vitest suites, 280 tests (fast-check + Waves 1-10 + RT9-16 + H10-13)
-npx vitest bench src/domain/hotpaths.bench.ts --run
+npm test                              # 39 Vitest suites, 301 tests (fast-check IMP-15..24 + HB-1..28 + Waves 1-11A)
+npx vitest bench src/domain/extremeBench.bench.ts --run
 npm run test:e2e                      # Official Dual-Mode (DEV + PROD) Playwright + Live Testnet E2E
 npm run build                         # Next.js 16.5.2 production build (0 errors, 0 warnings)
 npm audit --omit=dev                  # Production security check (0 vulnerabilities)

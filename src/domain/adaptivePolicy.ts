@@ -127,8 +127,10 @@ export function evaluateAdaptivePolicies(
       actionLabel: "Apply via Clear-Sign", recommendedAction: null,
     });
   } else if (worstBudget && budgetLane) {
-    const nextSingle = Math.max(100, Math.floor(budgetLane.singleTxCapUsdCents / 2));
-    const nextDaily = Math.max(nextSingle, Math.floor(budgetLane.dailyCapUsdCents / 2));
+    const rawSingle = Number.isFinite(budgetLane.singleTxCapUsdCents) ? budgetLane.singleTxCapUsdCents : 200;
+    const rawDaily = Number.isFinite(budgetLane.dailyCapUsdCents) ? budgetLane.dailyCapUsdCents : rawSingle;
+    const nextSingle = Math.max(100, Math.floor(rawSingle / 2));
+    const nextDaily = Math.max(nextSingle, Math.floor(rawDaily / 2));
     rules.push({
       id: "budget_overrun", name: "Budget Overrun Cap Step-Down",
       conditionLabel: `>= ${cfg.budgetOverrunPct}% Monthly Budget -> Halve Lane Caps`,
@@ -208,7 +210,11 @@ export function evaluateAdaptivePolicies(
     if (!action) {
       const donor = [...vault.lanes]
         .filter((l) => !l.frozen && l.laneId !== needy.laneId && (BigInt(l.usdcBalanceStroops) / 4n > 0n || BigInt(l.xlmBalanceStroops) / 4n > 0n) && (BigInt(l.usdcBalanceStroops) > 1_000_000n || BigInt(l.xlmBalanceStroops) > 10_000_000n))
-        .sort((a, b) => Number(BigInt(b.usdcBalanceStroops) + BigInt(b.xlmBalanceStroops) - (BigInt(a.usdcBalanceStroops) + BigInt(a.xlmBalanceStroops))))[0];
+        .sort((a, b) => {
+          const sumA = BigInt(a.usdcBalanceStroops) + BigInt(a.xlmBalanceStroops);
+          const sumB = BigInt(b.usdcBalanceStroops) + BigInt(b.xlmBalanceStroops);
+          return sumB > sumA ? 1 : sumB < sumA ? -1 : 0;
+        })[0];
       if (donor) {
         const uBal = BigInt(donor.usdcBalanceStroops);
         const xBal = BigInt(donor.xlmBalanceStroops);

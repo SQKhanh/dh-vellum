@@ -46,6 +46,18 @@ export function reconcileTreasuryLedger(
   const uP = spotOracleMicro(vault.usdcOracle);
   const seenHashes = new Set<string>();
   const records: ReconciledRecord[] = [];
+  let [reconciledCount, reconciledUsdCents] = [0, 0];
+
+  const arByKey = new Map<string, ArInvoicePayload>();
+  for (const inv of arInvoices) {
+    const k = `${inv.muxedAddress}|${inv.assetCode}|${tokensToStroops(inv.amountStr).toString()}`;
+    if (!arByKey.has(k)) arByKey.set(k, inv);
+  }
+  const apByKey = new Map<string, ApBillItem>();
+  for (const b of apBills) {
+    const k = `${b.laneId}|${b.assetCode}|${tokensToStroops(b.amountStr).toString()}`;
+    if (!apByKey.has(k)) apByKey.set(k, b);
+  }
 
   const classifyGl = (laneId: number | null): GlAccountCode =>
     laneId === 103 ? "6400" : laneId === 101 ? "6200" : "6100";
@@ -60,23 +72,20 @@ export function reconcileTreasuryLedger(
     let matchStatus: ReconciledRecord["matchStatus"] = "NEEDS_CODING";
     let matchedRef: string | null = null;
     let glLabel = GL_ACCOUNT_LABELS[classifyGl(ev.laneId)];
+    const amtKey = ev.amountStroops ?? "0";
 
-    if (isIn) {
-      const ar = arInvoices.find((inv) =>
-        inv.muxedAddress === ev.muxedAddress &&
-        inv.assetCode === ev.assetCode &&
-        tokensToStroops(inv.amountStr).toString() === (ev.amountStroops ?? "0"),
-      );
+    if (isIn && ev.muxedAddress && ev.assetCode) {
+      const ar = arByKey.get(`${ev.muxedAddress}|${ev.assetCode}|${amtKey}`);
       if (ar) { matchStatus = "RECONCILED_AR"; matchedRef = ar.id; glLabel = `AR · ${ar.category}`; }
-    } else {
-      const bill = apBills.find((b) =>
-        b.laneId === ev.laneId &&
-        b.assetCode === ev.assetCode &&
-        tokensToStroops(b.amountStr).toString() === (ev.amountStroops ?? "0"),
-      );
+    } else if (!isIn && ev.laneId !== null && ev.assetCode) {
+      const bill = apByKey.get(`${ev.laneId}|${ev.assetCode}|${amtKey}`);
       if (bill) { matchStatus = "RECONCILED_AP"; matchedRef = bill.invoiceNumber; glLabel = GL_ACCOUNT_LABELS[bill.glCode]; }
     }
 
+    if (matchStatus !== "NEEDS_CODING") {
+      reconciledCount += 1;
+      reconciledUsdCents += usd;
+    }
     records.push({
       id: ev.id, ledger: ev.ledger, txHash: ev.txHash,
       direction: isIn ? "INFLOW" : "OUTFLOW",
@@ -99,32 +108,42 @@ export function reconcileTreasuryLedger(
     });
   }
 
-  const reconciledCount = records.filter((r) => r.matchStatus !== "NEEDS_CODING").length;
   const needsCodingCount = records.length - reconciledCount;
   return {
     records,
     reconciledCount,
     needsCodingCount,
     reconciliationRatePct: records.length > 0 ? Math.round((reconciledCount / records.length) * 100) : 100,
-    reconciledUsdCents: records.filter((r) => r.matchStatus !== "NEEDS_CODING").reduce((s, r) => s + r.usdCents, 0),
+    reconciledUsdCents,
   };
 }
 
 const row = (...cols: Array<string | number | boolean | null>) => cols.map(escapeCsvCell).join(",");
 
+function indexCsvLookups(vault: VaultState, apBills: ApBillItem[]) {
+  const laneById = new Map(vault.lanes.map((l) => [l.laneId, l]));
+  const billByVendorAsset = new Map<string, ApBillItem>();
+  for (const b of apBills) {
+    const k = `${b.vendorAddress}|${b.assetCode}`;
+    if (!billByVendorAsset.has(k)) billByVendorAsset.set(k, b);
+  }
+  return { laneById, billByVendorAsset };
+}
+
 export function buildQuickBooksJournalCsv(vault: VaultState, apBills: ApBillItem[]): string {
   const header = "Date,Transaction Type,Num,Name,Class,Account,Memo/Description,Split,Debit,Credit";
   const rows = [header];
   const dateStr = new Date((vault.ledger.closeTimeSec || 1_765_000_000) * 1000).toISOString().slice(0, 10);
-  const xP = spotOracleMicro(vault.xlmOracle);
-  const uP = spotOracleMicro(vault.usdcOracle);
+  const [xP, uP] = [spotOracleMicro(vault.xlmOracle), spotOracleMicro(vault.usdcOracle)];
+  const { laneById, billByVendorAsset } = indexCsvLookups(vault, apBills);
 
-  for (const d of vault.disbursements.filter((x) => x.status === "Executed")) {
+  for (const d of vault.disbursements) {
+    if (d.status !== "Executed") continue;
     for (const it of d.items) {
       const usd = (stroopsToUsdCentsCeil(BigInt(it.amountStroops), it.assetCode === "USDC" ? uP : xP) / 100).toFixed(2);
-      const lane = vault.lanes.find((l) => l.laneId === it.laneId);
+      const lane = laneById.get(it.laneId);
       const cls = lane ? `Lane-${lane.laneId}-${lane.label}` : `Lane-${it.laneId}`;
-      const bill = apBills.find((b) => b.vendorAddress === it.to && b.assetCode === it.assetCode);
+      const bill = billByVendorAsset.get(`${it.to}|${it.assetCode}`);
       const acct = GL_ACCOUNT_LABELS[bill?.glCode ?? (it.laneId === 103 ? "6400" : "6200")];
       const desc = `Disb #${d.id} · ${formatTokens(it.amountStroops)} ${it.assetCode} · ${d.manifestHashHex.slice(0, 12)}`;
       rows.push(row(dateStr, "Bill Payment", `DISB-${d.id}`, it.to, cls, acct, desc, `1010 Soroban Vault ${it.assetCode}`, usd, "0.00"));
@@ -138,15 +157,16 @@ export function buildXeroAccountingCsv(vault: VaultState, apBills: ApBillItem[])
   const header = "ContactName,InvoiceNumber,InvoiceDate,DueDate,Total,AccountCode,Description,TrackingName1,TrackingOption1,Currency";
   const rows = [header];
   const dateStr = new Date((vault.ledger.closeTimeSec || 1_765_000_000) * 1000).toISOString().slice(0, 10);
-  const xP = spotOracleMicro(vault.xlmOracle);
-  const uP = spotOracleMicro(vault.usdcOracle);
+  const [xP, uP] = [spotOracleMicro(vault.xlmOracle), spotOracleMicro(vault.usdcOracle)];
+  const { laneById, billByVendorAsset } = indexCsvLookups(vault, apBills);
 
-  for (const d of vault.disbursements.filter((x) => x.status === "Executed")) {
+  for (const d of vault.disbursements) {
+    if (d.status !== "Executed") continue;
     for (const it of d.items) {
       const usdCents = stroopsToUsdCentsCeil(BigInt(it.amountStroops), it.assetCode === "USDC" ? uP : xP);
-      const bill = apBills.find((b) => b.vendorAddress === it.to && b.assetCode === it.assetCode);
+      const bill = billByVendorAsset.get(`${it.to}|${it.assetCode}`);
       const acctCode = bill?.glCode ?? (it.laneId === 103 ? "6400" : "6200");
-      const lane = vault.lanes.find((l) => l.laneId === it.laneId);
+      const lane = laneById.get(it.laneId);
       rows.push(row(
         bill?.vendorName ?? it.to, bill?.invoiceNumber ?? `DISB-${d.id}`, dateStr, bill?.dueDateIso ?? dateStr,
         formatUsdCents(usdCents).replace("$", ""), acctCode,

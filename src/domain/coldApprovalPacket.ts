@@ -1,4 +1,5 @@
 import type { NetworkId } from "./storageAdapter";
+import { parseJsonNoBlockedKeys } from "./workspaceBundle";
 
 export interface ColdApprovalPacketV1 {
   schema: "vellum.cold-approval.v1";
@@ -17,23 +18,20 @@ const CONTRACT_RX = /^C[A-Z2-7]{55}$/;
 const HEX64_RX = /^[0-9a-f]{64}$/i;
 const HEX_PK_RX = /^[0-9a-f]{3904}$/i; // ML-DSA-65 public key = 1,952 bytes
 const HEX_SIG_RX = /^[0-9a-f]{6618}$/i; // ML-DSA-65 signature = 3,309 bytes
-const BLOCKED = new Set(["__proto__", "constructor", "prototype"]);
-
-function hasBlockedDeep(val: unknown, depth = 0): boolean {
-  if (depth > 4 || !val || typeof val !== "object") return false;
-  if (Array.isArray(val)) return val.some((x) => hasBlockedDeep(x, depth + 1));
-  for (const k of Object.keys(val)) {
-    if (BLOCKED.has(k) || hasBlockedDeep((val as Record<string, unknown>)[k], depth + 1)) return true;
-  }
-  return false;
-}
 
 /** Parses and validates an air-gapped ML-DSA-65 approval signature packet without network/DOM deps. */
 export function parseColdApprovalPacketStrict(rawText: string): ColdApprovalPacketV1 {
   if (!rawText || rawText.length > 64 * 1024) throw new Error("Signature packet must be non-empty JSON (<= 64 KB).");
   let parsed: unknown;
-  try { parsed = JSON.parse(rawText); } catch { throw new Error("Invalid Cold ML-DSA-65 JSON packet syntax."); }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || hasBlockedDeep(parsed)) {
+  try {
+    parsed = parseJsonNoBlockedKeys(rawText);
+  } catch (e) {
+    if (e instanceof Error && /unsafe/i.test(e.message)) {
+      throw new Error("Rejected malformed or unsafe signature packet structure.");
+    }
+    throw new Error("Invalid Cold ML-DSA-65 JSON packet syntax.");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error("Rejected malformed or unsafe signature packet structure.");
   }
   const p = parsed as Record<string, unknown>;

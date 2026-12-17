@@ -14,8 +14,12 @@ const DBL_QUOTE = /"/g;
 
 export function escapeCsvCell(raw: string | number | boolean | null): string {
   const s = raw === null ? "Not Applicable" : String(raw);
-  const safe = FORMULA_RAW.test(s) || FORMULA_TRIM.test(s.replace(LEAD_WS, "")) ? `'${s}` : s;
-  return `"${safe.replace(DBL_QUOTE, '""')}"`;
+  let needsQuotePrefix = FORMULA_RAW.test(s);
+  if (!needsQuotePrefix && s.length > 0 && s.charCodeAt(0) <= 32) {
+    needsQuotePrefix = FORMULA_TRIM.test(s.replace(LEAD_WS, ""));
+  }
+  const safe = needsQuotePrefix ? `'${s}` : s;
+  return safe.indexOf('"') < 0 ? `"${safe}"` : `"${safe.replace(DBL_QUOTE, '""')}"`;
 }
 
 const csvRow = (...cols: Array<string | number | boolean | null>) => {

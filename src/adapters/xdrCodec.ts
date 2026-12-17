@@ -113,6 +113,10 @@ export async function buildGovDigest(vaultId: string, nonce: number, expiryLedge
 export async function buildApprovalPreimage(
   vaultId: string, id: number, expiryLedger: number, passphrase = TESTNET_PASSPHRASE,
 ): Promise<Uint8Array> {
+  if (!Number.isInteger(id) || id < 0) throw new Error("Invalid disbursement id");
+  if (!Number.isInteger(expiryLedger) || expiryLedger < 1 || expiryLedger > 0xffff_ffff) {
+    throw new Error("Invalid expiryLedger (expected positive u32)");
+  }
   const netId = await sha256Bytes(new TextEncoder().encode(passphrase));
   return concat([new TextEncoder().encode(VELLUM_APPROVE_DOMAIN), netId, new Address(vaultId).toScVal().toXDR(), be64(id), be32(expiryLedger)]);
 }

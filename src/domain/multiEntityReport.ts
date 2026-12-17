@@ -84,7 +84,7 @@ function buildOwnedParticipantMap(loaded: Array<{ entity: SavedVaultEntity; vaul
   return uniqueOwner;
 }
 
-/** Detects same-network intercompany flows (matched TX hashes, sibling vault/muxed addresses, and AP/AR matches) under IFRS 10 / ASC 810. */
+/** O(N) IFRS 10 / ASC 810 intercompany detector across matched TXs, sibling addresses, and AP/AR bills. */
 export function detectIntercompanyEliminations(
   loaded: Array<{ entity: SavedVaultEntity; vault: VaultState }>,
   extras?: GroupConsolidationExtras,
@@ -102,6 +102,30 @@ export function detectIntercompanyEliminations(
     return true;
   };
 
+  // Pre-index inbound Muxed Deposits once: O(E * N) -> direct Map lookup for outbound TXs.
+  const creditsByKey = new Map<string, Array<{ vaultId: string; name: string }>>();
+  const settledEventsBySrc = new Map<string, Set<string>>();
+  for (const dst of loaded) {
+    const needSettledSet = dst.vault.disbursements.length > 0;
+    const settledSet = needSettledSet ? new Set<string>() : null;
+    for (const dEv of dst.vault.recentEvents) {
+      if (!dEv.amountStroops) continue;
+      const asset: AssetCode = dEv.assetCode === "USDC" ? "USDC" : "XLM";
+      if (dEv.kind === "Muxed Deposit") {
+        const k = `${dEv.txHash}|${asset}|${dEv.amountStroops}`;
+        let list = creditsByKey.get(k);
+        if (!list) {
+          list = [];
+          creditsByKey.set(k, list);
+        }
+        list.push({ vaultId: dst.vault.vaultId, name: dst.entity.name });
+      } else if (settledSet && (dEv.kind === "Disbursement Settled" || dEv.kind === "Policy Transfer")) {
+        settledSet.add(`${dEv.txHash}|${asset}|${dEv.amountStroops}`);
+      }
+    }
+    if (settledSet) settledEventsBySrc.set(dst.vault.vaultId, settledSet);
+  }
+
   for (const src of loaded) {
     const xP = spotOracleMicro(src.vault.xlmOracle);
     const uP = spotOracleMicro(src.vault.usdcOracle);
@@ -112,51 +136,44 @@ export function detectIntercompanyEliminations(
     };
 
     for (const ev of src.vault.recentEvents) {
-      if (!ev.amountStroops) continue;
-      const amt = BigInt(ev.amountStroops);
+      if (!ev.amountStroops || (ev.kind !== "Policy Transfer" && ev.kind !== "Disbursement Settled")) continue;
+      const targets = creditsByKey.get(`${ev.txHash}|${ev.assetCode === "USDC" ? "USDC" : "XLM"}|${ev.amountStroops}`);
+      if (!targets) continue;
+      const amt = /^\d+$/.test(ev.amountStroops) ? BigInt(ev.amountStroops) : 0n;
       if (amt <= 0n) continue;
       const asset: AssetCode = ev.assetCode === "USDC" ? "USDC" : "XLM";
-      const isOut = ev.kind === "Policy Transfer" || ev.kind === "Disbursement Settled";
-      if (!isOut) continue;
-
-      for (const dst of loaded) {
-        if (dst.vault.vaultId === src.vault.vaultId) continue;
-        const matchedCredit = dst.vault.recentEvents.find(
-          (dEv) => dEv.txHash === ev.txHash && dEv.kind === "Muxed Deposit" && dEv.amountStroops === ev.amountStroops && (dEv.assetCode ?? "XLM") === asset,
-        );
-        if (matchedCredit) {
-          const added = pushUnique(`tx:${ev.txHash}:${asset}:${src.vault.vaultId}:${dst.vault.vaultId}`, {
-            id: `elim-tx-${ev.txHash.slice(0, 10)}-${asset}`,
-            fromVaultId: src.vault.vaultId, fromEntityName: src.entity.name,
-            toVaultId: dst.vault.vaultId, toEntityName: dst.entity.name,
-            assetCode: asset, amountStroops: amt.toString(), usdCents: usdFor(asset, amt, ev.usdCents),
-            basis: "ONCHAIN_MATCHED_TX",
-            journalEntry: `DR Intercompany Payable (${dst.entity.name}) / CR Intercompany Receivable (${src.entity.name})`,
-            reference: `TX ${ev.txHash.slice(0, 10)}...`,
-          });
-          if (added) {
-            const qKey = `${src.vault.vaultId}|${dst.vault.vaultId}|${asset}|${amt.toString()}`;
-            const q = matchedTxQueues.get(qKey) ?? [];
-            q.push(ev.txHash);
-            matchedTxQueues.set(qKey, q);
-          }
+      for (const dst of targets) {
+        if (dst.vaultId === src.vault.vaultId) continue;
+        const added = pushUnique(`tx:${ev.txHash}:${asset}:${src.vault.vaultId}:${dst.vaultId}`, {
+          id: `elim-tx-${ev.txHash.slice(0, 10)}-${asset}`,
+          fromVaultId: src.vault.vaultId, fromEntityName: src.entity.name,
+          toVaultId: dst.vaultId, toEntityName: dst.name,
+          assetCode: asset, amountStroops: amt.toString(), usdCents: usdFor(asset, amt, ev.usdCents),
+          basis: "ONCHAIN_MATCHED_TX",
+          journalEntry: `DR Intercompany Payable (${dst.name}) / CR Intercompany Receivable (${src.entity.name})`,
+          reference: `TX ${ev.txHash.slice(0, 10)}...`,
+        });
+        if (added) {
+          const qKey = `${src.vault.vaultId}|${dst.vaultId}|${asset}|${amt.toString()}`;
+          const q = matchedTxQueues.get(qKey) ?? [];
+          q.push(ev.txHash);
+          matchedTxQueues.set(qKey, q);
         }
       }
     }
 
+    const srcSettled = settledEventsBySrc.get(src.vault.vaultId);
     for (const disb of src.vault.disbursements) {
       if (disb.status === "Cancelled") continue;
       for (let i = 0; i < disb.items.length; i++) {
         const it = disb.items[i];
         const targetOwner = ownerMap.get(it.to);
         if (!targetOwner || targetOwner.vaultId === src.vault.vaultId) continue;
-        const amt = BigInt(it.amountStroops || "0");
+        const amt = /^\d+$/.test(it.amountStroops || "") ? BigInt(it.amountStroops) : 0n;
         const qKey = `${src.vault.vaultId}|${targetOwner.vaultId}|${it.assetCode}|${amt.toString()}`;
         const queue = matchedTxQueues.get(qKey);
-        const matchedTxHash = disb.status === "Executed"
-          ? queue?.find((h) => src.vault.recentEvents.some(
-              (e) => e.txHash === h && (e.kind === "Disbursement Settled" || e.kind === "Policy Transfer") && (e.assetCode ?? "XLM") === it.assetCode && e.amountStroops === it.amountStroops,
-            ))
+        const matchedTxHash = disb.status === "Executed" && srcSettled
+          ? queue?.find((h) => srcSettled.has(`${h}|${it.assetCode}|${it.amountStroops}`))
           : undefined;
         let dedupe = `disb:${src.vault.vaultId}:${disb.id}:${i}`;
         if (matchedTxHash && queue) {
@@ -205,7 +222,7 @@ export function buildConsolidatedGroupReport(
   const targetNetwork = activeNetwork ?? entries[0]?.entity.network ?? "testnet";
   const scoped = entries.filter((e) => e.entity.network === targetNetwork);
   const excludedOtherNetworkCount = entries.length - scoped.length;
-  let [loadedCount, grossTotalUsdCents, grossTotalXlmStroops, grossTotalUsdcStroops] = [0, 0, 0n, 0n];
+  let [loadedCount, grossXlmUsd, grossUsdcUsd, grossTotalXlmStroops, grossTotalUsdcStroops] = [0, 0, 0, 0n, 0n];
   const rows: GroupEntityRow[] = [];
   const loadedPairs: Array<{ entity: SavedVaultEntity; vault: VaultState }> = [];
 
@@ -215,11 +232,11 @@ export function buildConsolidatedGroupReport(
     loadedPairs.push({ entity, vault });
     const xP = spotOracleMicro(vault.xlmOracle);
     const uP = spotOracleMicro(vault.usdcOracle);
-    const navUsdCents =
-      (xP > 0n ? stroopsToUsdCentsCeil(BigInt(vault.totalAllocXlmStroops || "0"), xP) : 0) +
-      (uP > 0n ? stroopsToUsdCentsCeil(BigInt(vault.totalAllocUsdcStroops || "0"), uP) : 0);
-    const navEurCents = eurPerUsd && eurPerUsd > 0 ? Math.round(navUsdCents * eurPerUsd) : null;
-    grossTotalUsdCents += navUsdCents;
+    const xUsd = xP > 0n ? stroopsToUsdCentsCeil(BigInt(vault.totalAllocXlmStroops || "0"), xP) : 0;
+    const uUsd = uP > 0n ? stroopsToUsdCentsCeil(BigInt(vault.totalAllocUsdcStroops || "0"), uP) : 0;
+    const navUsdCents = xUsd + uUsd;
+    grossXlmUsd += xUsd;
+    grossUsdcUsd += uUsd;
     grossTotalXlmStroops += BigInt(vault.totalAllocXlmStroops || "0");
     grossTotalUsdcStroops += BigInt(vault.totalAllocUsdcStroops || "0");
     rows.push({
@@ -229,21 +246,27 @@ export function buildConsolidatedGroupReport(
       xlmStroops: vault.totalAllocXlmStroops,
       usdcStroops: vault.totalAllocUsdcStroops,
       navUsdCents,
-      navEurCents,
+      navEurCents: eurPerUsd && eurPerUsd > 0 ? Math.round(navUsdCents * eurPerUsd) : null,
       laneCount: vault.lanes.length,
       timelockSecs: vault.config.timelockSecs,
       hasPqRoot: vault.config.cfoPqPkHashHex.length === 64,
     });
   }
 
+  const grossTotalUsdCents = grossXlmUsd + grossUsdcUsd;
   const eliminations = detectIntercompanyEliminations(loadedPairs, extras);
-  let [rawElimUsd, rawElimXlm, rawElimUsdc] = [0, 0n, 0n];
+  let [rawElimXlmUsd, rawElimUsdcUsd, rawElimXlm, rawElimUsdc] = [0, 0, 0n, 0n];
   for (const el of eliminations) {
-    rawElimUsd += el.usdCents;
-    if (el.assetCode === "USDC") rawElimUsdc += BigInt(el.amountStroops);
-    else rawElimXlm += BigInt(el.amountStroops);
+    if (el.assetCode === "USDC") {
+      rawElimUsdc += BigInt(el.amountStroops);
+      rawElimUsdcUsd += el.usdCents;
+    } else {
+      rawElimXlm += BigInt(el.amountStroops);
+      rawElimXlmUsd += el.usdCents;
+    }
   }
-  const eliminationUsdCents = Math.min(grossTotalUsdCents, Math.max(0, rawElimUsd));
+  // Per-asset USD cap guarantees a stale USDC elimination never consumes XLM NAV ([IMP-15]).
+  const eliminationUsdCents = Math.min(grossXlmUsd, Math.max(0, rawElimXlmUsd)) + Math.min(grossUsdcUsd, Math.max(0, rawElimUsdcUsd));
   const eliminationXlmStroops = rawElimXlm > grossTotalXlmStroops ? grossTotalXlmStroops : rawElimXlm;
   const eliminationUsdcStroops = rawElimUsdc > grossTotalUsdcStroops ? grossTotalUsdcStroops : rawElimUsdc;
 

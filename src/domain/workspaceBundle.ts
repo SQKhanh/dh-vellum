@@ -38,18 +38,37 @@ function sortDeep(val: unknown): unknown {
   return out;
 }
 
-export function canonicalWorkspacePayloadJson(payload: VellumWorkspacePayload): string {
-  return JSON.stringify(sortDeep(payload));
+/** Deterministic deep key-sorted JSON serializer for tamper-evident cryptographic hashing. */
+export function canonicalJsonStringify(val: unknown): string {
+  return JSON.stringify(sortDeep(val));
 }
 
-function hasBlockedKeysDeep(val: unknown, depth = 0): boolean {
-  if (depth > 8 || !val || typeof val !== "object") return false;
-  if (Array.isArray(val)) return val.some((x) => hasBlockedKeysDeep(x, depth + 1));
-  for (const k of Object.keys(val)) {
-    if (BLOCKED.has(k)) return true;
-    if (hasBlockedKeysDeep((val as Record<string, unknown>)[k], depth + 1)) return true;
+export function canonicalWorkspacePayloadJson(payload: VellumWorkspacePayload): string {
+  return canonicalJsonStringify(payload);
+}
+
+/** Parses JSON while rejecting prototype-pollution keys at arbitrary nesting depth. */
+export function parseJsonNoBlockedKeys(rawText: string): unknown {
+  let blockedHit = false;
+  const parsed: unknown = JSON.parse(rawText, (k, v) => {
+    if (BLOCKED.has(k)) blockedHit = true;
+    return v;
+  });
+  if (blockedHit) throw new Error("Rejected unsafe prototype-pollution key.");
+  const stack: unknown[] = [parsed];
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    if (!cur || typeof cur !== "object") continue;
+    if (Array.isArray(cur)) {
+      for (const item of cur) stack.push(item);
+      continue;
+    }
+    for (const k of Object.keys(cur)) {
+      if (BLOCKED.has(k)) throw new Error("Rejected unsafe prototype-pollution key.");
+      stack.push((cur as Record<string, unknown>)[k]);
+    }
   }
-  return false;
+  return parsed;
 }
 
 export function sanitizeBudgetsMap(raw: unknown): Record<string, Record<number, number>> {
@@ -73,13 +92,19 @@ export function parseWorkspaceBundleStrict(rawText: string): {
   payload: VellumWorkspacePayload;
   declaredSha256Hex: string;
 } {
+  if (!rawText || rawText.length > 2 * 1024 * 1024) {
+    throw new Error("Workspace bundle must be non-empty JSON (<= 2 MB).");
+  }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(rawText);
-  } catch {
+    parsed = parseJsonNoBlockedKeys(rawText);
+  } catch (e) {
+    if (e instanceof Error && /unsafe/i.test(e.message)) {
+      throw new Error("Rejected malformed or unsafe workspace bundle structure.");
+    }
     throw new Error("Invalid .vellum.json syntax.");
   }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || hasBlockedKeysDeep(parsed)) {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error("Rejected malformed or unsafe workspace bundle structure.");
   }
   const b = parsed as Record<string, unknown>;

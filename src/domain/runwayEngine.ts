@@ -31,28 +31,27 @@ const LONG_HORIZONS = [0, 30, 60, 90, 120, 180];
 const isOutflowEvent = (e: LedgerEventItem) =>
   e.kind === "Policy Transfer" || e.kind === "Proposal Settled" || e.kind === "Batch Settled" || e.kind === "Disbursement Settled";
 
-export function deriveRunwaySnapshot(
-  vault: VaultState,
-  macro: MacroStressInput = { xlmShockPct: 0, usdcPriceUsd: 1, burnMultiplierPct: 100 },
-  recurringTemplates: RecurringTemplate[] = [],
-): RunwaySnapshot {
-  const rawXlm = Number.isFinite(macro.xlmShockPct) ? macro.xlmShockPct : 0;
-  const rawUsdc = Number.isFinite(macro.usdcPriceUsd) ? macro.usdcPriceUsd : 1;
-  const rawBurn = Number.isFinite(macro.burnMultiplierPct) ? macro.burnMultiplierPct : 100;
-  const clampXlmPct = Math.max(-60, Math.min(100, rawXlm));
-  const clampUsdc = Math.max(0.95, Math.min(1.03, rawUsdc));
-  const clampBurnPct = Math.max(50, Math.min(300, rawBurn));
+export interface PrecomputedBurnBaseline {
+  baseXp: bigint;
+  baseUp: bigint;
+  dailyFactor: number;
+  totalHistOut: number;
+  perLaneOutflow: Map<number, number>;
+  perLaneRec: Map<number, number>;
+  sourceEvents: LedgerEventItem[];
+}
 
+export function precomputeBurnBaseline(vault: VaultState, recurringTemplates: RecurringTemplate[] = []): PrecomputedBurnBaseline {
   const baseXp = spotOracleMicro(vault.xlmOracle);
   const baseUp = spotOracleMicro(vault.usdcOracle);
-  const shockXp = baseXp > 0n ? BigInt(Math.max(1, Math.round(Number(baseXp) * (1 + clampXlmPct / 100)))) : 0n;
-  const shockUp = BigInt(Math.max(1, Math.round(clampUsdc * 1e8)));
-  const depegTriggered = Number(shockUp) < vault.oracleCfg.minUsdcMicro || Number(shockUp) > vault.oracleCfg.maxUsdcMicro;
-
-  const sourceEvents = vault.recentEvents.filter(isOutflowEvent);
+  const sourceEvents: LedgerEventItem[] = [];
   const perLaneOutflow = new Map<number, number>();
-  let totalHistOut = 0;
-  for (const ev of sourceEvents) {
+  let [totalHistOut, minL, maxL] = [0, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY];
+  for (const ev of vault.recentEvents) {
+    if (!isOutflowEvent(ev)) continue;
+    sourceEvents.push(ev);
+    if (ev.ledger < minL) minL = ev.ledger;
+    if (ev.ledger > maxL) maxL = ev.ledger;
     let usd = ev.usdCents && ev.usdCents > 0 ? ev.usdCents : 0;
     if (!usd && ev.amountStroops) {
       usd = stroopsToUsdCentsCeil(BigInt(ev.amountStroops), ev.assetCode === "USDC" ? baseUp : baseXp);
@@ -61,9 +60,7 @@ export function deriveRunwaySnapshot(
     totalHistOut += usd;
     if (ev.laneId !== null) perLaneOutflow.set(ev.laneId, (perLaneOutflow.get(ev.laneId) ?? 0) + usd);
   }
-  const minL = sourceEvents.length > 0 ? Math.min(...sourceEvents.map((e) => e.ledger)) : vault.ledger.sequence;
-  const maxL = sourceEvents.length > 0 ? Math.max(...sourceEvents.map((e) => e.ledger)) : vault.ledger.sequence;
-  const observedDays = Math.max(1, ((maxL - minL) * 5) / 86_400);
+  const observedDays = sourceEvents.length > 0 ? Math.max(1, ((maxL - minL) * 5) / 86_400) : 1;
   const dailyFactor = observedDays > 1 ? observedDays : 7;
 
   const perLaneRec = new Map<number, number>();
@@ -76,6 +73,27 @@ export function deriveRunwaySnapshot(
       perLaneRec.set(row.laneId, (perLaneRec.get(row.laneId) ?? 0) + Math.round(usd / days));
     }
   }
+  return { baseXp, baseUp, dailyFactor, totalHistOut, perLaneOutflow, perLaneRec, sourceEvents };
+}
+
+export function deriveRunwaySnapshot(
+  vault: VaultState,
+  macro: MacroStressInput = { xlmShockPct: 0, usdcPriceUsd: 1, burnMultiplierPct: 100 },
+  recurringTemplates: RecurringTemplate[] = [],
+  precomputed?: PrecomputedBurnBaseline,
+): RunwaySnapshot {
+  const rawXlm = Number.isFinite(macro.xlmShockPct) ? macro.xlmShockPct : 0;
+  const rawUsdc = Number.isFinite(macro.usdcPriceUsd) ? macro.usdcPriceUsd : 1;
+  const rawBurn = Number.isFinite(macro.burnMultiplierPct) ? macro.burnMultiplierPct : 100;
+  const clampXlmPct = Math.max(-60, Math.min(100, rawXlm));
+  const clampUsdc = Math.max(0.95, Math.min(1.03, rawUsdc));
+  const clampBurnPct = Math.max(50, Math.min(300, rawBurn));
+
+  const { baseXp, baseUp, dailyFactor, totalHistOut, perLaneOutflow, perLaneRec, sourceEvents } =
+    precomputed ?? precomputeBurnBaseline(vault, recurringTemplates);
+  const shockXp = baseXp > 0n ? BigInt(Math.max(1, Math.round(Number(baseXp) * (1 + clampXlmPct / 100)))) : 0n;
+  const shockUp = BigInt(Math.max(1, Math.round(clampUsdc * 1e8)));
+  const depegTriggered = Number(shockUp) < vault.oracleCfg.minUsdcMicro || Number(shockUp) > vault.oracleCfg.maxUsdcMicro;
 
   let [baseNav, shockNav, observedDailyBurnUsdCents, recurringDailyBurnUsdCents] = [0, 0, 0, 0];
   const laneRunways: LaneRunwayItem[] = vault.lanes.map((l: SubAccountLane) => {

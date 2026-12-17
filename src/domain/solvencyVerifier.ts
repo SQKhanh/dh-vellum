@@ -37,29 +37,37 @@ export interface SolvencyProofReport {
   overallVerified: boolean;
 }
 
-const INT_RX = /^-?\d+$/;
+const UNSIGNED_INT_RX = /^\d+$/;
 
-/** Verifies INV-1 conservation using actual on-chain SAC balance rather than derived unallocated delta ([RT9-MED-2]). */
+/** Verifies INV-1 conservation using actual on-chain SAC balance and strict non-negativity ([IMP-8], [IMP-16]). */
 export function verifyAssetEquation(vault: VaultState, asset: "XLM" | "USDC"): SolvencyEquationCheck {
   let laneSum = 0n;
+  let allLanesValid = true;
   for (const lane of vault.lanes) {
-    laneSum += BigInt(asset === "USDC" ? lane.usdcBalanceStroops || "0" : lane.xlmBalanceStroops || "0");
+    const raw = (asset === "USDC" ? lane.usdcBalanceStroops : lane.xlmBalanceStroops) || "0";
+    if (!UNSIGNED_INT_RX.test(raw)) {
+      allLanesValid = false;
+      continue;
+    }
+    laneSum += BigInt(raw);
   }
-  const totalAlloc = BigInt(asset === "USDC" ? vault.totalAllocUsdcStroops || "0" : vault.totalAllocXlmStroops || "0");
+  const rawTotal = (asset === "USDC" ? vault.totalAllocUsdcStroops : vault.totalAllocXlmStroops) || "0";
+  const totalValid = UNSIGNED_INT_RX.test(rawTotal);
+  const totalAlloc = totalValid ? BigInt(rawTotal) : 0n;
   const rawSac = asset === "USDC" ? vault.sacUsdcStroops : vault.sacXlmStroops;
-  const hasSac = typeof rawSac === "string" && INT_RX.test(rawSac);
-  if (!hasSac) {
-    const delta = totalAlloc !== laneSum ? totalAlloc - laneSum : -totalAlloc;
+  const hasSac = typeof rawSac === "string" && UNSIGNED_INT_RX.test(rawSac);
+  if (!hasSac || !allLanesValid || !totalValid) {
+    const delta = !hasSac ? (totalAlloc !== laneSum ? totalAlloc - laneSum : -totalAlloc) : -1n;
     return {
       asset, laneSumStroops: laneSum.toString(), totalAllocatedStroops: totalAlloc.toString(),
-      sacBalanceStroops: "0", unallocatedStroops: (-totalAlloc).toString(),
+      sacBalanceStroops: hasSac ? rawSac : "0", unallocatedStroops: (-totalAlloc).toString(),
       conservationDeltaStroops: delta.toString(), conserved: false,
     };
   }
   const sacBal = BigInt(rawSac);
   const signedUnalloc = sacBal - totalAlloc;
   const allocDelta = totalAlloc - laneSum;
-  const conserved = allocDelta === 0n && sacBal >= totalAlloc && sacBal >= laneSum;
+  const conserved = allocDelta === 0n && sacBal >= totalAlloc && sacBal >= laneSum && laneSum >= 0n && totalAlloc >= 0n && sacBal >= 0n;
   const delta = allocDelta !== 0n ? allocDelta : (sacBal < totalAlloc ? sacBal - totalAlloc : 0n);
   return {
     asset,
@@ -93,7 +101,11 @@ export function buildSolvencyProofReport(params: {
   const ttlChecked = vault.ttlEntries.length > 0;
   const minTtlRem = ttlChecked ? Math.min(...vault.ttlEntries.map((t) => t.remainingLedgers)) : 0;
   const { proposer, auditor } = vault.config;
+  const signerCollision = vault.cfoSigners.some(
+    (s) => s.active && s.addr && (s.addr === proposer || s.addr === auditor || s.addr === vault.vaultId),
+  );
   const rolesDistinct = proposer !== auditor && proposer !== vault.vaultId && auditor !== vault.vaultId &&
+    !signerCollision &&
     !vault.lanes.some((l) => l.delegate === proposer || l.delegate === auditor || l.delegate === vault.vaultId);
 
   const invariants: InvariantCheckRow[] = [

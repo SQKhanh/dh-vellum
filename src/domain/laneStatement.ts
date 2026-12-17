@@ -49,7 +49,7 @@ export function deriveLaneBankStatement(
   let [netWindowX, netWindowU, credX, debX, credU, debU] = [0n, 0n, 0n, 0n, 0n, 0n];
 
   for (const ev of vault.recentEvents) {
-    if (!ev.amountStroops) continue;
+    if (!ev.amountStroops || !/^\d+$/.test(ev.amountStroops)) continue;
     const amt = BigInt(ev.amountStroops);
     if (amt <= 0n) continue;
     const asset: AssetCode = ev.assetCode === "USDC" ? "USDC" : "XLM";
@@ -69,7 +69,7 @@ export function deriveLaneBankStatement(
     moves.push({ id: ev.id, ledger: ev.ledger, txHash: ev.txHash, kind: ev.kind, direction, assetCode: asset, absStroops: amt, detail: ev.detail });
   }
 
-  moves.sort((a, b) => a.ledger - b.ledger || a.id.localeCompare(b.id));
+  moves.sort((a, b) => a.ledger - b.ledger || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const openX = closingX - netWindowX;
   const openU = closingU - netWindowU;
   let [runX, runU] = [openX, openU];
@@ -111,16 +111,11 @@ export function deriveLaneBankStatement(
 }
 
 export function buildLaneStatementCsv(stmt: LaneBankStatement): string {
-  const header = ["Ledger", "Type", "Direction", "Asset", "Delta", "RunningBalance", "Detail", "TxHash"].join(",");
-  const rows = stmt.entries.map((e) => [
-    String(e.ledger),
-    escapeCsvCell(e.kind),
-    e.direction,
-    e.assetCode,
-    formatTokens(e.deltaStroops, 7),
-    formatTokens(e.runningBalanceStroops, 7),
-    escapeCsvCell(e.detail),
-    escapeCsvCell(e.txHash),
-  ].join(","));
-  return [header, ...rows].join("\n");
+  const lines = new Array<string>(stmt.entries.length + 1);
+  lines[0] = "Ledger,Type,Direction,Asset,Delta,RunningBalance,Detail,TxHash";
+  for (let i = 0; i < stmt.entries.length; i++) {
+    const e = stmt.entries[i];
+    lines[i + 1] = `${e.ledger},${escapeCsvCell(e.kind)},${e.direction},${e.assetCode},${formatTokens(e.deltaStroops, 7)},${formatTokens(e.runningBalanceStroops, 7)},${escapeCsvCell(e.detail)},${escapeCsvCell(e.txHash)}`;
+  }
+  return lines.join("\n");
 }

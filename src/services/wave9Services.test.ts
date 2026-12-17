@@ -1,10 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { TESTNET_PASSPHRASE } from "@/adapters/constants";
 import { generateMlDsa65Bundle, hexToBytes, sha256Bytes, signMlDsa65Digest } from "@/adapters/crypto";
+import * as stellarRpc from "@/adapters/stellarRpc";
 import { buildApprovalPreimage } from "@/adapters/xdrCodec";
+import deployment from "@/config/testnet-deployment.json";
 import { defaultSavedVaults } from "@/domain/storageAdapter";
 import { makeMockVaultState } from "@/domain/testFixtures";
 import { verifyColdApprovalPacket } from "./coldApprovalRelay";
+import { clearSolvencyAttestCache, runLiveSolvencyVerification } from "./solvencyService";
+import * as vaultReader from "./vaultReader";
 
 describe("Wave 9 Vellum OS 5.0 — Cold ML-DSA-65 Service Verification ([20.1])", () => {
   it("verifies air-gapped ML-DSA-65 packets & blocks tampering, wrong manifest, wrong vault, or expired ledger", async () => {
@@ -85,5 +89,44 @@ describe("Wave 9 Vellum OS 5.0 — Cold ML-DSA-65 Service Verification ([20.1])"
       ),
     ).rejects.toThrow(/not an active CFO root signer/);
     expect(hexToBytes(pq.pkHashHex)).toHaveLength(32);
+  });
+
+  it("memoizes immutable factory attestations across repeat runLiveSolvencyVerification calls while refreshing live SAC state", async () => {
+    clearSolvencyAttestCache();
+    const v = makeMockVaultState({ vaultId: defaultSavedVaults()[0].vaultId, sacXlmStroops: "10000000000", sacUsdcStroops: "2000000000" });
+    v.lanes = [{ ...v.lanes[0], xlmBalanceStroops: "10000000000", usdcBalanceStroops: "2000000000" }];
+    v.totalAllocXlmStroops = "10000000000";
+    v.totalAllocUsdcStroops = "2000000000";
+    const loadSpy = vi.spyOn(vaultReader, "loadVaultState").mockResolvedValue(v);
+    const simSpy = vi.spyOn(stellarRpc, "simulateReadOnlyOnNetwork").mockImplementation(async (_net, _cid, fn) => ({
+      ok: true,
+      value: fn === "is_vault" ? true : hexToBytes(deployment.vaultWasmHash),
+      minResourceFee: 100,
+    }));
+    try {
+      const r1 = await runLiveSolvencyVerification(v.vaultId, "testnet");
+      expect(r1.factoryVerified).toBe(true);
+      expect(simSpy).toHaveBeenCalledTimes(2);
+      const r2 = await runLiveSolvencyVerification(v.vaultId, "testnet");
+      expect(r2.factoryVerified).toBe(true);
+      expect(simSpy).toHaveBeenCalledTimes(2);
+      expect(loadSpy).toHaveBeenCalledTimes(2);
+
+      // Unverified factory results must NOT cache permanently
+      clearSolvencyAttestCache();
+      simSpy.mockImplementation(async (_net, _cid, fn) => ({
+        ok: true,
+        value: fn === "is_vault" ? false : hexToBytes(deployment.vaultWasmHash),
+        minResourceFee: 100,
+      }));
+      const r3 = await runLiveSolvencyVerification(v.vaultId, "testnet");
+      expect(r3.factoryVerified).toBe(false);
+      await runLiveSolvencyVerification(v.vaultId, "testnet");
+      expect(simSpy).toHaveBeenCalledTimes(6);
+    } finally {
+      loadSpy.mockRestore();
+      simSpy.mockRestore();
+      clearSolvencyAttestCache();
+    }
   });
 });

@@ -1,6 +1,6 @@
 import type { RecurringTemplate } from "./apPayroll";
 import { spotOracleMicro, stroopsToUsdCentsCeil } from "./policyMath";
-import { deriveRunwaySnapshot, type RunwaySnapshot } from "./runwayEngine";
+import { deriveRunwaySnapshot, precomputeBurnBaseline, type RunwaySnapshot } from "./runwayEngine";
 import { createBrowserStorageAdapter, safeJsonParse, type StorageAdapter } from "./storageAdapter";
 import type { VaultState } from "./types";
 
@@ -120,9 +120,10 @@ export function deriveThreeScenarioMatrix(
   recurringTemplates: RecurringTemplate[] = [],
   eurPerUsd: number | null = null,
 ): BoardScenarioSummary[] {
-  const base = deriveRunwaySnapshot(vault, { xlmShockPct: 0, usdcPriceUsd: 1, burnMultiplierPct: 100 }, recurringTemplates);
-  const winter = deriveRunwaySnapshot(vault, { xlmShockPct: -50, usdcPriceUsd: 0.99, burnMultiplierPct: 100 }, recurringTemplates);
-  const scale = deriveRunwaySnapshot(vault, { xlmShockPct: 0, usdcPriceUsd: 1, burnMultiplierPct: 200 }, recurringTemplates);
+  const baseline = precomputeBurnBaseline(vault, recurringTemplates);
+  const base = deriveRunwaySnapshot(vault, { xlmShockPct: 0, usdcPriceUsd: 1, burnMultiplierPct: 100 }, recurringTemplates, baseline);
+  const winter = deriveRunwaySnapshot(vault, { xlmShockPct: -50, usdcPriceUsd: 0.99, burnMultiplierPct: 100 }, recurringTemplates, baseline);
+  const scale = deriveRunwaySnapshot(vault, { xlmShockPct: 0, usdcPriceUsd: 1, burnMultiplierPct: 200 }, recurringTemplates, baseline);
   const rwa = computeRwaYieldPlan(vault, scale, rwaPrefs, eurPerUsd);
   const scaleExtra = rwa.extraRunwayDays ?? 0;
 

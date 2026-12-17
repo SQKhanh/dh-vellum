@@ -12,6 +12,12 @@ const toHexOrNull = (val: unknown): string | null => {
   return typeof val === "string" && /^[0-9a-f]{64}$/i.test(val) ? val : null;
 };
 
+const attestCache = new Map<string, { factoryVerified: boolean; expectedWasmSha256Hex: string }>();
+
+export function clearSolvencyAttestCache(): void {
+  attestCache.clear();
+}
+
 export async function runLiveSolvencyVerification(
   vaultId: string,
   network: NetworkId = "testnet",
@@ -19,18 +25,29 @@ export async function runLiveSolvencyVerification(
   const clean = vaultId.trim();
   if (!/^C[A-Z2-7]{55}$/.test(clean)) throw new Error("Enter a valid 56-character Soroban vault contract C... address.");
 
+  const attestKey = `${network}:${deployment.factoryId}:${clean}`;
+  const cachedAttest = network === "testnet" ? attestCache.get(attestKey) : undefined;
+
   const [vault, factoryChk, wasmChk] = await Promise.all([
     loadVaultState(clean, { forceRefresh: true, network }),
-    network === "testnet"
+    network === "testnet" && !cachedAttest
       ? simulateReadOnlyOnNetwork<boolean>("testnet", deployment.factoryId, "is_vault", new Address(clean).toScVal()).catch(() => null)
       : Promise.resolve(null),
-    network === "testnet"
+    network === "testnet" && !cachedAttest
       ? simulateReadOnlyOnNetwork<unknown>("testnet", deployment.factoryId, "get_wasm_hash").catch(() => null)
       : Promise.resolve(null),
   ]);
 
-  const factoryVerified = factoryChk && factoryChk.ok ? Boolean(factoryChk.value) : null;
-  const expectedWasmSha256Hex = wasmChk && wasmChk.ok ? toHexOrNull(wasmChk.value) : (network === "testnet" ? deployment.vaultWasmHash : null);
+  const factoryVerified = cachedAttest
+    ? cachedAttest.factoryVerified
+    : factoryChk && factoryChk.ok ? Boolean(factoryChk.value) : null;
+  const expectedWasmSha256Hex = cachedAttest
+    ? cachedAttest.expectedWasmSha256Hex
+    : wasmChk && wasmChk.ok ? toHexOrNull(wasmChk.value) : (network === "testnet" ? deployment.vaultWasmHash : null);
+
+  if (network === "testnet" && !cachedAttest && factoryVerified === true && expectedWasmSha256Hex) {
+    attestCache.set(attestKey, { factoryVerified: true, expectedWasmSha256Hex });
+  }
 
   return buildSolvencyProofReport({
     vault,
