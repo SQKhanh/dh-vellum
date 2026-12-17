@@ -176,12 +176,14 @@ export function summarizeHorizonOrderbookDepth(params: {
 
   const bestBidPrice = validBids.length > 0 ? validBids[0].p : null;
   const bestAskPrice = validAsks.length > 0 ? validAsks[0].p : null;
-  const midPrice = bestBidPrice !== null && bestAskPrice !== null
-    ? (bestBidPrice + bestAskPrice) / 2
+  const midRaw = bestBidPrice !== null && bestAskPrice !== null
+    ? bestBidPrice / 2 + bestAskPrice / 2
     : (bestBidPrice ?? bestAskPrice);
-  const spreadBps = bestBidPrice !== null && bestAskPrice !== null && midPrice && midPrice > 0 && bestAskPrice >= bestBidPrice
-    ? Math.min(100_000, Math.round(((bestAskPrice - bestBidPrice) / midPrice) * 10_000))
+  const midPrice = midRaw !== null && Number.isFinite(midRaw) && midRaw > 0 ? midRaw : null;
+  const spreadRaw = bestBidPrice !== null && bestAskPrice !== null && midPrice !== null && bestAskPrice >= bestBidPrice
+    ? ((bestAskPrice - bestBidPrice) / midPrice) * 10_000
     : null;
+  const spreadBps = spreadRaw !== null ? (Number.isFinite(spreadRaw) ? Math.min(100_000, Math.round(spreadRaw)) : 100_000) : null;
 
   const bidDepthCounter = validBids.reduce((s, b) => s + b.a, 0);
   const askDepthCounter = validAsks.reduce((s, a) => s + a.a * a.p, 0);

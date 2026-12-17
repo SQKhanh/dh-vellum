@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, Info } from "lucide-react";
 import deployment from "@/config/testnet-deployment.json";
 import type { CommandExecution } from "@/domain/commandEngine";
@@ -56,6 +56,7 @@ export default function HomePage() {
   const [freighterAddr, setFreighterAddr] = useState<string | null>(null);
   const [deploying, setDeploying] = useState(false);
   const [deployingSub, setDeployingSub] = useState(false);
+  const deploySubLockRef = useRef(false);
   const [refreshing, setRefreshing] = useState(false);
   const [showBanner, setShowBanner] = useState(true);
   const [tourOpen, setTourOpen] = useState(false);
@@ -145,6 +146,8 @@ export default function HomePage() {
   };
 
   const deploySubsidiary = async () => {
+    if (deploySubLockRef.current) return;
+    deploySubLockRef.current = true;
     setDeployingSub(true);
     try {
       const res = await deploySubsidiarySandboxEntity();
@@ -152,7 +155,7 @@ export default function HomePage() {
       setVaultCacheByKey((m) => ({ ...m, [`testnet:${res.entity.vaultId}`]: res.vault }));
       notify(`Subsidiary Sandbox live (${res.entity.vaultId.slice(0, 10)}...) — Group Consolidation ready`, "ok");
     } catch (e) { notify(e instanceof Error ? e.message : "Subsidiary deploy failed", "error"); }
-    finally { setDeployingSub(false); }
+    finally { deploySubLockRef.current = false; setDeployingSub(false); }
   };
 
   const handleCommandExec = (exec: CommandExecution) => {

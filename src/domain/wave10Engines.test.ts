@@ -180,4 +180,70 @@ describe("Wave 10 Vellum OS 6.0 — IFRS Multi-Entity, Atomic Batch Receipt & SE
       expect(c.complianceTier.length).toBeGreaterThan(5);
     }
   });
+
+  it("prevents double-elimination when an external payout shares amountStroops with an intercompany payout ([RT16-MED-1])", () => {
+    const parent = makeMockVaultState();
+    parent.vaultId = "C" + "A".repeat(55);
+    parent.totalAllocUsdcStroops = "500000000";
+    const sub = makeMockVaultState();
+    sub.vaultId = "C" + "B".repeat(55);
+    sub.totalAllocUsdcStroops = "500000000";
+    sub.config = { ...sub.config, proposer: "G" + "C".repeat(55) };
+    sub.lanes = sub.lanes.map((l, idx) => ({
+      ...l,
+      muxedAddress: `W${String(idx + 1).repeat(55)}`,
+      delegate: `G${String(idx + 4).repeat(55)}`,
+    }));
+
+    const extHash = "1".repeat(64);
+    const intercoHash = "2".repeat(64);
+    parent.recentEvents = [
+      {
+        id: "ev-ext-out", ledger: 6100, txHash: extHash, kind: "Disbursement Settled",
+        laneId: 101, muxedAddress: null, assetCode: "USDC", amountStroops: "100000000", detail: "External Vendor Payout",
+      },
+      {
+        id: "ev-ic-out", ledger: 6101, txHash: intercoHash, kind: "Disbursement Settled",
+        laneId: 101, muxedAddress: null, assetCode: "USDC", amountStroops: "100000000", detail: "Intercompany Sub Transfer",
+      },
+    ];
+    sub.recentEvents = [
+      {
+        id: "ev-ic-in", ledger: 6101, txHash: intercoHash, kind: "Muxed Deposit",
+        laneId: 101, muxedAddress: sub.lanes[0].muxedAddress, assetCode: "USDC", amountStroops: "100000000", detail: "From Parent",
+      },
+    ];
+    parent.disbursements = [
+      {
+        id: 1, proposer: parent.config.proposer,
+        items: [{ laneId: 101, assetCode: "USDC", assetAddress: parent.config.usdcSac, to: sub.lanes[0].muxedAddress, amountStroops: "100000000" }],
+        manifestHashHex: "cd".repeat(32), totalUsdCents: 10_000, createdTs: 1, executableAfterTs: 2, expiresAtTs: 99,
+        status: "Executed", approvalWeight: 1, pqApproved: false, approvalKind: "Sandbox P-256",
+      },
+    ];
+
+    const rep = buildConsolidatedGroupReport([
+      { entity: { vaultId: parent.vaultId, name: "Parent", network: "testnet", preset: "enterprise", pinned: true, addedAtIso: "" }, vault: parent },
+      { entity: { vaultId: sub.vaultId, name: "Sub", network: "testnet", preset: "startup", pinned: false, addedAtIso: "" }, vault: sub },
+    ], null, "testnet");
+
+    expect(rep.eliminations).toHaveLength(1);
+    expect(rep.eliminationUsdcStroops).toBe(100_000_000n);
+    expect(rep.totalUsdcStroops).toBe(900_000_000n);
+  });
+
+  it("prevents Infinity overflow in midPrice under extreme 1e308 Horizon orderbook prices ([RT16-LOW-2])", () => {
+    const extreme = summarizeHorizonOrderbookDepth({
+      pairLabel: "XLM/USDC",
+      sourceLabel: "Testnet Horizon SDEX",
+      network: "testnet",
+      counterAsset: "USDC",
+      bids: [{ price: "1e308", amount: "1e308" }],
+      asks: [{ price: "1e308", amount: "1e308" }],
+    });
+    expect(extreme.midPrice).not.toBeNull();
+    expect(Number.isFinite(extreme.midPrice)).toBe(true);
+    expect(Number.isFinite(extreme.askDepthCounter)).toBe(true);
+    expect(Number.isFinite(extreme.totalDepthCounter)).toBe(true);
+  });
 });

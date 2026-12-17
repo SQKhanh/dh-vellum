@@ -93,11 +93,13 @@ export function detectIntercompanyEliminations(
   const ownerMap = buildOwnedParticipantMap(loaded);
   const out: IntercompanyEliminationItem[] = [];
   const seen = new Set<string>();
+  const matchedTxQueues = new Map<string, string[]>();
 
-  const pushUnique = (dedupeKey: string, item: IntercompanyEliminationItem) => {
-    if (seen.has(dedupeKey) || BigInt(item.amountStroops) <= 0n || item.fromVaultId === item.toVaultId) return;
+  const pushUnique = (dedupeKey: string, item: IntercompanyEliminationItem): boolean => {
+    if (seen.has(dedupeKey) || BigInt(item.amountStroops) <= 0n || item.fromVaultId === item.toVaultId) return false;
     seen.add(dedupeKey);
     out.push(item);
+    return true;
   };
 
   for (const src of loaded) {
@@ -123,7 +125,7 @@ export function detectIntercompanyEliminations(
           (dEv) => dEv.txHash === ev.txHash && dEv.kind === "Muxed Deposit" && dEv.amountStroops === ev.amountStroops && (dEv.assetCode ?? "XLM") === asset,
         );
         if (matchedCredit) {
-          pushUnique(`tx:${ev.txHash}:${asset}:${src.vault.vaultId}:${dst.vault.vaultId}`, {
+          const added = pushUnique(`tx:${ev.txHash}:${asset}:${src.vault.vaultId}:${dst.vault.vaultId}`, {
             id: `elim-tx-${ev.txHash.slice(0, 10)}-${asset}`,
             fromVaultId: src.vault.vaultId, fromEntityName: src.entity.name,
             toVaultId: dst.vault.vaultId, toEntityName: dst.entity.name,
@@ -132,6 +134,12 @@ export function detectIntercompanyEliminations(
             journalEntry: `DR Intercompany Payable (${dst.entity.name}) / CR Intercompany Receivable (${src.entity.name})`,
             reference: `TX ${ev.txHash.slice(0, 10)}...`,
           });
+          if (added) {
+            const qKey = `${src.vault.vaultId}|${dst.vault.vaultId}|${asset}|${amt.toString()}`;
+            const q = matchedTxQueues.get(qKey) ?? [];
+            q.push(ev.txHash);
+            matchedTxQueues.set(qKey, q);
+          }
         }
       }
     }
@@ -143,8 +151,18 @@ export function detectIntercompanyEliminations(
         const targetOwner = ownerMap.get(it.to);
         if (!targetOwner || targetOwner.vaultId === src.vault.vaultId) continue;
         const amt = BigInt(it.amountStroops || "0");
-        const txRef = src.vault.recentEvents.find((e) => e.kind === "Disbursement Settled" && e.amountStroops === it.amountStroops)?.txHash;
-        const dedupe = txRef ? `tx:${txRef}:${it.assetCode}:${src.vault.vaultId}:${targetOwner.vaultId}` : `disb:${src.vault.vaultId}:${disb.id}:${i}`;
+        const qKey = `${src.vault.vaultId}|${targetOwner.vaultId}|${it.assetCode}|${amt.toString()}`;
+        const queue = matchedTxQueues.get(qKey);
+        const matchedTxHash = disb.status === "Executed"
+          ? queue?.find((h) => src.vault.recentEvents.some(
+              (e) => e.txHash === h && (e.kind === "Disbursement Settled" || e.kind === "Policy Transfer") && (e.assetCode ?? "XLM") === it.assetCode && e.amountStroops === it.amountStroops,
+            ))
+          : undefined;
+        let dedupe = `disb:${src.vault.vaultId}:${disb.id}:${i}`;
+        if (matchedTxHash && queue) {
+          queue.splice(queue.indexOf(matchedTxHash), 1);
+          dedupe = `tx:${matchedTxHash}:${it.assetCode}:${src.vault.vaultId}:${targetOwner.vaultId}`;
+        }
         pushUnique(dedupe, {
           id: `elim-disb-${src.vault.vaultId.slice(0, 6)}-${disb.id}-${i}`,
           fromVaultId: src.vault.vaultId, fromEntityName: src.entity.name,

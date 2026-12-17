@@ -8,7 +8,7 @@ import { buildConsolidatedGroupReport } from "@/domain/multiEntityReport";
 import { makeMockVaultState } from "@/domain/testFixtures";
 import { signBatchAllocationCertificate } from "@/services/receiptService";
 import { AdaptivePolicyMatrixCard } from "./AdaptivePolicyMatrixCard";
-import { AnchorCorridorDeskCard } from "./AnchorCorridorDeskCard";
+import { AnchorCorridorDeskCard, createDepthSyncController } from "./AnchorCorridorDeskCard";
 import { GroupConsolidationSection } from "./shared/GroupConsolidationSection";
 
 describe("Wave 10 Vellum OS 6.0 — Minor Fixes & UI Components Verification", () => {
@@ -96,5 +96,50 @@ describe("Wave 10 Vellum OS 6.0 — Minor Fixes & UI Components Verification", (
       { assetCode: "XLM", totalAmount: "40.0000000", transferCount: 1 },
       { assetCode: "USDC", totalAmount: "25.0000000", transferCount: 1 },
     ]);
+  });
+
+  it("ignores stale EURC Refresh Depth responses after rapid switch to USDC and preserves synchronous Subsidiary lock ([RT16-MED-2], [RT16-LOW-1])", async () => {
+    type DepthRows = Parameters<Parameters<typeof createDepthSyncController>[1]>[0];
+    const pending: Array<{ resolve: (r: DepthRows) => void; reject: (e: Error) => void }> = [];
+    const fetchSpy = vi.fn(() => new Promise<DepthRows>((resolve, reject) => { pending.push({ resolve, reject }); }));
+    let latestRows: DepthRows = [];
+    const loadingStates: boolean[] = [];
+
+    const ctrl = createDepthSyncController(
+      fetchSpy,
+      (rows) => { latestRows = rows; },
+      (b) => { loadingStates.push(b); },
+    );
+
+    const eurcSlow = ctrl.run("EURC", "testnet", true);
+    const usdcFast = ctrl.run("USDC", "testnet", false);
+
+    pending[1].resolve([{
+      pairLabel: "XLM/USDC", sourceLabel: "Testnet Horizon SDEX", network: "testnet", counterAsset: "USDC",
+      bestBidPrice: 0.11, bestAskPrice: 0.112, midPrice: 0.111, spreadBps: 180,
+      bidDepthCounter: 1000, askDepthCounter: 1000, totalDepthCounter: 2000, bidLevels: 2, askLevels: 2,
+    }]);
+    await usdcFast;
+    expect(latestRows[0]?.pairLabel).toBe("XLM/USDC");
+    expect(loadingStates.at(-1)).toBe(false);
+
+    pending[0].resolve([{
+      pairLabel: "USDC/EURC", sourceLabel: "Mainnet Circle EURC SDEX Reference", network: "mainnet", counterAsset: "EURC",
+      bestBidPrice: 0.94, bestAskPrice: 0.941, midPrice: 0.9405, spreadBps: 11,
+      bidDepthCounter: 5000, askDepthCounter: 5000, totalDepthCounter: 10000, bidLevels: 5, askLevels: 5,
+    }]);
+    await eurcSlow;
+    expect(latestRows[0]?.pairLabel).toBe("XLM/USDC");
+
+    const eurcReject = ctrl.run("EURC", "testnet", true);
+    const usdcSecond = ctrl.run("USDC", "testnet", false);
+    pending[2].reject(new Error("Simulated stale timeout"));
+    await eurcReject;
+    expect(latestRows[0]?.pairLabel).toBe("XLM/USDC");
+    pending[3].resolve([]);
+    await usdcSecond;
+
+    const pageSrc = fs.readFileSync(path.join(process.cwd(), "src", "app", "page.tsx"), "utf8");
+    expect(pageSrc).toContain("deploySubLockRef.current");
   });
 });

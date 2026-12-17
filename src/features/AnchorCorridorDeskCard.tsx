@@ -7,9 +7,29 @@ import {
   parseBoundedAnchorUsdCents, STELLAR_ANCHOR_CORRIDORS, type SdexOrderbookDepthSummary,
 } from "@/domain/anchorCorridors";
 import { formatUsdCents } from "@/domain/policyMath";
+import type { NetworkId } from "@/domain/storageAdapter";
 import type { AssetCode, FxAssetCode } from "@/domain/types";
 import { loadCorridorSdexDepth, loadLiveEurRate } from "@/services/stellarFxService";
 import { Panel, StatusLabel, useVaultNetwork } from "./shared/StatusHelpers";
+
+export function createDepthSyncController(
+  fetchDepth: (asset: Extract<FxAssetCode, "USDC" | "EURC">, net: NetworkId, force: boolean) => Promise<SdexOrderbookDepthSummary[]>,
+  onRows: (rows: SdexOrderbookDepthSummary[]) => void,
+  onLoading: (busy: boolean) => void,
+) {
+  let activeId = 0;
+  return {
+    run(asset: Extract<FxAssetCode, "USDC" | "EURC">, net: NetworkId, force: boolean) {
+      const reqId = ++activeId;
+      onLoading(true);
+      return fetchDepth(asset, net, force)
+        .then((rows) => { if (reqId === activeId) onRows(rows); })
+        .catch(() => { if (reqId === activeId) onRows([]); })
+        .finally(() => { if (reqId === activeId) onLoading(false); });
+    },
+    cancel() { activeId += 1; },
+  };
+}
 
 export function AnchorCorridorDeskCard({
   onPrefillSdex,
@@ -26,6 +46,7 @@ export function AnchorCorridorDeskCard({
   const [depthRows, setDepthRows] = useState<SdexOrderbookDepthSummary[]>([]);
   const [loadingDepth, setLoadingDepth] = useState(false);
   const [checkedFields, setCheckedFields] = useState<Record<string, boolean>>({});
+  const [depthCtrl] = useState(() => createDepthSyncController(loadCorridorSdexDepth, setDepthRows, setLoadingDepth));
 
   useEffect(() => {
     let cancelled = false;
@@ -44,14 +65,9 @@ export function AnchorCorridorDeskCard({
   const clampedUsdStr = (cmp.principalUsdCents / 100).toFixed(2);
 
   useEffect(() => {
-    let cancelled = false;
-    setLoadingDepth(true);
-    void loadCorridorSdexDepth(cmp.corridor.settlementAsset, network)
-      .then((rows) => { if (!cancelled) setDepthRows(rows); })
-      .catch(() => { if (!cancelled) setDepthRows([]); })
-      .finally(() => { if (!cancelled) setLoadingDepth(false); });
-    return () => { cancelled = true; };
-  }, [cmp.corridor.settlementAsset, network]);
+    void depthCtrl.run(cmp.corridor.settlementAsset, network, false);
+    return () => { depthCtrl.cancel(); };
+  }, [cmp.corridor.settlementAsset, network, depthCtrl]);
 
   const verifiedFieldCount = cmp.corridor.complianceFields.filter((f) => Boolean(checkedFields[`${cmp.corridor.id}:${f.fieldKey}`])).length;
 
@@ -145,12 +161,7 @@ export function AnchorCorridorDeskCard({
               <button
                 type="button"
                 disabled={loadingDepth}
-                onClick={() => {
-                  setLoadingDepth(true);
-                  void loadCorridorSdexDepth(cmp.corridor.settlementAsset, network, true)
-                    .then(setDepthRows)
-                    .finally(() => setLoadingDepth(false));
-                }}
+                onClick={() => void depthCtrl.run(cmp.corridor.settlementAsset, network, true)}
                 className="btn-secondary inline-flex min-h-[44px] items-center gap-1.5 px-2.5 text-xs font-medium"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
