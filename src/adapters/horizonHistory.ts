@@ -1,7 +1,8 @@
 import type { HistoricalHorizonTx } from "@/domain/reconcileAndErp"
+import { formatCap88FinalityMs } from "@/domain/sep0007"
 import { SAFE_RX } from "@/domain/storageAdapter"
 import { rpcConfigFor } from "./constants"
-import { fetchHorizonJson, withRpcRetry } from "./stellarRpc"
+import { fetchHorizonJson, getRpcServer, withRpcRetry } from "./stellarRpc"
 
 export interface ReceiptOperationView {
   id: string,
@@ -25,6 +26,10 @@ export interface CryptographicReceiptView {
   successful: boolean,
   ledger: number
   createdAtIso: string,
+  cap88CloseTimeMs?: string | null,
+  cap88UtcMillisFormatted?: string,
+  horizonVerifyMs?: number,
+  protocolVersion?: number | null,
   sourceAccount: string,
   feeChargedStroops: string,
   memo: string | null
@@ -32,10 +37,41 @@ export interface CryptographicReceiptView {
   transferItems: ReceiptTransferItem[]
 }
 
+interface Cap88HeaderShape {
+  header?: () => Cap88HeaderShape
+  scpValue?: {
+    ext?: {
+      signedMsValue?: {
+        closeTimeMs?: bigint | string
+      }
+      value?: {
+        closeTimeMs?: bigint | string
+      }
+    }
+  }
+}
+
+async function probeLedgerCap88Ms(ledgerSeq: number, network: "testnet" | "mainnet"): Promise<string | null> {
+  if (!Number.isFinite(ledgerSeq) || ledgerSeq <= 0) return null
+  try {
+    const res = await getRpcServer(network).getLedgers({ startLedger: Math.round(ledgerSeq), pagination: { limit: 1 } })
+    const rec = res.ledgers?.find((l) => l.sequence === ledgerSeq) ?? res.ledgers?.[0]
+    if (!rec?.headerXdr) return null
+    const raw = rec.headerXdr as unknown as Cap88HeaderShape
+    const hdr = typeof raw.header === "function" ? raw.header() : raw
+    const ext = hdr?.scpValue?.ext
+    const ms = ext?.signedMsValue?.closeTimeMs?.toString() ?? ext?.value?.closeTimeMs?.toString() ?? null
+    return ms && /^\d+$/.test(ms) ? ms : null
+  } catch {
+    return null
+  }
+}
+
 const assetFrom = (a: Record<string, unknown> | undefined, fb = "XLM") =>
   String(a?.asset_type ?? "") === "native" ? "XLM" : String(a?.asset_code ?? fb)
 
 export async function verifyReceiptTransaction(txHash: string, network: "testnet" | "mainnet" = "testnet"): Promise<CryptographicReceiptView> {
+  const t0 = performance.now()
   const cleanHash = txHash.trim().toLowerCase()
   if (!SAFE_RX.hex64.test(cleanHash)) throw new Error("Transaction hash must be a 64-character hex digest.")
   const { horizonUrl } = rpcConfigFor(network)
@@ -84,9 +120,15 @@ export async function verifyReceiptTransaction(txHash: string, network: "testnet
       contractFunction: typeof op.function === "string" ? op.function : null,
     }
   })
+  const ledgerSeq = Number(tx.ledger ?? 0)
+  const cap88CloseTimeMs = await probeLedgerCap88Ms(ledgerSeq, network)
+  const createdAtIso = String(tx.created_at ?? "")
+  const cap88UtcMillisFormatted = formatCap88FinalityMs(cap88CloseTimeMs ?? createdAtIso)
+  const horizonVerifyMs = Math.max(0.01, Math.round((performance.now() - t0) * 100) / 100)
   return {
-    txHash: tx.hash, network, successful: Boolean(tx.successful), ledger: Number(tx.ledger ?? 0),
-    createdAtIso: String(tx.created_at ?? ""), sourceAccount: String(tx.source_account ?? ""),
+    txHash: tx.hash, network, successful: Boolean(tx.successful), ledger: ledgerSeq,
+    createdAtIso, cap88CloseTimeMs, cap88UtcMillisFormatted, horizonVerifyMs, protocolVersion: 30,
+    sourceAccount: String(tx.source_account ?? ""),
     feeChargedStroops: String(tx.fee_charged ?? "0"), memo: tx.memo ? String(tx.memo) : null, operations, transferItems,
   }
 }

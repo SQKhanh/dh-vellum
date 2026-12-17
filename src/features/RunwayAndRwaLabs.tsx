@@ -1,31 +1,22 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
-import { Activity, ArrowRightLeft, RotateCcw, TrendingUp, X } from "lucide-react"
+import { useMemo, useState } from "react"
+import { Activity, ArrowRightLeft, RotateCcw, X } from "lucide-react"
 import type { RecurringTemplate } from "@/domain/apPayroll"
 import { explorerTxUrl } from "@/domain/links"
 import { formatUsdCents } from "@/domain/policyMath"
 import { deriveRunwaySnapshot, type DeficitRebalanceSuggestion, type MacroStressInput, type RunwaySnapshot } from "@/domain/runwayEngine"
-import {
-  computeRwaYieldPlan, deriveThreeScenarioMatrix, formatEurCents, loadRwaSweepPrefs, saveRwaSweepPrefs,
-  type RwaProductId, type RwaScaleMode, type RwaSweepInput,
-} from "@/domain/rwaYieldLab"
+import { deriveThreeScenarioMatrix, loadRwaSweepPrefs } from "@/domain/rwaYieldLab"
 import type { VaultState } from "@/domain/types"
 import { AP_STORE_UPDATED_EVENT, defaultApStore } from "@/services/apStoreService"
-import { loadLiveEurRate } from "@/services/stellarFxService"
 import { ThreeScenarioMatrixTable } from "./shared/ClearSignWidgets"
 import { Panel, StatusLabel, useVaultNetwork } from "./shared/StatusHelpers"
-import { Btn, CLS, ExtLink, RangeField, RowPanel, SelectField, StatGrid, useSyncEvents } from "./shared/UiPrimitives"
+import { Btn, CLS, ExtLink, RangeField, RowPanel, StatGrid, useSyncEvents } from "./shared/UiPrimitives"
 
 const FAN_LINES = [
   { key: "baseUsdCents", col: "var(--accent-ok)", w: "2", dash: "5 3" },
   { key: "stressUsdCents", col: "var(--accent-primary)", w: "2.5", dash: undefined },
   { key: "bearUsdCents", col: "var(--accent-danger)", w: "1.8", dash: "2 3" },
-] as const
-const RWA_SCALES = [
-  ["live", "Live Vault USDC Reserves"],
-  ["250k", "$250K Corporate Treasury Sim"],
-  ["1m", "$1.0M Enterprise Treasury Sim"],
 ] as const
 
 export function RunwayStressGrid({ snap, activeMacro, onChangeMacro, onResetMacro, onOpenDrawer, onSelectDay }: {
@@ -201,61 +192,6 @@ export function RunwayLabCard({ vault, externalMacro, onStageRebalance }: {
       )}
       <ThreeScenarioMatrixTable scenarios={scenarios} />
       {drawerOpen && <RunwayTraceDrawer snap={snap} tracedDay={tracedDay} onClose={() => setDrawerOpen(false)} />}
-    </Panel>
-  )
-}
-
-export function RwaYieldLabCard({ vault, runway }: {
-  vault: VaultState,
-  runway: RunwaySnapshot
-}) {
-  const [prefs, setPrefs] = useState<RwaSweepInput>(() => loadRwaSweepPrefs()), [eurPerUsd, setEurPerUsd] = useState<number | null>(null)
-  useEffect(() => { void loadLiveEurRate().then((r) => r && setEurPerUsd(r.eurPerUsd)).catch(() => {}) }, [])
-  const update = (patch: Partial<RwaSweepInput>) => setPrefs((cur) => {
-    const next = { ...cur, ...patch }
-    saveRwaSweepPrefs(next)
-    return next
-  })
-  const plan = useMemo(() => computeRwaYieldPlan(vault, runway, prefs, eurPerUsd), [vault, runway, prefs, eurPerUsd])
-  const badge = plan.sweepableIdleUsdCents > 0 ? `Sweepable ${formatUsdCents(plan.sweepableIdleUsdCents)}` : "100% Operating Buffer"
-  const eurStr = plan.sweepableEurCents !== null ? ` (${formatEurCents(plan.sweepableEurCents)})` : ""
-  return (
-    <Panel
-      title="Stellar RWA Idle-Cash Sweep & T-Bill Yield Lab"
-      subtitle={`${plan.issuerLabel} · Splits operating buffer from sweepable idle USDC reserves.`}
-      right={<StatusLabel tone={plan.sweepableIdleUsdCents > 0 ? "ok" : "neutral"} text={badge} />}
-    >
-      <StatGrid items={[
-        { label: `Operating Buffer (${plan.operatingBufferDays}d)`, value: formatUsdCents(plan.operatingBufferUsdCents) },
-        { label: "Sweepable Idle USDC", value: `${formatUsdCents(plan.sweepableIdleUsdCents)}${eurStr}` },
-        {
-          label: `Projected Yield / Year (${plan.referenceApyPct}%)`,
-          value: `${formatUsdCents(plan.projectedAnnualYieldUsdCents)} (${formatUsdCents(plan.projectedMonthlyYieldUsdCents)}/mo)`,
-        },
-        { label: "Runway Extension", value: plan.extraRunwayDays !== null ? `+${plan.extraRunwayDays} day(s)` : "Nominal" },
-      ]} />
-      <div className="grid gap-3 md:grid-cols-[1fr_1fr_1fr_1.15fr] text-xs items-end">
-        <SelectField
-          label="Treasury Scale Scenario" aria-label="RWA Treasury Scale Scenario"
-          value={prefs.scaleMode ?? "live"} onValue={(v) => update({ scaleMode: v as RwaScaleMode })}
-        >
-          {RWA_SCALES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-        </SelectField>
-        <SelectField label="Stellar T-Bill RWA Vehicle" value={prefs.targetAsset} onValue={(v) => update({ targetAsset: v as RwaProductId })}>
-          <option value="BENJI">BENJI (Franklin Templeton FOBXX)</option><option value="USDY">USDY (Ondo US Treasuries)</option>
-        </SelectField>
-        <RangeField
-          label={`Operating Liquidity Buffer (${prefs.operatingBufferDays}d)`} aria-label="Operating Liquidity Buffer Days"
-          min={14} max={120} step={7} value={prefs.operatingBufferDays} onValue={(operatingBufferDays) => update({ operatingBufferDays })}
-        />
-        <RangeField
-          label={`Reference Benchmark APY (${prefs.referenceApyPct.toFixed(2)}%)`} aria-label="RWA Reference Benchmark APY"
-          min={0} max={8} step={0.25} value={prefs.referenceApyPct} onValue={(referenceApyPct) => update({ referenceApyPct })}
-        />
-      </div>
-      <div className="flex items-center gap-1.5 text-[11px] ink-muted">
-        <TrendingUp className="i35" /><span>{plan.disclaimer} Daily est.: {formatUsdCents(plan.projectedDailyYieldUsdCents)}/d.</span>
-      </div>
     </Panel>
   )
 }

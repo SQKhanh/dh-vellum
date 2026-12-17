@@ -104,8 +104,12 @@ export function parseWorkspaceBundleStrict(
       rwaPrefs: {
         operatingBufferDays: clampInt(rawRwa.operatingBufferDays, 30, 7, 180),
         targetAsset: rawRwa.targetAsset === "USDY" ? "USDY" : "BENJI",
-        referenceApyPct: clampNum(rawRwa.referenceApyPct, 4.25, 0, 8),
+        referenceApyPct: clampNum(rawRwa.referenceApyPct, 4.25, 0, 12),
         scaleMode: rawRwa.scaleMode === "250k" || rawRwa.scaleMode === "1m" ? rawRwa.scaleMode : "live",
+        ...(Object.prototype.hasOwnProperty.call(rawRwa, "blendSharePct")
+          ? { blendSharePct: clampInt(rawRwa.blendSharePct, 25, 0, 100) } : {}),
+        ...(Object.prototype.hasOwnProperty.call(rawRwa, "blendApyPct")
+          ? { blendApyPct: Math.round(clampNum(rawRwa.blendApyPct, 6.2, 0, 12) * 100) / 100 } : {}),
       },
       ...(Object.prototype.hasOwnProperty.call(parsed, "adaptivePoliciesByVault")
         ? { adaptivePoliciesByVault: mapContracts(parsed.adaptivePoliciesByVault, sanitizeAdaptivePolicyConfig) } : {}),

@@ -1,19 +1,22 @@
 import { deriveActionInboxItems } from "./actionInbox"
 import { defaultAdaptivePolicyConfig, evaluateAdaptivePolicies, type AdaptivePolicyConfig } from "./adaptivePolicy"
-import type { ApBillItem } from "./apPayroll"
+import type { ApBillItem, RecurringTemplate } from "./apPayroll"
 import { runAttackPathSimulation } from "./attackPathEngine"
 import { computeDepartmentBudgets } from "./budgets"
+import { buildThirteenWeekCashflowForecast, computeTrueLiquidityBreakdown } from "./cashflowForecast"
+import { computeFasbSubledger, type TaxLotMethod } from "./fasbSubledger"
 import { formatUsdCents, tokensToStroops } from "./policyMath"
 import { reconcileTreasuryLedger } from "./reconcileAndErp"
 import { deriveRunwaySnapshot, type DeficitRebalanceSuggestion, type RunwaySnapshot } from "./runwayEngine"
+import { computeRwaYieldPlan, loadRwaSweepPrefs } from "./rwaYieldLab"
 import type { SavedVaultEntity } from "./storageAdapter"
 import { computeTreasuryAnalytics } from "./treasuryAnalytics"
 import type { AssetCode, VaultState } from "./types"
 
 export interface CommandExecution {
   type: "navigate" | "prefill_pay" | "prefill_fx" | "stage_rebalance" | "stress_macro" | "theme"
-    | "export_audit" | "export_erp" | "export_quickbooks" | "export_xero" | "open_board_report"
-    | "open_wizard" | "open_shortcuts" | "switch_vault"
+    | "export_audit" | "export_erp" | "export_quickbooks" | "export_xero" | "export_8949"
+    | "export_fasb" | "export_13week" | "open_board_report" | "open_wizard" | "open_shortcuts" | "switch_vault"
   tab?: "overview" | "transfers" | "subaccounts" | "close" | "governance"
   assetCode?: AssetCode,
   amountStr?: string,
@@ -46,6 +49,9 @@ const STATIC_CMDS: ReadonlyArray<[string, string, string, string, CommandExecuti
   ["act-audit", "Download Complete Treasury Audit CSV", "Lanes, disbursements, incidents & digests", "Export", { type: "export_audit" }],
   ["act-board", "Open Executive Board Pack & Save-as-PDF", "Month-end close & attestation pack", "Board Report", { type: "open_board_report", tab: "close" }],
   ["act-invoice", "New Invoice Link (/pay) & Month-End Close", "Stateless AR invoice, AP & recon", "Close", { type: "navigate", tab: "close" }],
+  ["act-8949", "Export IRS Form 8949 / Tax-Lot CSV", "FIFO cost-basis & realized capital gains", "Form 8949", { type: "export_8949" }],
+  ["act-fasb", "Export FASB ASU 2023-08 Roll-Forward CSV", "Fair-value additions, disposals & remeasurement", "FASB CSV", { type: "export_fasb" }],
+  ["act-13wk", "Export 13-Week Direct Cashflow CSV", "W1..W13 free-cash rolling projection", "13-Week CSV", { type: "export_13week" }],
   ["act-rebal", "Jump to Sub-Accounts & Cross-Lane Rebalance", "Move XLM/USDC across W... lanes", "Navigate", { type: "navigate", tab: "subaccounts" }],
   ["act-dark", "Toggle Dark / Light Theme", "Switch workspace surface theme", "Theme", { type: "theme" }],
   ["act-keys", "View Keyboard Shortcuts (?)", "G O / G T / G S / G I / G G / Cmd+K", "Shortcuts", { type: "open_shortcuts" }],
@@ -113,10 +119,10 @@ export function runTreasuryCommand(
       trig[0] ? `${trig[0].name}: ${trig[0].summary}` : "All active TAP guardrails compliant", "Policy Matrix", { type: "navigate", tab: "governance" })
   }
   const fxM = q.match(/^fx(?:\s+(\d+(?:\.\d{1,4})?))?\s*(xlm|usdc)?$/)
-  if (fxM || has("fx", "sdex", "swift", "claim", "anchor", "off-ramp", "offramp")) {
+  if (fxM || has("fx", "sdex", "swift", "claim", "anchor", "off-ramp", "offramp", "sep38", "sep-38", "rfq")) {
     const asset: AssetCode = fxM?.[2]?.toUpperCase() === "USDC" ? "USDC" : "XLM", amt = fxM?.[1] ?? "100"
-    add("q-fx", "action", fxM ? `Quote SDEX FX: ${amt} ${asset} vs Bank SWIFT` : "Open Stellar Cross-Border SDEX FX, SEP-24/31 Anchors & /claim",
-      "Live SDEX + Anchor savings vs SWIFT ($35 + 3.5%)", "Stellar FX & Anchors",
+    add("q-fx", "action", fxM ? `Quote SDEX FX: ${amt} ${asset} vs Bank SWIFT` : "Open Stellar Cross-Border SDEX FX, SEP-38 RFQ & /claim",
+      "Live SDEX + SEP-38 RFQ + Anchor savings vs SWIFT ($35 + 3.5%)", "Stellar FX & Anchors",
       fxM ? { type: "prefill_fx", tab: "transfers", assetCode: asset, amountStr: amt } : { type: "navigate", tab: "transfers" })
   }
   const rebM = q.match(/^rebalance(?:\s+(\d+(?:\.\d{1,4})?))?\s*(xlm|usdc)?$/)
@@ -138,6 +144,33 @@ export function runTreasuryCommand(
     add("q-recon", "answer", `Reconciliation Rate: ${rec.reconciliationRatePct}% · ${rec.needsCodingCount} Needs Coding`,
       `${rec.reconciledCount} matched record(s) totaling ${formatUsdCents(rec.reconciledUsdCents)} in Close & Billing`,
       "Month-End Close", { type: "navigate", tab: "close" })
+  }
+  if (has("fasb", "tax", "lot", "8949", "fifo", "lifo", "hifo", "basis")) {
+    const m: TaxLotMethod = has("hifo") ? "HIFO" : has("lifo") ? "LIFO" : "FIFO"
+    const sub = computeFasbSubledger(vault, m)
+    const fasbSub = `Realized ${formatUsdCents(sub.totals.realizedGainLossUsdCents)} · ` +
+      `Unrealized ${formatUsdCents(sub.totals.unrealizedPnlUsdCents)} · ${sub.openLots.length} Open Lots`
+    add("q-fasb", "answer", `FASB ASU 2023-08 (${m}): Ending Fair Value ${formatUsdCents(sub.totals.endingFairValueUsdCents)}`,
+      fasbSub, `FASB (${m})`, { type: "navigate", tab: "close" })
+  }
+  if (has("13-week", "13 week", "week", "crunch", "free cash", "liquidity", "forecast")) {
+    const emptyAr: Parameters<typeof buildThirteenWeekCashflowForecast>[1] = []
+    const emptyRec: RecurringTemplate[] = []
+    const fc = buildThirteenWeekCashflowForecast(vault, emptyAr, opts.apBills ?? [], emptyRec)
+    const liq = computeTrueLiquidityBreakdown(vault)
+    const cr = fc.firstCashCrunchWeek ? `Crunch alert W${fc.firstCashCrunchWeek}` : "Above operating floor all 13 weeks"
+    add("q-13wk", "answer", `Free Cash ${formatUsdCents(liq.freeAvailableUsdCents)} (Committed ${formatUsdCents(liq.committedPendingUsdCents)})`,
+      `W13 Ending ${formatUsdCents(fc.endingWeek13UsdCents)} · ${cr}`, "13-Week TMS", { type: "navigate", tab: "overview" })
+  }
+  if (has("rwa", "benji", "usdy", "blend", "yield", "treasury")) {
+    const rwa = computeRwaYieldPlan(vault, runway, loadRwaSweepPrefs())
+    add("q-rwa", "answer", `Productive Treasury (${rwa.targetAsset} + Blend): ${rwa.blendedPortfolioApyPct.toFixed(2)}% Blended APY`,
+      `Buffer ${formatUsdCents(rwa.operatingBufferUsdCents)} · Yield ${formatUsdCents(rwa.projectedAnnualYieldUsdCents)}/yr`,
+      "RWA & Blend", { type: "navigate", tab: "overview" })
+  }
+  if (has("sep0007", "sep-0007", "web+stellar", "qr")) {
+    add("q-sep0007", "action", "Open CAP-84 / SEP-0007 QR & Payment Links",
+      "Toggle web+stellar:pay? URIs in Sub-Accounts or /pay invoices", "SEP-0007", { type: "navigate", tab: "subaccounts" })
   }
   if (has("switch", "vault", "entity")) {
     for (const v of (opts.savedVaults ?? []).slice(0, 4)) {

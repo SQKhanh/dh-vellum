@@ -1,5 +1,6 @@
 import type { RecurringTemplate } from "./apPayroll"
-import { spotOracleMicro, stroopsToUsdCentsCeil } from "./policyMath"
+import type { ClearSignPlan } from "./clearSign"
+import { formatUsdCents, spotOracleMicro, stroopsToUsdCentsCeil } from "./policyMath"
 import { deriveRunwaySnapshot, precomputeBurnBaseline, type RunwaySnapshot } from "./runwayEngine"
 import { clampInt, clampNum, createBrowserStorageAdapter, safeJsonParse, type StorageAdapter } from "./storageAdapter"
 import type { VaultState } from "./types"
@@ -10,7 +11,9 @@ export interface RwaSweepInput {
   operatingBufferDays: number,
   targetAsset: RwaProductId
   referenceApyPct: number,
-  scaleMode?: RwaScaleMode
+  scaleMode?: RwaScaleMode,
+  blendSharePct?: number,
+  blendApyPct?: number
 }
 export interface RwaSweepPlan {
   targetAsset: RwaProductId,
@@ -18,14 +21,23 @@ export interface RwaSweepPlan {
   issuerLabel: string
   operatingBufferDays: number,
   referenceApyPct: number,
+  tBillApyPct: number,
+  blendSharePct: number,
+  blendApyPct: number,
   usdcReserveUsdCents: number
   operatingBufferUsdCents: number,
   sweepableIdleUsdCents: number,
+  tBillAllocUsdCents: number,
+  blendAllocUsdCents: number,
   sweepableEurCents: number | null
+  tBillAnnualYieldUsdCents: number,
+  blendAnnualYieldUsdCents: number,
+  blendedPortfolioApyPct: number,
   projectedDailyYieldUsdCents: number,
   projectedMonthlyYieldUsdCents: number
   projectedAnnualYieldUsdCents: number,
   extraRunwayDays: number | null,
+  blendRiskDisclosure: string,
   disclaimer: string
 }
 export interface BoardScenarioSummary {
@@ -40,23 +52,30 @@ export interface BoardScenarioSummary {
 }
 export const RWA_PREFS_KEY = "vellum:rwa-prefs:v1"
 
-function sanitizePrefs(raw: Partial<Record<string, unknown>> | null | undefined, defApy = 4.25): RwaSweepInput {
+function sanitizePrefs(
+  raw: Partial<Record<string, unknown>> | null | undefined, defApy = 4.25, defBlendShare = 25, defBlendApy = 6.2,
+): RwaSweepInput {
   return {
     operatingBufferDays: clampInt(raw?.operatingBufferDays, 30, 7, 180),
     targetAsset: raw?.targetAsset === "USDY" ? "USDY" : "BENJI",
-    referenceApyPct: Math.round(clampNum(raw?.referenceApyPct, defApy, 0, 8) * 100) / 100,
+    referenceApyPct: Math.round(clampNum(raw?.referenceApyPct, defApy, 0, 12) * 100) / 100,
     scaleMode: raw?.scaleMode === "250k" || raw?.scaleMode === "1m" ? raw.scaleMode : "live",
+    blendSharePct: clampInt(raw?.blendSharePct, defBlendShare, 0, 100),
+    blendApyPct: Math.round(clampNum(raw?.blendApyPct, defBlendApy, 0, 12) * 100) / 100,
   }
 }
 export const loadRwaSweepPrefs = (s: StorageAdapter = createBrowserStorageAdapter()): RwaSweepInput =>
   sanitizePrefs(safeJsonParse<Record<string, unknown>>(s.getItem(RWA_PREFS_KEY)))
 export const saveRwaSweepPrefs = (next: RwaSweepInput, s: StorageAdapter = createBrowserStorageAdapter()): void =>
-  s.setItem(RWA_PREFS_KEY, JSON.stringify(sanitizePrefs(next as unknown as Record<string, unknown>, 0)))
+  s.setItem(RWA_PREFS_KEY, JSON.stringify(sanitizePrefs(next as unknown as Record<string, unknown>, 0, 0, 6.2)))
 
 export function computeRwaYieldPlan(
   vault: VaultState, runway: RunwaySnapshot, input: RwaSweepInput, eurPerUsd: number | null = null,
 ): RwaSweepPlan {
-  const days = clampInt(input.operatingBufferDays, 30, 7, 180), apy = clampNum(input.referenceApyPct, 0, 0, 8)
+  const days = clampInt(input.operatingBufferDays, 30, 7, 180)
+  const apy = Math.round(clampNum(input.referenceApyPct, 0, 0, 12) * 100) / 100
+  const blendSharePct = clampInt(input.blendSharePct, 0, 0, 100)
+  const blendApyPct = Math.round(clampNum(input.blendApyPct, 6.2, 0, 12) * 100) / 100
   const scaleMode: RwaScaleMode = input.scaleMode === "250k" || input.scaleMode === "1m" ? input.scaleMode : "live"
   const uP = spotOracleMicro(vault.usdcOracle)
   const usdcReserveUsdCents = scaleMode === "1m" ? 100_000_000 : scaleMode === "250k" ? 25_000_000
@@ -65,19 +84,65 @@ export function computeRwaYieldPlan(
     : scaleMode === "250k" ? Math.max(runway.dailyBurnUsdCents, 80_000) : runway.dailyBurnUsdCents
   const operatingBufferUsdCents = Math.min(usdcReserveUsdCents, Math.max(0, Math.round(simDailyBurn * days)))
   const sweepableIdleUsdCents = Math.max(0, usdcReserveUsdCents - operatingBufferUsdCents)
-  const projectedAnnualYieldUsdCents = Math.round((sweepableIdleUsdCents * apy) / 100)
+  const blendAllocUsdCents = Math.round((sweepableIdleUsdCents * blendSharePct) / 100)
+  const tBillAllocUsdCents = sweepableIdleUsdCents - blendAllocUsdCents
+  const tBillAnnualYieldUsdCents = Math.round((tBillAllocUsdCents * apy) / 100)
+  const blendAnnualYieldUsdCents = Math.round((blendAllocUsdCents * blendApyPct) / 100)
+  const projectedAnnualYieldUsdCents = tBillAnnualYieldUsdCents + blendAnnualYieldUsdCents
+  const maxTierApy = Math.max(apy, blendApyPct)
+  const rawBlended = usdcReserveUsdCents > 0
+    ? Math.round(((tBillAllocUsdCents * apy + blendAllocUsdCents * blendApyPct) / usdcReserveUsdCents) * 100) / 100 : 0
+  const blendedPortfolioApyPct = Math.max(0, Math.min(maxTierApy, rawBlended))
+  const scaleTag = scaleMode === "1m" ? "$1.0M" : "$250K"
+  const disclaimer = scaleMode === "live"
+    ? "Reference benchmark model — configurable APY (0%–12%) over live Soroban USDC reserves, not guaranteed yield."
+    : `Scenario simulation (${scaleTag} Corporate Treasury USDC) at ${apy}% T-Bill / ${blendApyPct}% Blend ref APY, not guaranteed.`
   return {
     targetAsset: input.targetAsset, scaleMode,
     issuerLabel: input.targetAsset === "BENJI" ? "Franklin Templeton BENJI (FOBXX)" : "Ondo USDY (Tokenized US Treasuries)",
-    operatingBufferDays: days, referenceApyPct: apy, usdcReserveUsdCents, operatingBufferUsdCents,
-    sweepableIdleUsdCents,
+    operatingBufferDays: days, referenceApyPct: apy, tBillApyPct: apy, blendSharePct, blendApyPct,
+    usdcReserveUsdCents, operatingBufferUsdCents, sweepableIdleUsdCents, tBillAllocUsdCents, blendAllocUsdCents,
     sweepableEurCents: eurPerUsd && eurPerUsd > 0 ? Math.round(sweepableIdleUsdCents * eurPerUsd) : null,
+    tBillAnnualYieldUsdCents, blendAnnualYieldUsdCents, blendedPortfolioApyPct,
     projectedDailyYieldUsdCents: Math.round(projectedAnnualYieldUsdCents / 365),
     projectedMonthlyYieldUsdCents: Math.round(projectedAnnualYieldUsdCents / 12), projectedAnnualYieldUsdCents,
     extraRunwayDays: simDailyBurn > 0 ? Math.floor(projectedAnnualYieldUsdCents / simDailyBurn) : null,
-    disclaimer: scaleMode === "live"
-      ? "Reference benchmark model — configurable APY (0%–8%) over live Soroban USDC reserves, not guaranteed yield."
-      : `Scenario simulation (${scaleMode === "1m" ? "$1.0M" : "$250K"} Corporate Treasury USDC) at ${apy}% benchmark APY, not guaranteed yield.`,
+    blendRiskDisclosure:
+      "Blend Capital carries smart-contract, borrower utilization & oracle liquidation risk vs sovereign T-Bill RWA custody.",
+    disclaimer,
+  }
+}
+export function buildTreasurySweepClearSignPlan(vault: VaultState, plan: RwaSweepPlan): ClearSignPlan {
+  const pct = (c: number) => plan.usdcReserveUsdCents > 0 ? `${Math.round((c / plan.usdcReserveUsdCents) * 100)}%` : "0%"
+  return {
+    title: `Clear-Sign Policy Sweep: ${plan.targetAsset} T-Bills + Blend Pool`,
+    summary: `Deploy ${formatUsdCents(plan.sweepableIdleUsdCents)} surplus USDC leaving `
+      + `${formatUsdCents(plan.operatingBufferUsdCents)} (${plan.operatingBufferDays}d) liquid operating buffer.`,
+    rows: [
+      {
+        field: `Bucket 1 · Operating Buffer (${plan.operatingBufferDays}d · 0%)`,
+        before: formatUsdCents(plan.usdcReserveUsdCents),
+        after: `${formatUsdCents(plan.operatingBufferUsdCents)} (${pct(plan.operatingBufferUsdCents)})`,
+      },
+      {
+        field: `Bucket 2 · ${plan.targetAsset} Sovereign T-Bill (${plan.tBillApyPct}%)`,
+        before: "$0.00",
+        after: `${formatUsdCents(plan.tBillAllocUsdCents)} (+${formatUsdCents(plan.tBillAnnualYieldUsdCents)}/yr)`,
+      },
+      {
+        field: `Bucket 3 · Blend Lending Pool (${plan.blendApyPct}%)`,
+        before: "$0.00",
+        after: `${formatUsdCents(plan.blendAllocUsdCents)} (+${formatUsdCents(plan.blendAnnualYieldUsdCents)}/yr)`,
+      },
+      {
+        field: "Blended Portfolio APY & Est. Annual Yield",
+        before: "0.00% ($0.00/yr)",
+        after: `${plan.blendedPortfolioApyPct.toFixed(2)}% (+${formatUsdCents(plan.projectedAnnualYieldUsdCents)}/yr)`,
+      },
+    ],
+    securityNote: `Policy Gate: Quorum >= ${vault.config.quorumThreshold} + `
+      + `${vault.config.timelockSecs}s Timelock + FIPS-204 ML-DSA-65. ${plan.blendRiskDisclosure}`,
+    tone: plan.blendAllocUsdCents > 0 ? "warn" : "ok",
   }
 }
 export function formatEurCents(eurCents: number): string {

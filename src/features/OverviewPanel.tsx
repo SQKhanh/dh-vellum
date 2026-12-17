@@ -1,5 +1,6 @@
 "use client"
 
+import Link from "next/link"
 import { useEffect, useMemo, useState } from "react"
 import { ArrowRight, CheckCircle2, Inbox } from "lucide-react"
 import { deriveActionInboxItems, type InboxRole } from "@/domain/actionInbox"
@@ -9,10 +10,13 @@ import { formatTokens, formatUsdCents, spotOracleMicro, stroopsToUsdCentsCeil } 
 import { deriveRunwaySnapshot, type DeficitRebalanceSuggestion, type MacroStressInput } from "@/domain/runwayEngine"
 import type { VaultState } from "@/domain/types"
 import { AP_STORE_UPDATED_EVENT, defaultApStore } from "@/services/apStoreService"
+import { fetchVaultClaimableInbox, type ClaimableBalanceItem } from "@/services/receiptService"
 import { loadLiveEurRate } from "@/services/stellarFxService"
 import type { AppTab } from "./CommandHeader"
-import { RunwayLabCard, RwaYieldLabCard } from "./RunwayAndRwaLabs"
-import { AddressLink, CopyPill, formatUtcMillis, Panel, PanelErrorBoundary, StatusLabel } from "./shared/StatusHelpers"
+import { CashflowForecastCard } from "./CashflowForecastCard"
+import { RunwayLabCard } from "./RunwayAndRwaLabs"
+import { RwaYieldLabCard } from "./RwaYieldLabCard"
+import { AddressLink, CopyPill, formatUtcMillis, Panel, PanelErrorBoundary, StatusLabel, useVaultNetwork } from "./shared/StatusHelpers"
 import { Btn, CLS, EurTag, KvRow, RowPanel, StatGrid, TogglePills, useSyncEvents } from "./shared/UiPrimitives"
 import { TreasuryAnalyticsPanel } from "./TreasuryAnalyticsPanel"
 
@@ -32,14 +36,25 @@ export function ActionInboxCard({ vault, activeRole, onJump }: {
   activeRole: InboxRole,
   onJump: (tab: AppTab) => void
 }) {
+  const network = useVaultNetwork()
   const [, setTick] = useState(0)
+  const [claimables, setClaimables] = useState<ClaimableBalanceItem[]>([])
   useSyncEvents([AP_STORE_UPDATED_EVENT, BUDGETS_UPDATED_EVENT, ADAPTIVE_POLICY_UPDATED_EVENT], () => setTick((n) => n + 1), vault.vaultId)
+  useEffect(() => {
+    let active = true
+    void fetchVaultClaimableInbox(vault, network)
+      .then((res) => { if (active) setClaimables(res.items) })
+      .catch(() => { if (active) setClaimables([]) })
+    return () => { active = false }
+  }, [vault, network])
   const store = defaultApStore(), apBills = store.listApBills(vault.vaultId)
   const budgets = computeDepartmentBudgets(vault, loadDepartmentBudgets(vault.vaultId), apBills)
   const rules = evaluateAdaptivePolicies(
     vault, loadAdaptivePolicyConfig(vault.vaultId), budgets, deriveRunwaySnapshot(vault, undefined, store.listRecurringTemplates(vault)),
   )
-  const items = deriveActionInboxItems(vault, activeRole, vault.ledger.closeTimeSec, apBills, budgets, rules), roleLbl = ROLE_LABELS[activeRole]
+  const claimHref = `/claim?net=${network}&addr=${encodeURIComponent(vault.config.proposer)}`
+  const items = deriveActionInboxItems(vault, activeRole, vault.ledger.closeTimeSec, apBills, budgets, rules, claimables, claimHref)
+  const roleLbl = ROLE_LABELS[activeRole]
   return (
     <Panel
       title={`Executive Action Inbox (${roleLbl} View)`}
@@ -67,7 +82,11 @@ export function ActionInboxCard({ vault, activeRole, onJump }: {
                     <p className="ink-sec">{it.detail}</p>
                   </div>
                 }
-                right={<Btn onClick={() => onJump(it.targetTab)} className="shrink-0"><span>{it.ctaLabel}</span><ArrowRight className="i35" /></Btn>}
+                right={it.href ? (
+                  <Link href={it.href} className={`${CLS.btnS} shrink-0`}><span>{it.ctaLabel}</span><ArrowRight className="i35" /></Link>
+                ) : (
+                  <Btn onClick={() => onJump(it.targetTab)} className="shrink-0"><span>{it.ctaLabel}</span><ArrowRight className="i35" /></Btn>
+                )}
               />
             )
           })}
@@ -169,8 +188,8 @@ export function OverviewPanel({ vault, activeRole, externalMacro, onOpenTab, onS
             sub: <StatusLabel tone={oracleBadge.tone} text={oracleBadge.text} />,
           },
           {
-            label: "Disbursements & Protocol 30", value: `${vault.disbursements.length} Total (${openCount} Open)`,
-            sub: formatUtcMillis(vault.ledger.closeTimeMs),
+            label: "Protocol 30 · CAP-84/87/88", value: `${vault.disbursements.length} Total (${openCount} Open)`,
+            sub: `${formatUtcMillis(vault.ledger.closeTimeMs)} · x402 < 1 ms`,
           },
         ]}
       />
@@ -210,7 +229,10 @@ export function OverviewPanel({ vault, activeRole, externalMacro, onOpenTab, onS
       </div>
       {subView === "runway" && (
         <PanelErrorBoundary panelName="Runway & Macro Lab">
-          <RunwayLabCard vault={vault} externalMacro={externalMacro} onStageRebalance={onStageRebalance} />
+          <div className="space-y-5">
+            <RunwayLabCard vault={vault} externalMacro={externalMacro} onStageRebalance={onStageRebalance} />
+            <CashflowForecastCard vault={vault} />
+          </div>
         </PanelErrorBoundary>
       )}
       {subView === "rwa" && (

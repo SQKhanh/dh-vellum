@@ -1,6 +1,7 @@
 "use client"
 
 import { ArrowRight, ShieldCheck } from "lucide-react"
+import { formatFreeCashDelta, formatRunwayDelta, type PreSignLiquidityImpact } from "@/domain/cashflowForecast"
 import type { ClearSignPlan } from "@/domain/clearSign"
 import { formatUsdCents } from "@/domain/policyMath"
 import type { BoardScenarioSummary } from "@/domain/rwaYieldLab"
@@ -59,22 +60,55 @@ export const ClearSignBox = ({ plan }: { plan: ClearSignPlan }) => (
   </div>
 )
 
+export const PreSignLiquidityStrip = ({ impact }: {
+  impact: PreSignLiquidityImpact | null
+}) => {
+  if (!impact) return null
+  return (
+    <div className={`${CLS.subSm} space-y-1.5 border-t pt-2.5 hairline text-xs`}>
+      <div className={`${CLS.hdr} font-semibold`}>
+        <span>Pre-Sign Free Cash &amp; Runway Impact</span>
+        <span className="num-tabular ink-sec">
+          Vault Free: {formatFreeCashDelta(impact.vaultFreeBeforeUsdCents, impact.vaultFreeAfterUsdCents)} ·{" "}
+          Runway {formatRunwayDelta(impact.vaultRunwayBeforeDays, impact.vaultRunwayAfterDays)}
+        </span>
+      </div>
+      {impact.laneImpacts.map((l) => (
+        <div key={l.laneId} className={`${CLS.hdr} num-tabular ink-sec`}>
+          <span>#{l.laneId} {l.label} Free Cash</span>
+          <span>
+            {formatFreeCashDelta(l.freeBeforeUsdCents, l.freeAfterUsdCents)} · Runway{" "}
+            <strong>{formatRunwayDelta(l.laneRunwayBeforeDays, l.laneRunwayAfterDays)}</strong>
+          </span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 export const ClearSignModal = ({
   plan,
+  liquidityImpact = null,
   busy,
+  confirmLabel,
   onConfirm,
   onCancel,
 }: {
   plan: ClearSignPlan | null
+  liquidityImpact?: PreSignLiquidityImpact | null
   busy: boolean
+  confirmLabel?: string
   onConfirm: () => void
   onCancel: () => void
 }) => (
   <ModalDialog open={Boolean(plan)} ariaLabel="Clear-Sign Governance Diff" title="Verify Clear-Sign State Diff" closeLabel="Close review" onClose={onCancel}>
     {plan && <ClearSignBox plan={plan} />}
+    <PreSignLiquidityStrip impact={liquidityImpact} />
     <div className="flex flex-wrap justify-end gap-2">
       <Btn disabled={busy} onClick={onCancel}>Cancel</Btn>
-      <Btn variant="primary" disabled={busy} onClick={onConfirm}>{busy ? "Signing ML-DSA-65..." : "Confirm & Sign ML-DSA-65"}</Btn>
+      <Btn variant="primary" disabled={busy} onClick={onConfirm}>
+        {busy ? "Signing ML-DSA-65..." : confirmLabel ?? "Confirm & Sign ML-DSA-65"}
+      </Btn>
     </div>
   </ModalDialog>
 )

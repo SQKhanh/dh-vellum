@@ -3,6 +3,7 @@
 import Link from "next/link"
 import { useState } from "react"
 import { CheckCircle2, KeyRound, RefreshCw, ShieldAlert, Upload } from "lucide-react"
+import { computePreSignLiquidityImpact } from "@/domain/cashflowForecast"
 import type { ColdApprovalPacketV1 } from "@/domain/coldApprovalPacket"
 import type { FraudShieldReport } from "@/domain/fraudShield"
 import { explorerContractUrl } from "@/domain/links"
@@ -11,6 +12,7 @@ import type { NetworkId } from "@/domain/storageAdapter"
 import type { DisbursementView, VaultState } from "@/domain/types"
 import { submitColdApprovalPacket, verifyColdApprovalPacket } from "@/services/coldApprovalRelay"
 import { submitApproveDisbursement, submitExecuteDisbursement, submitGovernAction, type ApprovalAuthMode, type SandboxSignerSet } from "@/services/txBuilder"
+import { PreSignLiquidityStrip } from "./shared/ClearSignWidgets"
 import { QuorumActionBar, QuorumProgressBadges } from "./shared/QuorumActionBar"
 import { StatusLabel, timelockStatusView } from "./shared/StatusHelpers"
 import { Btn, CLS, errMsg, ExtLink, FilePickBtn } from "./shared/UiPrimitives"
@@ -116,6 +118,7 @@ export function ApproveClearSignCard({ vault, disb, shield }: {
 }) {
   const sTone = shield ? (shield.blockedByDanger ? "danger" : shield.alerts.length > 0 ? "warn" : "ok") : "ok"
   const sLbl = shield ? (shield.alerts.length === 0 ? "FRAUD SHIELD CLEAN" : `${shield.alerts.length} SHIELD ALERT(S)`) : ""
+  const impact = computePreSignLiquidityImpact(vault, disb.items, [], disb.id)
   return (
     <>
       <div className={CLS.sub}>
@@ -135,6 +138,7 @@ export function ApproveClearSignCard({ vault, disb, shield }: {
             </div>
           )
         })}
+        <PreSignLiquidityStrip impact={impact} />
       </div>
       {shield && shield.alerts.length > 0 && (
         <div className={CLS.subSm}>

@@ -42,7 +42,9 @@ export async function runOverviewAndGovernanceSuite(page, shot) {
 
   await anaBtn(page, "Runway & Stress Lab")
   await loc(page, "svg[aria-label='Runway Fan Chart SVG']").waitFor()
-  await see(page, "3-Scenario Side-by-Side Boardroom Stress Matrix")
+  await loc(page, "svg[aria-label='13-Week Cashflow Waterfall SVG']").waitFor()
+  await seeAll(page, ["3-Scenario Side-by-Side Boardroom Stress Matrix", "13-Week Direct Rolling Cashflow", "Free Available Cash"])
+  await dlBtn(page, "13-Week Cashflow CSV")
   await clk(page, "svg[aria-label='Runway Fan Chart SVG']")
   await see(page, "Glass-Box Cashflow Source Provenance")
   await clsBtn(page, "Close traceability drawer")
@@ -52,7 +54,10 @@ export async function runOverviewAndGovernanceSuite(page, shot) {
 
   await anaBtn(page, "RWA Yield Lab (BENJI / USDY)")
   await selOpt(page, "RWA Treasury Scale Scenario", "250k")
-  await see(page, "Sweepable $")
+  await seeAll(page, ["Blend Lending Pool", "Smart-contract risk", "Blended Portfolio"])
+  await btn(page, "1-Click Policy-Gated Sweep Preview")
+  await see(page, "Verify Clear-Sign State Diff")
+  await btn(page, "Acknowledge Governance Sweep Policy")
   await selOpt(page, "RWA Treasury Scale Scenario", "live")
   await anaBtn(page, "Cashflow & Vendors")
 
@@ -97,6 +102,8 @@ export async function runOverviewAndGovernanceSuite(page, shot) {
   await shot("overview-dark.png")
   await clsBtn(page, "Toggle Light or Dark theme")
   await tab(page, "Sub-Accounts")
+  await clk(page, "div[aria-label='QR Standard Toggle'] button:has-text('SEP-0007 URI')")
+  await see(page, "Copy SEP-0007")
   await btn(page, "Bank Statement")
   await see(page, "Department Bank Statement — #")
   await clsBtn(page, "Close department bank statement")
@@ -140,6 +147,8 @@ export async function runTransfersAndCloseSuite(page, shot) {
   await seeAll(page, [
     "Circle EURC SEPA (SEP-31)", "Live Horizon SDEX Liquidity Depth & Spread",
     "SEP-31 / SEP-12 Beneficiary Compliance Schema", "Best Bid/Ask:",
+    "SEP-38 Firm Quote / RFQ Request Spec (POST /quote)", "Copy SEP-38 JSON",
+    "Pre-Sign Free Cash & Runway Impact",
   ], 15_000)
   const checks = page.locator("section:has-text('Global Anchor & Fiat Off-Ramp Desk') input[type='checkbox']"), cnt = await checks.count()
   assert.ok(cnt >= 3)
@@ -158,6 +167,13 @@ export async function runTransfersAndCloseSuite(page, shot) {
   await see(page, "vellum_x402_pay_compute")
   await shot("transfers-queue.png")
   await tab(page, "Close & Billing")
+  await seeAll(page, [
+    "Incoming Claimable Balances Treasury Inbox",
+    "FASB ASU 2023-08 Dual-Book Crypto Sub-Ledger", "0¢ Residual",
+  ])
+  await clk(page, "div[aria-label='FASB Tax-Lot Cost Method'] button:has-text('HIFO')")
+  await clk(page, "div[aria-label='FASB Tax-Lot Cost Method'] button:has-text('FIFO')")
+  for (const b of ["IRS Form 8949 CSV", "FASB Roll-Forward CSV"]) await dlBtn(page, b)
   await btn(page, "Create Shareable /pay Link")
   await loc(page, "button:has-text('Download QR PNG')").waitFor()
   const payHref = await loc(page, "a:has-text('Open /pay Portal')").getAttribute("href")
@@ -182,7 +198,7 @@ export async function runTransfersAndCloseSuite(page, shot) {
   await tab(page, "Overview")
   await see(page, "Due <= 48h")
   await anaBtn(page, "RWA Yield Lab (BENJI / USDY)")
-  await see(page, "Stellar RWA Idle-Cash Sweep")
+  await see(page, "Stellar Productive Treasury Allocation")
   return { payHref, claimHref }
 }
 export async function runSandboxLifecycleSuite(page) {

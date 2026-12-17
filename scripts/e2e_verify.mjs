@@ -64,11 +64,17 @@ async function verifyMobileAndPortals(page, shot, payHref, claimHref, dep) {
     ...(claimHref ? [[claimHref, ["Vellum Contractor Claim Portal", "Pending Claimable Balances"], "ClaimPortal"]] : []),
     ["/pay?i=TAMPERED_BAD_TOKEN", ["Invalid Payment Invoice Link"], "BadPay"],
     [`/verify?vault=${dep.showcaseVaultId}&net=testnet`, ["CRYPTOGRAPHICALLY VERIFIED", "Δ = 0 stroops"], "VerifyPortal"],
-    [`/approve?vault=${dep.showcaseVaultId}&id=2&net=testnet`, ["Cross-Device Multi-Sig Co-Sign Portal", "Clear-Sign Before"], "ApprovePortal"],
+    [`/approve?vault=${dep.showcaseVaultId}&id=2&net=testnet`, [
+      "Cross-Device Multi-Sig Co-Sign Portal", "Clear-Sign Before", "Pre-Sign Free Cash & Runway Impact",
+    ], "ApprovePortal"],
   ]
   for (const [href, texts, lbl] of cases) {
     await gotoNet(page, href)
     await seeAll(page, texts, 20_000)
+    if (lbl === "PayPortal") {
+      await clk(page, "div[aria-label='QR Standard Toggle'] button:has-text('SEP-0007 URI')")
+      await seeAll(page, ["Copy SEP-0007", "Open Wallet (Lobstr / xBull)"], 10_000)
+    }
     if (lbl === "VerifyPortal") assert.equal((await loc(page, "main").textContent())?.includes("`"), false)
     await auditLayout(page, `Mobile-390x844-${lbl}`)
   }
@@ -91,7 +97,7 @@ async function verifyMobileAndPortals(page, shot, payHref, claimHref, dep) {
   const sHash = Object.values(dep.seedTxHashes || {})[0]
   if (sHash) {
     await gotoNet(page, `/receipt/${sHash}?net=testnet`)
-    await see(page, "VERIFIED SETTLEMENT RECEIPT", 20_000)
+    await seeAll(page, ["VERIFIED SETTLEMENT RECEIPT", "CAP-88 Finality (UTC ms)", "Protocol 30 Telemetry"], 20_000)
     assert.equal((await loc(page, "main").textContent())?.includes("HostFunctionTypeHostFunctionTypeInvokeContract"), false)
     await auditLayout(page, "Mobile-390x844-Receipt")
   }

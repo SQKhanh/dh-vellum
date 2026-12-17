@@ -3,6 +3,8 @@ import { evaluateAdaptivePolicies, defaultAdaptivePolicyConfig } from "./adaptiv
 import { deriveActionInboxItems } from "./actionInbox";
 import type { ApBillItem } from "./apPayroll";
 import { computeDepartmentBudgets } from "./budgets";
+import { buildThirteenWeekCashflowForecast } from "./cashflowForecast";
+import { computeFasbSubledger } from "./fasbSubledger";
 import { encodeInvoiceToken } from "./invoicePortal";
 import { decodePdfBytesToText, extractInvoiceFieldsFromText } from "./invoiceParser";
 import { buildLaneStatementCsv, deriveLaneBankStatement } from "./laneStatement";
@@ -100,7 +102,50 @@ const rwaPrefs = loadRwaSweepPrefs();
 const adaptiveCfg = defaultAdaptivePolicyConfig();
 const budgetMap = { 101: 50_000, 102: 150_000, 103: 40_000 };
 
-describe("Vellum OS 7.0 — 6 Core Hot Paths (Extreme Pass #2)", () => {
+const lotBacklogEvents: LedgerEventItem[] = [
+  ...Array.from({ length: 14000 }, (_, i) => ({
+    id: `in-${i}`, ledger: 6_100_000 + i, txHash: `${String(i).padStart(5, "0")}${"b".repeat(59)}`,
+    kind: "Muxed Deposit", laneId: 101, secondaryLaneId: null, muxedAddress: baseVault.lanes[0].muxedAddress,
+    assetCode: "XLM" as const, amountStroops: String(25_000_000 + (i % 5) * 5_000_000), usdCents: 20 + ((i * 37) % 193), detail: `Acq #${i}`,
+  })),
+  ...Array.from({ length: 8000 }, (_, i) => ({
+    id: `out-${i}`, ledger: 6_200_000 + i, txHash: `${String(i).padStart(5, "0")}${"c".repeat(59)}`,
+    kind: "Disbursement Settled", laneId: 101, secondaryLaneId: null, muxedAddress: null,
+    assetCode: "XLM" as const, amountStroops: "25000000", usdCents: 50, detail: `Disp #${i}`,
+  })),
+];
+const denseLotVault: VaultState = { ...baseVault, recentEvents: lotBacklogEvents };
+
+function naiveFasbShiftHifoSort(vault: VaultState) {
+  let rem = 0n;
+  for (const m of ["FIFO", "LIFO", "HIFO"] as const) {
+    const sorted = [...vault.recentEvents].sort((a, b) => a.ledger - b.ledger);
+    const lots: Array<{ qty: bigint; usd: number }> = [];
+    for (const ev of sorted) {
+      const q = BigInt(ev.amountStroops || "0");
+      if (q <= 0n) continue;
+      if (ev.kind === "Muxed Deposit") lots.push({ qty: q, usd: ev.usdCents ?? 100 });
+      else {
+        let need = q;
+        while (need > 0n && lots.length > 0) {
+          if (m === "HIFO") lots.sort((x, y) => y.usd / Number(y.qty) - x.usd / Number(x.qty));
+          const head = m === "LIFO" ? lots[lots.length - 1] : lots[0];
+          const take = need < head.qty ? need : head.qty;
+          head.qty -= take;
+          need -= take;
+          if (head.qty === 0n) {
+            if (m === "LIFO") lots.pop();
+            else lots.shift();
+          }
+        }
+      }
+    }
+    for (const l of lots) rem += l.qty;
+  }
+  return rem;
+}
+
+describe("Vellum OS 8.0 — 8 Core Hot Paths (Extreme Pass #3)", () => {
   bench("1. buildConsolidatedGroupReport (10 entities x 500 events IFRS)", () => {
     buildConsolidatedGroupReport(groupEntries, 0.92, "testnet", { apBillsByVault: { [baseVault.vaultId]: sampleBills } });
   });
@@ -131,5 +176,21 @@ describe("Vellum OS 7.0 — 6 Core Hot Paths (Extreme Pass #2)", () => {
     reconcileTreasuryLedger(denseReconcileVault, sampleAr, sampleBills);
     buildQuickBooksJournalCsv(denseReconcileVault, sampleBills);
     buildXeroAccountingCsv(denseReconcileVault, sampleBills);
+  });
+
+  bench("7. computeFasbSubledger (500 events x 3 methods FIFO/LIFO/HIFO O(1)/Heap)", () => {
+    computeFasbSubledger(baseVault, "HIFO");
+  });
+
+  bench("7b. computeFasbSubledger (14,000 open lots + 8,000 disposals O(N)/Heap)", () => {
+    computeFasbSubledger(denseLotVault, "HIFO");
+  });
+
+  bench("7c. naive O(N^2) Array.shift + per-disposal sort baseline (14,000 lots + 8,000 disp)", () => {
+    naiveFasbShiftHifoSort(denseLotVault);
+  });
+
+  bench("8. buildThirteenWeekCashflowForecast (500 events + 50 AR + 50 AP)", () => {
+    buildThirteenWeekCashflowForecast(baseVault, sampleAr, sampleBills, []);
   });
 });

@@ -1,8 +1,9 @@
 "use client"
 
 import { AlertTriangle, CheckCircle2, ShieldAlert } from "lucide-react"
+import { computePreSignLiquidityImpact, type PreSignLiquidityImpact } from "@/domain/cashflowForecast"
 import type { FraudShieldReport } from "@/domain/fraudShield"
-import { formatTokens, formatUsdCents, type BatchDraftRow, type BatchPreFlightResult } from "@/domain/policyMath"
+import { formatTokens, formatUsdCents, tokensToStroops, type BatchDraftRow, type BatchPreFlightResult } from "@/domain/policyMath"
 import type { PreFlightDiff, SubAccountLane, VaultState } from "@/domain/types"
 import type { SandboxSignerSet } from "@/services/sandboxClient"
 import type { HorizonAccountReadiness } from "@/services/stellarFxService"
@@ -10,6 +11,7 @@ import { AgentCliCard } from "./AgentCliCard"
 import { AnchorCorridorDeskCard } from "./AnchorCorridorDeskCard"
 import type { ActiveRole } from "./CommandHeader"
 import { CrossBorderFxCard, DisbursementQueueCard } from "./DisbursementAndFxCards"
+import { PreSignLiquidityStrip } from "./shared/ClearSignWidgets"
 import { Panel, PanelErrorBoundary, StatusLabel } from "./shared/StatusHelpers"
 import { CLS, StatGrid, type ToastFn } from "./shared/UiPrimitives"
 import { BatchPayrollCard, SingleTransferCard } from "./TransferComposerCards"
@@ -74,12 +76,13 @@ function FraudShieldStrip({ report, recipients, readinessMap }: {
   )
 }
 
-export function PreFlightPanel({ mode, lane, single, batch, shield, recipients = [], readinessMap = {} }: {
+export function PreFlightPanel({ mode, lane, single, batch, shield, impact = null, recipients = [], readinessMap = {} }: {
   mode: "single" | "batch",
   lane?: SubAccountLane | null,
   single?: PreFlightDiff | null,
   batch?: BatchPreFlightResult
   shield?: FraudShieldReport | null,
+  impact?: PreSignLiquidityImpact | null,
   recipients?: string[],
   readinessMap?: Record<string, HorizonAccountReadiness>
 }) {
@@ -99,6 +102,7 @@ export function PreFlightPanel({ mode, lane, single, batch, shield, recipients =
             {batch.errors.map((e, i) => <li key={i} className="flex items-start gap-1.5"><AlertTriangle className="i35 mt-0.5" /><span>{e}</span></li>)}
           </ul>
         )}
+        <PreSignLiquidityStrip impact={impact} />
         {shield && <FraudShieldStrip report={shield} recipients={recipients} readinessMap={readinessMap} />}
       </Panel>
     )
@@ -123,6 +127,7 @@ export function PreFlightPanel({ mode, lane, single, batch, shield, recipients =
       <ul className="space-y-1 text-xs ink-sec">
         {single.firewallGuarantees.map((g) => <li key={g} className="flex items-center gap-1.5"><CheckCircle2 className="i35 ink-ok" /><span>{g}</span></li>)}
       </ul>
+      <PreSignLiquidityStrip impact={impact} />
       {shield && <FraudShieldStrip report={shield} recipients={recipients} readinessMap={readinessMap} />}
     </Panel>
   )
@@ -146,6 +151,12 @@ export function TransfersPanel({ vault, signers, activeRole, freighterAddr, read
   const c = useTransfersController({ vault, signers, activeRole, freighterAddr, readOnlyInspect, prefill, prefillBatch, onRefresh, onToast })
   const delegate103Secret = !readOnlyInspect && activeRole === "delegate" && signers
     ? (vault.lanes.find((l) => l.laneId === 103)?.delegate === signers.delegate1.publicKey ? signers.delegate1.secret : signers.delegate2.secret) : undefined
+  const singleImpact = c.activeLane
+    ? computePreSignLiquidityImpact(vault, [{ laneId: c.activeLane.laneId, assetCode: c.assetCode, amountStroops: tokensToStroops(c.amountStr) }])
+    : null
+  const batchImpact = computePreSignLiquidityImpact(vault, c.batchRows.map((r) => ({
+    laneId: r.laneId, assetCode: r.assetCode, amountStroops: tokensToStroops(r.amountStr),
+  })))
   return (
     <div className="space-y-5">
       <div className="g2-lg">
@@ -162,7 +173,10 @@ export function TransfersPanel({ vault, signers, activeRole, freighterAddr, read
           onChangeAsset={c.setAssetCode} onChangeTo={c.setToAddr} onChangeAmount={c.setAmountStr}
           onChangeInvoiceRef={c.setInvoiceRef} onChangeMemo={c.setMemo} onSubmitFast={() => c.handleSingle(true)} onSubmitProposal={() => c.handleSingle(false)}
         />
-        <PreFlightPanel mode="single" lane={c.activeLane} single={c.preFlight} shield={c.singleShield} recipients={[c.toAddr]} readinessMap={c.readinessMap} />
+        <PreFlightPanel
+          mode="single" lane={c.activeLane} single={c.preFlight} shield={c.singleShield}
+          impact={singleImpact} recipients={[c.toAddr]} readinessMap={c.readinessMap}
+        />
       </div>
       <div className="g2-lg">
         <BatchPayrollCard
@@ -170,7 +184,10 @@ export function TransfersPanel({ vault, signers, activeRole, freighterAddr, read
           fraudBlocked={c.batchShield.blockedByDanger} busy={c.busy} onChangeRows={c.setBatchRows}
           onSubmitBatch={c.handleBatchSubmit} onNotifyError={(m) => onToast(m, "error")}
         />
-        <PreFlightPanel mode="batch" batch={c.batchPreFlight} shield={c.batchShield} recipients={c.batchRows.map((r) => r.to)} readinessMap={c.readinessMap} />
+        <PreFlightPanel
+          mode="batch" batch={c.batchPreFlight} shield={c.batchShield}
+          impact={batchImpact} recipients={c.batchRows.map((r) => r.to)} readinessMap={c.readinessMap}
+        />
       </div>
       <DisbursementQueueCard
         vault={vault} signers={signers} ledgerNowSec={vault.ledger.closeTimeSec} hasHardwareCosigner={c.hasHardwareCosigner}

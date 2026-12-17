@@ -2,8 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import deployment from "@/config/testnet-deployment.json"
+import { buildThirteenWeekCashflowCsv, buildThirteenWeekCashflowForecast } from "@/domain/cashflowForecast"
 import type { CommandExecution } from "@/domain/commandEngine"
 import { buildAuditPackCsv, buildErpAccountingCsv } from "@/domain/exports"
+import { buildFasbRollForwardCsv, buildForm8949Csv, computeFasbSubledger } from "@/domain/fasbSubledger"
 import type { BatchDraftRow } from "@/domain/policyMath"
 import { buildQuickBooksJournalCsv, buildXeroAccountingCsv } from "@/domain/reconcileAndErp"
 import type { DeficitRebalanceSuggestion, MacroStressInput } from "@/domain/runwayEngine"
@@ -154,12 +156,21 @@ export function useTreasuryConsole(deploySubLockRef: ReturnType<typeof useRef<bo
       reg.setActiveVaultId(exec.targetVaultId)
       setVaultId(exec.targetVaultId)
     } else if (vault) {
-      const p = vault.vaultId.slice(0, 8), ap = () => defaultApStore().listApBills(vault.vaultId)
+      const p = vault.vaultId.slice(0, 8), store = defaultApStore()
+      const ap = () => store.listApBills(vault.vaultId)
       const csv: Record<string, [string, () => string]> = {
         export_audit: [`vellum-audit-${p}.csv`, () => buildAuditPackCsv(vault)],
         export_erp: [`vellum-erp-${p}.csv`, () => buildErpAccountingCsv(vault)],
         export_quickbooks: [`vellum-quickbooks-${p}.csv`, () => buildQuickBooksJournalCsv(vault, ap())],
         export_xero: [`vellum-xero-${p}.csv`, () => buildXeroAccountingCsv(vault, ap())],
+        export_8949: [`vellum-form-8949-${p}.csv`, () => buildForm8949Csv(computeFasbSubledger(vault, "FIFO"))],
+        export_fasb: [`vellum-fasb-asu2023-08-${p}.csv`, () => buildFasbRollForwardCsv(computeFasbSubledger(vault, "FIFO"))],
+        export_13week: [
+          `vellum-13w-cashflow-${p}.csv`,
+          () => buildThirteenWeekCashflowCsv(
+            buildThirteenWeekCashflowForecast(vault, store.listArInvoices(vault.vaultId), ap(), store.listRecurringTemplates(vault)),
+          ),
+        ],
       }
       if (csv[exec.type]) downloadTextFile(csv[exec.type][0], csv[exec.type][1]())
     }

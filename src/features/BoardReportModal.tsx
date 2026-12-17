@@ -4,9 +4,12 @@ import { useEffect, useMemo, useState } from "react"
 import { Printer, ShieldCheck } from "lucide-react"
 import type { ApBillItem } from "@/domain/apPayroll"
 import { computeDepartmentBudgets, loadDepartmentBudgets } from "@/domain/budgets"
+import { buildThirteenWeekCashflowForecast } from "@/domain/cashflowForecast"
+import { computeFasbSubledger } from "@/domain/fasbSubledger"
+import type { ArInvoicePayload } from "@/domain/invoicePortal"
 import { buildConsolidatedGroupReport } from "@/domain/multiEntityReport"
-import { formatUsdCents, spotOracleMicro, stroopsToUsdCentsCeil } from "@/domain/policyMath"
-import type { ReconciliationSummary } from "@/domain/reconcileAndErp"
+import { formatTokens, formatUsdCents, spotOracleMicro, stroopsToUsdCentsCeil } from "@/domain/policyMath"
+import type { HistoricalHorizonTx, ReconciliationSummary } from "@/domain/reconcileAndErp"
 import { deriveRunwaySnapshot } from "@/domain/runwayEngine"
 import { computeRwaYieldPlan, deriveThreeScenarioMatrix, loadRwaSweepPrefs } from "@/domain/rwaYieldLab"
 import type { SavedVaultEntity } from "@/domain/storageAdapter"
@@ -26,11 +29,15 @@ export interface VaultEntityEntry {
   vault: VaultState | null
 }
 
-export function BoardReportModal({ open, vault, recon, apBills = [], allEntities, deployingSubsidiary = false, onDeploySubsidiary, onClose }: {
+export function BoardReportModal({
+  open, vault, recon, apBills = [], arInvoices = [], stitched = [], allEntities, deployingSubsidiary = false, onDeploySubsidiary, onClose,
+}: {
   open: boolean,
   vault: VaultState,
   recon: ReconciliationSummary,
   apBills?: ApBillItem[],
+  arInvoices?: ArInvoicePayload[],
+  stitched?: HistoricalHorizonTx[],
   allEntities?: VaultEntityEntry[]
   deployingSubsidiary?: boolean,
   onDeploySubsidiary?: () => void,
@@ -66,6 +73,8 @@ export function BoardReportModal({ open, vault, recon, apBills = [], allEntities
   const budgetRows = useMemo(() => computeDepartmentBudgets(vault, loadDepartmentBudgets(vault.vaultId), apBills), [vault, apBills])
   const rwaPlan = useMemo(() => computeRwaYieldPlan(vault, deriveRunwaySnapshot(vault), loadRwaSweepPrefs(), eurPerUsd), [vault, eurPerUsd])
   const stressMatrix = useMemo(() => deriveThreeScenarioMatrix(vault, loadRwaSweepPrefs(), templates, eurPerUsd), [vault, templates, eurPerUsd])
+  const fasbReport = useMemo(() => computeFasbSubledger(vault, "FIFO", stitched), [vault, stitched])
+  const forecast13w = useMemo(() => buildThirteenWeekCashflowForecast(vault, arInvoices, apBills, templates), [vault, arInvoices, apBills, templates])
   const group = useMemo(() => {
     const fb: VaultEntityEntry[] = [{
       entity: { vaultId: vault.vaultId, name: "Active Treasury", network, preset: "enterprise", pinned: true, addedAtIso: "" }, vault,
@@ -122,11 +131,39 @@ export function BoardReportModal({ open, vault, recon, apBills = [], allEntities
         </DataTable>
       </div>
       <ThreeScenarioMatrixTable scenarios={stressMatrix} />
+      <div className="space-y-2">
+        <div className="h-lbl">FASB ASU 2023-08 Fair-Value Footnote (FIFO) &amp; 13-Week Liquidity Summary</div>
+        <DataTable
+          headers={["Asset", "Additions", "Disposals (Cost)", "Realized G/L", "Unrealized FV Δ", "Ending FV", "Open Qty"]}
+          rightAlign={[1, 2, 3, 4, 5, 6]}
+        >
+          {fasbReport.assets.map((a) => (
+            <tr key={a.assetCode} className="border-t hairline">
+              <td className="cell-p font-medium">{a.assetCode}</td>
+              <td className="cell-p td-r">{formatUsdCents(a.additionsUsdCents)}</td>
+              <td className="cell-p td-r">{formatUsdCents(a.disposalsCostBasisUsdCents)}</td>
+              <td className="cell-p td-r">{formatUsdCents(a.realizedGainLossUsdCents)}</td>
+              <td className="cell-p td-r">{formatUsdCents(a.unrealizedPeriodChangeUsdCents)}</td>
+              <td className="cell-p td-r font-semibold">{formatUsdCents(a.endingFairValueUsdCents)}</td>
+              <td className="cell-p td-r">{formatTokens(a.openQtyStroops.toString())}</td>
+            </tr>
+          ))}
+        </DataTable>
+        <p className="ink-sec text-xs num-tabular">
+          13-Week TMS Cash Position: Free Available <strong>{formatUsdCents(forecast13w.liquidity.freeAvailableUsdCents)}</strong> ·
+          Committed Pending <strong>{formatUsdCents(forecast13w.liquidity.committedPendingUsdCents)}</strong> ·
+          W13 Ending <strong>{formatUsdCents(forecast13w.endingWeek13UsdCents)}</strong>{" "}
+          ({forecast13w.firstCashCrunchWeek ? `Crunch alert W${forecast13w.firstCashCrunchWeek}` : "Above operating floor"}).
+        </p>
+      </div>
       <div className={CLS.sub}>
         <div className="ifx"><ShieldCheck className="i4 ink-ok" /><span>RWA Idle-Cash &amp; Cryptographic Custody Attestation</span></div>
         <p className="ink-sec">
-          Idle USDC above {rwaPlan.operatingBufferDays}d: <strong>{formatUsdCents(rwaPlan.sweepableIdleUsdCents)}</strong> (
-          {rwaPlan.issuerLabel} @ {rwaPlan.referenceApyPct}% = <strong>{formatUsdCents(rwaPlan.projectedAnnualYieldUsdCents)}/yr</strong>).
+          3-Bucket Allocation above {rwaPlan.operatingBufferDays}d buffer (<strong>{formatUsdCents(rwaPlan.operatingBufferUsdCents)}</strong>):{" "}
+          {rwaPlan.targetAsset} <strong>{formatUsdCents(rwaPlan.tBillAllocUsdCents)}</strong> @ {rwaPlan.tBillApyPct}% + Blend{" "}
+          <strong>{formatUsdCents(rwaPlan.blendAllocUsdCents)}</strong> @ {rwaPlan.blendApyPct}% ={" "}
+          <strong>{rwaPlan.blendedPortfolioApyPct.toFixed(2)}%</strong> blended APY (
+          <strong>{formatUsdCents(rwaPlan.projectedAnnualYieldUsdCents)}/yr</strong>).
           WASM <code className="code-addr break-all">{(vault.wasmHashHex ?? "f54de04ef2ce97c5d").slice(0, 16)}...</code> ·
           ML-DSA-65 <code className="code-addr break-all">{vault.config.cfoPqPkHashHex.slice(0, 16)}...</code>.
         </p>

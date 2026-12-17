@@ -6,7 +6,7 @@ import type { SavedVaultEntity } from "./storageAdapter"
 import type { VaultState } from "./types"
 
 export type InboxRole = "cfo" | "proposer" | "delegate" | "auditor"
-export type InboxCat = "execute" | "approval" | "frozen" | "incident" | "ttl" | "velocity" | "ap_due" | "budget" | "policy_rule"
+export type InboxCat = "execute" | "approval" | "frozen" | "incident" | "ttl" | "velocity" | "ap_due" | "budget" | "policy_rule" | "claimable"
 
 export interface ActionInboxItem {
   id: string,
@@ -17,7 +17,8 @@ export interface ActionInboxItem {
   category: InboxCat
   targetTab: "transfers" | "subaccounts" | "close" | "governance"
   disbursementId?: number,
-  laneId?: number
+  laneId?: number,
+  href?: string
 }
 
 export interface ConsolidatedLiquidity {
@@ -31,14 +32,21 @@ export interface ConsolidatedLiquidity {
   urgentActionCount: number
 }
 
+export interface InboxClaimableSummary {
+  id: string
+  assetCode: string
+  amount: string
+}
+
 export function deriveActionInboxItems(
   vault: VaultState, role: InboxRole, nowSec = vault.ledger.closeTimeSec,
   apBills: ApBillItem[] = [], budgetRows: DepartmentBudgetRow[] = [], adaptiveRules: AdaptiveRuleEvaluation[] = [],
+  pendingClaimables: InboxClaimableSummary[] = [], claimHref = "/claim",
 ): ActionInboxItem[] {
   const items: ActionInboxItem[] = []
   const add = (
     id: string, severity: ActionInboxItem["severity"], category: InboxCat, title: string, detail: string,
-    targetTab: ActionInboxItem["targetTab"], ctaLabel: string, extra?: Pick<ActionInboxItem, "disbursementId" | "laneId">,
+    targetTab: ActionInboxItem["targetTab"], ctaLabel: string, extra?: Pick<ActionInboxItem, "disbursementId" | "laneId" | "href">,
   ) => items.push({ id, severity, category, title, detail, targetTab, ctaLabel, ...extra })
   if (vault.config.globalFrozen) {
     add("global-freeze", "critical", "frozen", "Global Vault Emergency Pause Active",
@@ -111,6 +119,14 @@ export function deriveActionInboxItems(
         `${b.label} committed ${formatUsdCents(b.committedTotalUsdCents)} vs ${formatUsdCents(b.monthlyBudgetUsdCents)} budget.`,
         "subaccounts", "Adjust Budget", { laneId: b.laneId })
     }
+  }
+  if (pendingClaimables.length > 0 && role !== "auditor") {
+    const preview = pendingClaimables.slice(0, 2).map((c) => `${c.amount} ${c.assetCode}`).join(" + ")
+    const suffix = pendingClaimables.length > 2 ? ` (+${pendingClaimables.length - 2} more)` : ""
+    add("claimable-inbox", "warn", "claimable",
+      `${pendingClaimables.length} Incoming Claimable Balance(s) Ready`,
+      `${preview}${suffix} waiting on Stellar Horizon — claim to credit treasury.`,
+      "close", "Collect in /claim", { href: claimHref })
   }
   const rank = { critical: 0, warn: 1, info: 2 }
   return items.sort((a, b) => rank[a.severity] - rank[b.severity])

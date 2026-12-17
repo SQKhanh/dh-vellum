@@ -1,3 +1,5 @@
+import { SEP0007_ASSETS } from "./sep0007"
+import type { NetworkId } from "./storageAdapter"
 import type { FxAssetCode } from "./types"
 
 export interface SepComplianceField {
@@ -65,6 +67,23 @@ export interface AnchorComparisonInput {
   corridorId: string,
   principalUsdCents: number,
   payoutsPerYear?: number
+}
+export interface Sep38RfqQuoteSpec {
+  endpoint: "POST /quote"
+  pricesEndpoint: string
+  corridorId: string
+  anchorName: string
+  network: NetworkId
+  requestBody: {
+    context: "sep31" | "sep24"
+    sell_asset: string
+    buy_asset: string
+    sell_amount: string
+    sell_delivery_method: string
+    buy_delivery_method: string
+    expire_after: string
+  }
+  cspNote: string
 }
 
 export const ANCHOR_COMPLIANCE_REFERENCE_NOTE =
@@ -168,5 +187,37 @@ export function computeAnchorOffRampComparison(p: AnchorComparisonInput): Anchor
     corridor, principalUsdCents: safeUsd, payoutsPerYear: payouts, stellarNetworkFeeDisplay: "$0.00015",
     anchorFeeUsdCents: fee, stellarTotalCostUsdCents: fee, swiftTotalCostUsdCents: swift,
     netSavingsUsdCents: net, savingsPct: swift > 0 ? Math.round((net / swift) * 1000) / 10 : 0, annualizedSavingsUsdCents: net * payouts,
+  }
+}
+export function buildSep38RfqSpec(p: {
+  corridor: StellarAnchorCorridor
+  principalUsdCents: number
+  network: NetworkId
+  usdPerEur?: number | null
+  anchorNowSec?: number
+}): Sep38RfqQuoteSpec {
+  const asset = p.corridor.settlementAsset
+  const issuer = SEP0007_ASSETS[p.network][asset]
+  const sellAsset = `stellar:${asset}:${issuer}`
+  const buyAsset = `iso4217:${p.corridor.currencyCode}`
+  const sellAmt = formatAnchorAssetAmount(p.principalUsdCents, asset, p.usdPerEur ?? null)
+  const expSec = (p.anchorNowSec && Number.isFinite(p.anchorNowSec) && p.anchorNowSec > 0 ? Math.round(p.anchorNowSec) : 1_765_900_000) + 900
+  const context = p.corridor.protocol === "SEP-31" ? "sep31" : "sep24"
+  return {
+    endpoint: "POST /quote",
+    pricesEndpoint: `GET /prices?sell_asset=${sellAsset}&sell_amount=${sellAmt}`,
+    corridorId: p.corridor.id,
+    anchorName: p.corridor.anchorName,
+    network: p.network,
+    requestBody: {
+      context,
+      sell_asset: sellAsset,
+      buy_asset: buyAsset,
+      sell_amount: sellAmt,
+      sell_delivery_method: "stellar",
+      buy_delivery_method: p.corridor.payoutRails,
+      expire_after: new Date(expSec * 1000).toISOString(),
+    },
+    cspNote: "SEP-38 RFQ spec generated locally (0 wildcard CSP; live depth queries Horizon /order_book only).",
   }
 }

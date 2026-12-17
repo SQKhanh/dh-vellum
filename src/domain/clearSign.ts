@@ -1,3 +1,4 @@
+import { computePreSignLiquidityImpact, formatFreeCashDelta, formatRunwayDelta } from "./cashflowForecast"
 import { formatTokens, formatUsdCents, shortenAddr, tokensToStroops } from "./policyMath"
 import type { AssetCode, VaultState } from "./types"
 
@@ -131,6 +132,22 @@ export function deriveRebalanceClearSign(
   }
   const fBal = BigInt(asset === "USDC" ? from.usdcBalanceStroops : from.xlmBalanceStroops)
   const tBal = BigInt(asset === "USDC" ? to.usdcBalanceStroops : to.xlmBalanceStroops), ok = fBal >= amt
+  const imp = ok ? computePreSignLiquidityImpact(vault, [{ laneId: fromId, assetCode: asset, amountStroops: amt }]) : null
+  const fromImp = imp?.laneImpacts.find((l) => l.laneId === fromId)
+  const impactRows: ClearSignDiffRow[] = fromImp
+    ? [{
+        field: `#${from.laneId} Free Cash & Runway`,
+        before: `${formatUsdCents(fromImp.freeBeforeUsdCents)} (${fromImp.laneRunwayBeforeDays ?? "∞"}d)`,
+        after: `${formatUsdCents(fromImp.freeAfterUsdCents)} (${fromImp.laneRunwayAfterDays ?? "∞"}d)`,
+      }]
+    : []
+  if (imp) {
+    impactRows.push({
+      field: "Vault Free Liquidity / Runway",
+      before: formatFreeCashDelta(imp.vaultFreeBeforeUsdCents, imp.vaultFreeBeforeUsdCents).split(" ➔ ")[0],
+      after: `${formatUsdCents(imp.vaultFreeBeforeUsdCents)} (${formatRunwayDelta(imp.vaultRunwayBeforeDays, imp.vaultRunwayAfterDays)} neutral net)`,
+    })
+  }
   return {
     title: `Clear-Sign Internal Rebalance (${amtStr} ${asset})`,
     summary: `Move ${amtStr} ${asset} atomically from #${from.laneId} ${from.label} to #${to.laneId} ${to.label} inside VellumVault.`,
@@ -143,6 +160,7 @@ export function deriveRebalanceClearSign(
         field: `#${to.laneId} ${to.label} (${asset})`, before: formatTokens(tBal.toString()),
         after: ok ? formatTokens((tBal + amt).toString()) : "Blocked (insufficient source)",
       },
+      ...impactRows,
       { field: "Governance Auth", before: `Nonce #${vault.govNonce}`, after: `Nonce #${vault.govNonce + 1} (ML-DSA-65)` },
     ],
     securityNote: ok ? "Zero external funds leave the vault; INV-1 solvency holds across all lanes." : `Source lane lacks ${amtStr} ${asset}.`,

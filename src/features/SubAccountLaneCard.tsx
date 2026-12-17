@@ -7,7 +7,8 @@ import { explorerTxUrl } from "@/domain/links"
 import { formatTokens, formatUsdCents, shortenAddr } from "@/domain/policyMath"
 import type { AssetCode, SubAccountLane, VaultState } from "@/domain/types"
 import type { GovActionInput } from "@/services/txBuilder"
-import { AddressLink, CopyPill, downloadTextFile, Panel, QrCodeBox, StatusLabel, useVaultNetwork } from "./shared/StatusHelpers"
+import { Sep0007QrToggle } from "./shared/Sep0007QrToggle"
+import { AddressLink, CopyPill, downloadTextFile, Panel, StatusLabel, useVaultNetwork } from "./shared/StatusHelpers"
 import { Btn, CloseBtn, CLS, ExtLink, InputField, RowPanel, setField, StatGrid } from "./shared/UiPrimitives"
 
 export function LaneStatementDrawer({ vault, laneId, onClose }: {
@@ -101,6 +102,7 @@ export function SubAccountLaneCard({ lane, canCfoWrite, busy, onToggleStatement,
   onToggleStatement: () => void,
   onGovern: (key: string, label: string, action: GovActionInput) => void
 }) {
+  const network = useVaultNetwork()
   const [editing, setEditing] = useState(false), [newRecip, setNewRecip] = useState("")
   const init = () => ({
     single: String(lane.singleTxCapUsdCents / 100), daily: String(lane.dailyCapUsdCents / 100),
@@ -149,7 +151,7 @@ export function SubAccountLaneCard({ lane, canCfoWrite, busy, onToggleStatement,
             {canCfoWrite && <Btn icon={Pencil} onClick={toggleEdit} className="px-2.5">{editing ? "Close" : "Edit Policy"}</Btn>}
           </div>
         </div>
-        <QrCodeBox value={lane.muxedAddress} size={84} />
+        <Sep0007QrToggle muxedAddress={lane.muxedAddress} network={network} assetCode="USDC" msg={lane.label} size={84} compact />
       </div>
       {editing && (
         <div className="subtle-panel p-3 grid grid-cols-2 gap-2 text-xs">

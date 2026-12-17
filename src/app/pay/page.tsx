@@ -7,7 +7,8 @@ import { CheckCircle2, ExternalLink, RefreshCw, Wallet } from "lucide-react"
 import { decodeInvoiceToken, type ArInvoicePayload } from "@/domain/invoicePortal"
 import { explorerContractUrl, explorerTxUrl } from "@/domain/links"
 import { shortenAddr } from "@/domain/policyMath"
-import { CopyPill, Panel, PortalInvalidCard, PortalShell, PortalSuspense, QrCodeBox } from "@/features/shared/StatusHelpers"
+import { Sep0007QrToggle } from "@/features/shared/Sep0007QrToggle"
+import { CopyPill, Panel, PortalInvalidCard, PortalShell, PortalSuspense } from "@/features/shared/StatusHelpers"
 import { Btn, CLS, errMsg } from "@/features/shared/UiPrimitives"
 import {
   checkArInvoiceSettlement, demoPayUsdcWithXlmTestnet, demoPayXlmInvoiceTestnet,
@@ -122,8 +123,10 @@ function PayPortalInner() {
             </div>
           </div>
           <div className="subtle-panel p-3 flex flex-col items-center gap-1.5">
-            <QrCodeBox value={inv.muxedAddress} size={132} />
-            <span className="sub-m">Scan W... Address</span>
+            <Sep0007QrToggle
+              muxedAddress={inv.muxedAddress} network={inv.network} amount={inv.amountStr}
+              assetCode={inv.assetCode} memo={inv.memo || inv.id} msg={`${inv.companyName} ${inv.id}`} size={132}
+            />
           </div>
         </div>
         {paidInfo ? (

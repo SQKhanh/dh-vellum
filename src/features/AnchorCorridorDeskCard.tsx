@@ -3,14 +3,14 @@
 import { useEffect, useMemo, useState } from "react"
 import { ArrowRight, Globe2, RefreshCw, Send, ShieldCheck } from "lucide-react"
 import {
-  ANCHOR_COMPLIANCE_REFERENCE_NOTE, computeAnchorOffRampComparison, formatAnchorAssetAmount,
+  ANCHOR_COMPLIANCE_REFERENCE_NOTE, buildSep38RfqSpec, computeAnchorOffRampComparison, formatAnchorAssetAmount,
   parseBoundedAnchorUsdCents, STELLAR_ANCHOR_CORRIDORS, type AnchorOffRampComparison, type SdexOrderbookDepthSummary,
 } from "@/domain/anchorCorridors"
 import { formatUsdCents } from "@/domain/policyMath"
 import type { NetworkId } from "@/domain/storageAdapter"
 import type { AssetCode, FxAssetCode } from "@/domain/types"
 import { loadCorridorSdexDepth, loadLiveEurRate } from "@/services/stellarFxService"
-import { Panel, StatusLabel, useVaultNetwork } from "./shared/StatusHelpers"
+import { CopyPill, Panel, StatusLabel, useVaultNetwork } from "./shared/StatusHelpers"
 import { Btn, CLS, InputField, SelectField } from "./shared/UiPrimitives"
 
 export type CorridorAssetCode = Extract<FxAssetCode, "USDC" | "EURC">
@@ -169,11 +169,18 @@ export function AnchorCorridorDeskCard({ onPrefillSdex, onStagePayout }: {
   }, [cmp.corridor.settlementAsset, network, depthCtrl])
   const verifiedCount = cmp.corridor.complianceFields.filter((f) => Boolean(checkedFields[`${cmp.corridor.id}:${f.fieldKey}`])).length
   const badgeText = cmp.netSavingsUsdCents > 0 ? `Est. Annual Savings ${formatUsdCents(cmp.annualizedSavingsUsdCents)}` : "Enter Payout Amount"
+  const rfqSpec = useMemo(() => buildSep38RfqSpec({
+    corridor: cmp.corridor,
+    principalUsdCents: cmp.principalUsdCents,
+    network,
+    usdPerEur: eurRate?.usdPerEur ?? null,
+  }), [cmp, network, eurRate])
+  const rfqJson = useMemo(() => JSON.stringify(rfqSpec.requestBody, null, 2), [rfqSpec])
 
   return (
     <Panel
-      title="Global Anchor & Fiat Off-Ramp Desk (SEP-24 / SEP-31)"
-      subtitle="Compare Stellar regulated cash-out corridors vs bank SWIFT wires ($35 wire + 3.5% FX)."
+      title="Global Anchor & Fiat Off-Ramp Desk (SEP-24 / SEP-31 / SEP-38)"
+      subtitle="Compare Stellar regulated cash-out corridors, SEP-38 RFQ quotes vs SWIFT ($35 + 3.5% FX)."
       right={<StatusLabel tone={cmp.netSavingsUsdCents > 0 ? "ok" : "neutral"} text={badgeText} />}
     >
       <div className="space-y-3 text-xs">
@@ -194,6 +201,15 @@ export function AnchorCorridorDeskCard({ onPrefillSdex, onStagePayout }: {
           verifiedCount={verifiedCount} onRefreshDepth={() => void depthCtrl.run(cmp.corridor.settlementAsset, network, true)}
           onToggleField={(k) => setCheckedFields((m) => ({ ...m, [k]: !m[k] }))}
         />
+        <div className={`${CLS.sub} space-y-2`}>
+          <div className={CLS.hdr}>
+            <span className="font-semibold">SEP-38 Firm Quote / RFQ Request Spec ({rfqSpec.endpoint})</span>
+            <CopyPill label="Copy SEP-38 JSON" value={rfqJson} />
+          </div>
+          <div className="sub-m code-addr break-all">{rfqSpec.pricesEndpoint}</div>
+          <pre className="surface-panel p-2.5 text-[11px] code-addr overflow-x-auto">{rfqJson}</pre>
+          <div className="sub-m">{rfqSpec.cspNote}</div>
+        </div>
       </div>
     </Panel>
   )

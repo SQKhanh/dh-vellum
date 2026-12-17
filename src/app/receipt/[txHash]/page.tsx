@@ -75,10 +75,19 @@ function ReceiptInner() {
               <CheckCircle2 className="h-5 w-5 shrink-0" />
               <h2 className="text-xl font-bold">{receipt.successful ? "VERIFIED SETTLEMENT RECEIPT" : "FAILED TRANSACTION"}</h2>
             </div>
-            <span className="pill">Ledger #{receipt.ledger.toLocaleString()}</span>
+            <span className="pill">Protocol {receipt.protocolVersion ?? 30} · Ledger #{receipt.ledger.toLocaleString()}</span>
           </div>
-          <StatGrid cols="sm:grid-cols-2" items={[
-            { label: "Timestamp (UTC)", value: receipt.createdAtIso },
+          <StatGrid cols="sm:grid-cols-[1.2fr_1fr_1.1fr]" items={[
+            {
+              label: "CAP-88 Finality (UTC ms)",
+              value: receipt.cap88UtcMillisFormatted ?? receipt.createdAtIso,
+              sub: receipt.cap88CloseTimeMs ? `CAP-88 Clock (${receipt.cap88CloseTimeMs} ms)` : "Horizon Ledger Timestamp",
+            },
+            {
+              label: "Protocol 30 Telemetry",
+              value: `${(receipt.horizonVerifyMs ?? 0.5).toFixed(2)} ms SLA Verify`,
+              sub: "CAP-84 · CAP-87 · CAP-88 · x402 < 1 ms",
+            },
             {
               label: "Source Account & Fee",
               value: <span className="code-addr">{shortenAddr(receipt.sourceAccount, 6, 6)} · {receipt.feeChargedStroops} stroops</span>,

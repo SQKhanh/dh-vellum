@@ -1,25 +1,28 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
-import { CheckCircle2, Download, History, Printer, Upload } from "lucide-react"
+import Link from "next/link"
+import { useCallback, useEffect, useMemo, useState } from "react"
+import { CheckCircle2, Coins, Download, ExternalLink, History, Printer, RefreshCw, Upload } from "lucide-react"
 import type { ApBillItem } from "@/domain/apPayroll"
 import { buildAuditPackCsv, buildErpAccountingCsv } from "@/domain/exports"
 import type { ArInvoicePayload } from "@/domain/invoicePortal"
-import { formatUsdCents, type BatchDraftRow } from "@/domain/policyMath"
+import { formatUsdCents, shortenAddr, type BatchDraftRow } from "@/domain/policyMath"
 import { buildQuickBooksJournalCsv, buildXeroAccountingCsv, reconcileTreasuryLedger, type HistoricalHorizonTx } from "@/domain/reconcileAndErp"
 import type { AssetCode, VaultState } from "@/domain/types"
 import { defaultApStore } from "@/services/apStoreService"
-import { fetchStitchedAuditHistory } from "@/services/receiptService"
+import { fetchStitchedAuditHistory, fetchVaultClaimableInbox, type ClaimableBalanceItem } from "@/services/receiptService"
 import { exportSignedWorkspaceBundle, importSignedWorkspaceBundle } from "@/services/workspacePortability"
 import { ApRecurringCard, ArInvoicingCard } from "./ArAndApCards"
 import { BoardReportModal, type VaultEntityEntry } from "./BoardReportModal"
+import { FasbSubledgerCard } from "./FasbSubledgerCard"
 import { downloadTextFile, Panel, PanelErrorBoundary, StatusLabel, useVaultNetwork } from "./shared/StatusHelpers"
 import { Btn, CLS, errMsg, FilePickBtn, RowPanel, TogglePills, type ToastFn } from "./shared/UiPrimitives"
 
 export { BoardReportModal }
 
 export function CloseAndReconcileCard({
-  vault, arInvoices, apBills, allEntities, openBoardKey = 0, deployingSubsidiary = false, onDeploySubsidiary, onToast,
+  vault, arInvoices, apBills, allEntities, openBoardKey = 0, deployingSubsidiary = false, stitched = [],
+  onStitchedChange, onDeploySubsidiary, onToast,
 }: {
   vault: VaultState,
   arInvoices: ArInvoicePayload[],
@@ -27,10 +30,12 @@ export function CloseAndReconcileCard({
   allEntities?: VaultEntityEntry[]
   openBoardKey?: number,
   deployingSubsidiary?: boolean,
+  stitched?: HistoricalHorizonTx[]
+  onStitchedChange?: (txs: HistoricalHorizonTx[]) => void,
   onDeploySubsidiary?: () => void,
   onToast: ToastFn
 }) {
-  const network = useVaultNetwork(), [stitched, setStitched] = useState<HistoricalHorizonTx[]>([])
+  const network = useVaultNetwork()
   const [filter, setFilter] = useState<"ALL" | "RECONCILED" | "NEEDS_CODING">("ALL")
   const [boardOpen, setBoardOpen] = useState(false), [loadingHist, setLoadingHist] = useState(false)
   useEffect(() => { if (openBoardKey > 0) setBoardOpen(true) }, [openBoardKey])
@@ -44,7 +49,7 @@ export function CloseAndReconcileCard({
     try {
       const addrs = [vault.config.proposer, ...vault.lanes.map((l) => l.delegate), ...vault.lanes.flatMap((l) => l.allowedRecipients)]
       const res = await fetchStitchedAuditHistory(addrs, network)
-      setStitched(res)
+      onStitchedChange?.(res)
       onToast(`Stitched ${res.length} historical Horizon operations into close ledger`, "ok")
     } catch (e) { onToast(errMsg(e, "Horizon stitch unavailable"), "error") } finally { setLoadingHist(false) }
   }
@@ -114,9 +119,78 @@ export function CloseAndReconcileCard({
         ))}
       </div>
       <BoardReportModal
-        open={boardOpen} vault={vault} recon={recon} apBills={apBills} allEntities={allEntities}
-        deployingSubsidiary={deployingSubsidiary} onDeploySubsidiary={onDeploySubsidiary} onClose={() => setBoardOpen(false)}
+        open={boardOpen} vault={vault} recon={recon} apBills={apBills} arInvoices={arInvoices} stitched={stitched}
+        allEntities={allEntities} deployingSubsidiary={deployingSubsidiary}
+        onDeploySubsidiary={onDeploySubsidiary} onClose={() => setBoardOpen(false)}
       />
+    </Panel>
+  )
+}
+
+export function IncomingClaimablesInboxCard({ vault }: {
+  vault: VaultState
+}) {
+  const network = useVaultNetwork()
+  const [items, setItems] = useState<ClaimableBalanceItem[] | null>(null)
+  const [addrs, setAddrs] = useState<string[]>([])
+  const [loading, setLoading] = useState(false)
+
+  const refresh = useCallback(async () => {
+    setLoading(true)
+    try {
+      const res = await fetchVaultClaimableInbox(vault, network)
+      setAddrs(res.scannedAddresses)
+      setItems(res.items)
+    } catch {
+      setItems([])
+    } finally {
+      setLoading(false)
+    }
+  }, [vault, network])
+
+  useEffect(() => {
+    void refresh()
+  }, [refresh])
+
+  const claimPortalHref = `/claim?net=${network}&addr=${encodeURIComponent(vault.config.proposer)}`
+  return (
+    <Panel
+      title="Incoming Claimable Balances Treasury Inbox (Horizon Live)"
+      subtitle={`Monitors proposer & delegate addresses (${addrs.length} G-addr) via official Stellar Horizon without wildcard CSP.`}
+      right={
+        <div className={CLS.wrapGap}>
+          <Btn icon={RefreshCw} disabled={loading} onClick={() => void refresh()}>{loading ? "Scanning..." : "Scan Horizon"}</Btn>
+          <Link href={claimPortalHref} className={CLS.btnP}>
+            <Coins className="i35" /><span>Collect in /claim Portal</span><ExternalLink className="i3" />
+          </Link>
+        </div>
+      }
+    >
+      {items === null ? (
+        <div className="subtle-panel p-3.5 text-xs ink-muted">Scanning Stellar Horizon claimable balances...</div>
+      ) : items.length === 0 ? (
+        <div className="subtle-panel p-3.5 text-xs ink-sec">
+          Zero pending incoming claimable balances for vault proposer/delegates ({addrs.map((a) => shortenAddr(a, 4, 4)).join(", ") || "none"}).
+        </div>
+      ) : (
+        <div className="space-y-1.5 text-xs">
+          {items.map((c) => (
+            <RowPanel
+              key={c.id} className="!p-2.5"
+              left={
+                <span className="num-tabular font-semibold">
+                  {c.amount} {c.assetCode} <span className="ink-muted font-normal">· Sponsor {shortenAddr(c.sponsor, 5, 5)}</span>
+                </span>
+              }
+              right={
+                <Link href={`/claim?net=${network}&addr=${encodeURIComponent(vault.config.proposer)}`} className={CLS.btnS}>
+                  <span>Claim Now</span><ExternalLink className="i3" />
+                </Link>
+              }
+            />
+          ))}
+        </div>
+      )}
     </Panel>
   )
 }
@@ -135,6 +209,7 @@ export function BillingClosePanel({
 }) {
   const [arInvoices, setArInvoices] = useState<ArInvoicePayload[]>(() => defaultApStore().listArInvoices(vault.vaultId))
   const [apBills, setApBills] = useState<ApBillItem[]>(() => defaultApStore().listApBills(vault.vaultId))
+  const [stitched, setStitched] = useState<HistoricalHorizonTx[]>([])
   return (
     <div className="space-y-5">
       <PanelErrorBoundary panelName="AR Invoicing">
@@ -146,8 +221,15 @@ export function BillingClosePanel({
       <PanelErrorBoundary panelName="Month-End Close & Reconciliation">
         <CloseAndReconcileCard
           vault={vault} arInvoices={arInvoices} apBills={apBills} allEntities={allEntities}
-          openBoardKey={openBoardKey} deployingSubsidiary={deployingSubsidiary} onDeploySubsidiary={onDeploySubsidiary} onToast={onToast}
+          openBoardKey={openBoardKey} deployingSubsidiary={deployingSubsidiary} stitched={stitched}
+          onStitchedChange={setStitched} onDeploySubsidiary={onDeploySubsidiary} onToast={onToast}
         />
+      </PanelErrorBoundary>
+      <PanelErrorBoundary panelName="Incoming Claimable Balances">
+        <IncomingClaimablesInboxCard vault={vault} />
+      </PanelErrorBoundary>
+      <PanelErrorBoundary panelName="FASB ASU 2023-08 Sub-Ledger">
+        <FasbSubledgerCard vault={vault} stitched={stitched} onToast={onToast} />
       </PanelErrorBoundary>
     </div>
   )
