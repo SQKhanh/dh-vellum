@@ -1,4 +1,4 @@
-# Operations Runbook — `Vellum OS 8.0.1`
+# Operations Runbook — `Vellum OS 8.0.2`
 
 > One-command local startup (`port 3003`), Stellar Testnet V5 bootstrap, x402 Prepaid Voucher Channel gateway, CLI Agent & Offline PQ Recovery tools, and verification suite.
 
@@ -38,7 +38,7 @@ npm install; npm run dev
 ```
 
 - Opens **`http://localhost:3003`** with live Showcase balances (Dual-Oracle Reflector + RedStone XLM/USDC feeds), `3-hop` batched ledger reads (`2.5s` SWR cache), and Guided Walkthrough.
-- Clicking **`Launch Isolated Sandbox Vault`** executes a **2-block** Testnet deployment via Classic Multi-Op + `VaultFactory::create_and_fund_vault` (`15.98s` DEV / `16.10s` PROD in `8.0.1`).
+- Clicking **`Launch Isolated Sandbox Vault`** executes a **2-block** Testnet deployment via Classic Multi-Op + `VaultFactory::create_and_fund_vault` (`15.98s` DEV in `8.0.1` / `15.56s` PROD in `8.0.2`).
 
 ---
 

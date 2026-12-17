@@ -1,4 +1,4 @@
-# Vellum Benchmarks & Formal Verification Evidence (`V6.1 BEFORE` -> `Vellum OS 8.0.1 AFTER`)
+# Vellum Benchmarks & Formal Verification Evidence (`V6.1 BEFORE` -> `Vellum OS 8.0.2 AFTER`)
 
 > All numbers below were empirically measured directly on this workstation against **Vellum V6.1 (`e2e6c98`)** and **Vellum V7 (Unified V5 Testnet)** using identical measurement harnesses, live Stellar Testnet (`soroban-testnet.stellar.org`), `cargo test`, `vitest bench`, and Dual-Mode Playwright (`DEV` + `PROD`).
 
@@ -35,19 +35,19 @@ Measured across non-test `.ts`, `.tsx`, `.rs`, `.mjs` production source files du
 | `src/proxy.ts` | 1 | 41 | **35** | `1,174` | `41` (`proxy.ts`) |
 | **Total `7.0.5` (`src/` + `scripts/`)** | **112** | **15,433** | **14,843** | **`642,608`** | **`-12.95%` non-ws vs `6.0.1` (`738,238`) · `43.29`/line** |
 
-### 1C. `Vellum OS 8.0.1` (`Waves 12A–12C` + RT #21, All `28 / 28` Pillars: FASB Sub-Ledger, 13-Week TMS, CAP-88, `SEP-0007`, `SEP-38`, 3-Bucket RWA + Blend)
-**`Vellum OS 8.0.1`** expands across all `28 / 28` institutional pillars + `HB-34..38` while keeping **`0` paired fields, `0` paired statements, `0` mid-line semicolons, `0` `arrP`, `42.84` avg non-ws/nb-line, and `100%` files `<= 300` raw LOC**:
+### 1C. `Vellum OS 8.0.2` (`Waves 12A–12C` + RT #21 + BH #17 Polish, All `28 / 28` Pillars: FASB Sub-Ledger, 13-Week TMS, CAP-88, `SEP-0007`, `SEP-38`, 3-Bucket RWA + Blend)
+**`Vellum OS 8.0.2`** expands across all `28 / 28` institutional pillars + `HB-34..38` while keeping **`0` paired fields, `0` paired statements, `0` mid-line semicolons, `0` `arrP`, `42.85` avg non-ws/nb-line, and `100%` files `<= 300` raw LOC**:
 
-| Bucket (`src/` + `scripts/`, non-test `.ts/.tsx/.mjs`) | `8.0.1` Files | `8.0.1` Raw Lines | `8.0.1` Non-Blank LOC | Non-Ws Chars | Max Raw / File |
+| Bucket (`src/` + `scripts/`, non-test `.ts/.tsx/.mjs`) | `8.0.2` Files | `8.0.2` Raw Lines | `8.0.2` Non-Blank LOC | Non-Ws Chars | Max Raw / File |
 |---|---:|---:|---:|---:|---|
-| `src/features/` | 35 | 6,364 | **6,122** | `256,380` | `288` (`BillingClosePanel.tsx`) |
+| `src/features/` | 35 | 6,364 | **6,122** | `256,466` | `288` (`BillingClosePanel.tsx`) |
 | `src/domain/` | 35 | 5,324 | **5,112** | `213,393` | `285` (`cashflowForecast.ts`) |
 | `src/services/` | 20 | 2,384 | **2,268** | `105,121` | `280` (`x402Verifier.ts`) |
 | `src/app/` | 12 | 1,203 | **1,134** | `45,872` | `205` (`pay/page.tsx`) |
 | `scripts/` (CLI & E2E suites) | 8 | 987 | **943** | `47,503` | `241` (`e2e_suites.mjs`) |
 | `src/adapters/` | 9 | 1,058 | **1,034** | `43,781` | `252` (`xdrCodec.ts`) |
 | `src/proxy.ts` | 1 | 41 | **35** | `1,174` | `41` (`proxy.ts`) |
-| **Total `8.0.1` (`src/` + `scripts/`)** | **120** | **17,361** | **16,648** | **`713,224`** | **Avg `42.84`/nb-line · `pairedFields=0` · `max=288`** |
+| **Total `8.0.2` (`src/` + `scripts/`)** | **120** | **17,361** | **16,648** | **`713,310`** | **Avg `42.85`/nb-line · `pairedFields=0` · `max=288`** |
 
 *Test coverage scales to `35` Rust tests (`1,000`-case `proptest`s) + `332` TS Vitest tests (`43` files; `45` test/bench files `<= 290` raw lines) covering all `28 / 28` Global #1 pillars (`IMP-1..28` + `HB-1..38`, `fast-check >= 500` runs).*
 
@@ -98,16 +98,16 @@ Measured directly against live Testnet V5 Showcase (`CBOY247RDDV4IFO4JY6SW2KDEN5
 
 ---
 
-## 5. End-to-End & Security Verification Gates (`Vellum OS 8.0.1 — Waves 12A–12C + RT #21`)
+## 5. End-to-End & Security Verification Gates (`Vellum OS 8.0.2 — Waves 12A–12C + RT #21 + BH #17`)
 
 | Gate | Command | Result |
 |---|---|---|
-| Anti-Slop Design & UI Audit | `node kill_ai_slop_scan.mjs src` | **`0` slop signals** across `158` files under `src` (`Vellum OS 8.0.1`) |
-| TypeScript & Layer Firewall | `npx tsc --noEmit && npm run check:arch` | **0 TS errors**, **0 ESLint errors**, **0 depcruise violations** (`183` modules, `1,143` deps), **`120/120` non-test TS/TSX/MJS files under `src/` & `scripts/` `<= 300` LOC (max `288` `src/features/BillingClosePanel.tsx`, `17,361` raw / `16,648` non-blank LOC, `713,224` non-ws chars, avg `42.84`/line, `pairedFields=0`, `pairedStmts=0`, `midSemi=0`, `totalS3=0`, `totalArrP=0`, `over160=1 [src/proxy.ts:13]`)** + **`45/45` test/bench files `<= 290` LOC** + **`29/29` Rust files `<= 273` LOC**, `0` scattered `localStorage` (`8.0.1`) |
-| TypeScript Unit, Property & Bug Suite | `npm test` | **43 files, 332/332 passed (`8.80s`)** (incl. `IMP-15..28` + `HB-1..38` historical bug properties across `fast-check >= 500` runs + RT #21 fixes) (`8.0.1`) |
-| Production Build & Dependency Audit | `npm run build && npm audit --omit=dev` | **Next.js 16.5.2 production build (`9/9` static routes + Proxy middleware, `0` errors)**, **0 vulnerabilities** (`8.0.1`) |
+| Anti-Slop Design & UI Audit | `node kill_ai_slop_scan.mjs src` | **`0` slop signals** across `158` files under `src` (`Vellum OS 8.0.2`) |
+| TypeScript & Layer Firewall | `npx tsc --noEmit && npm run check:arch` | **0 TS errors**, **0 ESLint errors**, **0 depcruise violations** (`183` modules, `1,143` deps), **`120/120` non-test TS/TSX/MJS files under `src/` & `scripts/` `<= 300` LOC (max `288` `src/features/BillingClosePanel.tsx`, `17,361` raw / `16,648` non-blank LOC, `713,310` non-ws chars, avg `42.85`/line, `pairedFields=0`, `pairedStmts=0`, `midSemi=0`, `totalS3=0`, `totalArrP=0`, `over160=1 [src/proxy.ts:13]`)** + **`45/45` test/bench files `<= 290` LOC** + **`29/29` Rust files `<= 273` LOC**, `0` scattered `localStorage` (`8.0.2`) |
+| TypeScript Unit, Property & Bug Suite | `npm test` | **43 files, 332/332 passed (`12.41s`)** (incl. `IMP-15..28` + `HB-1..38` historical bug properties across `fast-check >= 500` runs + RT #21 fixes) (`8.0.2`) |
+| Production Build & Dependency Audit | `npm run build && npm audit --omit=dev` | **Next.js 16.5.2 production build (`9/9` static routes + Proxy middleware, `0` errors)**, **0 vulnerabilities** (`8.0.2`) |
 | CLI Agent, Cold ML-DSA-65 & TTL Hygiene | `npm run agent:pay -- --dry-run` & `npm run verify:recovery -- --self-test --sign-disbursement --disb-id 2 --expiry-ledger 6500000 --json` | Live `LaneCfg #103` verified; offline FIPS 204 `ML-DSA-65` disbursement packet signing verified (`vellum.cold-approval.v1`); Showcase Vault `CBOY24...4THF` Soroban TTL extended (`extendFootprintTtl` + `bump_ttl` TX `b9905444e8129a4adffd164a987cf5ec7420687dbb668fcb22139452c294db11`, min `liveUntil = 8,285,327` / **`~115.7d`** at ledger `6285330`) |
-| Dual-Mode Playwright E2E Verification | `npm run test:e2e` (`DEV` + `next build` + `PROD` `:3003`, all `28` pillars) | **`8.0.1` Dual-Mode 100% pass:** DEV (`15.98s` sandbox, `17.52s` live Subsidiary) + `next build` `9/9` + PROD (`16.10s` sandbox, `19.12s` live Subsidiary, strict CSP nonces across all 7 HTML routes, `0` browser errors, `0` overflow / `0` `<43.5px` Desktop & Mobile `390×844`, `PORT_3003_LISTENERS=0`) |
+| Playwright E2E Verification | `node scripts/e2e_verify.mjs --prod` (`next build` + `PROD` `:3003`, all `28` pillars) | **`8.0.2` PROD 100% pass:** `next build` `9/9` + PROD (`15.56s` sandbox, `24.65s` live Subsidiary, strict CSP nonces, `0` browser errors, `0` overflow / `0` `<43.5px` Desktop & Mobile `390×844`, `PORT_3003_LISTENERS=0`; prior `8.0.1` Dual-Mode DEV `15.98s` / `17.52s`) |
 
 ---
 

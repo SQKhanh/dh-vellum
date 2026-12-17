@@ -207,7 +207,7 @@ export function AnchorCorridorDeskCard({ onPrefillSdex, onStagePayout }: {
             <CopyPill label="Copy SEP-38 JSON" value={rfqJson} />
           </div>
           <div className="sub-m code-addr break-all">{rfqSpec.pricesEndpoint}</div>
-          <pre className="surface-panel p-2.5 text-[11px] code-addr overflow-x-auto">{rfqJson}</pre>
+          <pre className="surface-panel p-2.5 text-[11px] code-addr whitespace-pre-wrap break-all">{rfqJson}</pre>
           <div className="sub-m">{rfqSpec.cspNote}</div>
         </div>
       </div>

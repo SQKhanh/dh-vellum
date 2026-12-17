@@ -76,14 +76,14 @@ export function FasbSubledgerCard({ vault, stitched = [], onToast }: {
         >
           {report.assets.map((a) => (
             <tr key={a.assetCode} className="border-t hairline">
-              <td className="cell-p font-semibold">{a.assetCode}</td>
+              <td className="cell-p font-semibold whitespace-nowrap">{a.assetCode}</td>
               <td className="cell-p td-r">{formatUsdCents(a.openingFairValueUsdCents)}</td>
               <td className="cell-p td-r">{formatUsdCents(a.additionsUsdCents)}</td>
               <td className="cell-p td-r">{formatUsdCents(a.disposalsProceedsUsdCents)} ({formatUsdCents(a.disposalsCostBasisUsdCents)})</td>
               <td className={`cell-p td-r ${a.realizedGainLossUsdCents < 0 ? "ink-danger" : "ink-ok"}`}>{signedUsd(a.realizedGainLossUsdCents)}</td>
               <td className={`cell-p td-r ${a.unrealizedPeriodChangeUsdCents < 0 ? "ink-danger" : "ink-ok"}`}>{signedUsd(a.unrealizedPeriodChangeUsdCents)}</td>
               <td className="cell-p td-r font-semibold">{formatUsdCents(a.endingFairValueUsdCents)}</td>
-              <td className="cell-p td-r">{formatTokens(a.openQtyStroops.toString())}</td>
+              <td className="td-r">{formatTokens(a.openQtyStroops.toString())}</td>
             </tr>
           ))}
         </DataTable>
@@ -94,11 +94,11 @@ export function FasbSubledgerCard({ vault, stitched = [], onToast }: {
         <DataTable headers={["Method", "Disposals Cost", "Realized G/L", "Ending Cost Basis", "Unrealized FV P&L"]} rightAlign={[1, 2, 3, 4]}>
           {report.sensitivity.map((s) => (
             <tr key={s.method} className={`border-t hairline ${s.method === method ? "font-semibold" : "ink-sec"}`}>
-              <td className="cell-p">{s.method}{s.method === method ? " (Active)" : ""}</td>
+              <td className="cell-p whitespace-nowrap">{s.method}{s.method === method ? " (Active)" : ""}</td>
               <td className="cell-p td-r">{formatUsdCents(s.disposalsCostBasisUsdCents)}</td>
               <td className={`cell-p td-r ${s.realizedGainLossUsdCents < 0 ? "ink-danger" : "ink-ok"}`}>{signedUsd(s.realizedGainLossUsdCents)}</td>
               <td className="cell-p td-r">{formatUsdCents(s.endingCostBasisUsdCents)}</td>
-              <td className={`cell-p td-r ${s.unrealizedPnlUsdCents < 0 ? "ink-danger" : "ink-ok"}`}>{signedUsd(s.unrealizedPnlUsdCents)}</td>
+              <td className={`td-r ${s.unrealizedPnlUsdCents < 0 ? "ink-danger" : "ink-ok"}`}>{signedUsd(s.unrealizedPnlUsdCents)}</td>
             </tr>
           ))}
         </DataTable>
@@ -116,7 +116,7 @@ export function FasbSubledgerCard({ vault, stitched = [], onToast }: {
         <DataTable headers={["Lot / Asset", "Ledger", "Remaining Qty", "Cost Basis", "Fair Value", "Unrealized P&L", "Tx"]} rightAlign={[1, 2, 3, 4, 5]}>
           {report.openLots.slice(0, 8).map((l) => (
             <tr key={l.lotId} className="border-t hairline">
-              <td className="cell-p font-medium">{l.assetCode}</td>
+              <td className="cell-p font-medium whitespace-nowrap">{l.assetCode}</td>
               <td className="cell-p td-r">#{l.acquiredLedger.toLocaleString()}</td>
               <td className="cell-p td-r">{formatTokens(l.remainingQtyStroops.toString())}</td>
               <td className="cell-p td-r">{formatUsdCents(l.remainingCostBasisUsdCents)}</td>
@@ -130,8 +130,8 @@ export function FasbSubledgerCard({ vault, stitched = [], onToast }: {
         <DataTable headers={["Asset", "Acq -> Disp", "Qty Disposed", "Proceeds", "Cost Basis", "Gain / Loss", "Tx"]} rightAlign={[2, 3, 4, 5]}>
           {report.dispositions.slice(0, 8).map((d) => (
             <tr key={d.id} className="border-t hairline">
-              <td className="cell-p font-medium">{d.assetCode}</td>
-              <td className="cell-p num-tabular">#{d.acquiredLedger} → #{d.disposedLedger}</td>
+              <td className="cell-p font-medium whitespace-nowrap">{d.assetCode}</td>
+              <td className="cell-p num-tabular whitespace-nowrap">#{d.acquiredLedger} → #{d.disposedLedger}</td>
               <td className="cell-p td-r">{formatTokens(d.qtyDisposedStroops.toString())}</td>
               <td className="cell-p td-r">{formatUsdCents(d.proceedsUsdCents)}</td>
               <td className="cell-p td-r">{formatUsdCents(d.costBasisUsdCents)}</td>
