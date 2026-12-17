@@ -126,8 +126,11 @@ function VerifyPortalInner() {
               {
                 label: "Live WASM Bytecode SHA-256",
                 value: (
-                  <span className="code-addr break-all">
-                    {report.liveWasmSha256Hex ? `${report.liveWasmSha256Hex.slice(0, 24)}...` : "Unavailable"} {wasmTag}
+                  <span className="flex flex-wrap items-baseline gap-x-1.5 code-addr">
+                    <span className="break-all">
+                      {report.liveWasmSha256Hex ? `${report.liveWasmSha256Hex.slice(0, 24)}...` : "Unavailable"}
+                    </span>
+                    {wasmTag && <span className="whitespace-nowrap">{wasmTag}</span>}
                   </span>
                 ),
               },
