@@ -30,9 +30,9 @@ export function extractInvoiceFieldsFromText(rawText: string): ParsedInvoiceFiel
   if (ven?.[1]) { out.vendorName = ven[1].trim().slice(0, 64); out.extractedSignals += 1; }
   if (addr?.[1]) { out.vendorAddress = addr[1]; out.extractedSignals += 1; }
   for (const m of text.matchAll(CRYPTO_RX)) {
-    let k = (m.index ?? 0) - 1;
-    while (k >= 0 && (text[k] === "$" || text[k] === " " || text[k] === "\t")) k -= 1;
-    const parsed = k >= 0 && text[k] === "-" && (k === 0 || !/[A-Za-z]/.test(text[k - 1])) ? null : parsePosNum(m[1], m[2], 7);
+    let [k, hasDollar] = [(m.index ?? 0) - 1, false];
+    while (k >= 0 && (text[k] === "$" || text[k] === " " || text[k] === "\t")) { if (text[k] === "$") hasDollar = true; k -= 1; }
+    const parsed = k >= 0 && text[k] === "-" && (hasDollar || k === 0 || !/[A-Za-z]/.test(text[k - 1])) ? null : parsePosNum(m[1], m[2], 7);
     if (parsed) { out.amountStr = parsed; out.assetCode = m[3].toUpperCase() === "USDC" ? "USDC" : "XLM"; out.extractedSignals += 1; break; }
   }
   if (!out.amountStr) for (const m of text.matchAll(USD_RX)) { const p = parsePosNum(m[1].includes("-") ? "-" : "", m[2], 2); if (p) { out.amountStr = p; out.assetCode = "USDC"; out.extractedSignals += 1; break; } }

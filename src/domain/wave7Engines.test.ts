@@ -89,6 +89,10 @@ describe("Wave 7 Vellum OS 3.0 — Pure Domain Units & Property Tests", () => {
     expect(extractInvoiceFieldsFromText("Amount Due: -$50.00 USDC").amountStr).toBeUndefined();
     expect(extractInvoiceFieldsFromText("Amount Due: - $50.00 USDC").amountStr).toBeUndefined();
     expect(extractInvoiceFieldsFromText("Total: -$1,200.00 XLM").amountStr).toBeUndefined();
+    expect(extractInvoiceFieldsFromText("Total-$50.00 USDC").amountStr).toBeUndefined();
+    expect(extractInvoiceFieldsFromText("Amount-$50.00 USDC").amountStr).toBeUndefined();
+    expect(extractInvoiceFieldsFromText("Refund-$ 50.00 USDC").amountStr).toBeUndefined();
+    expect(extractInvoiceFieldsFromText("Total-$50.00").amountStr).toBeUndefined();
     expect(extractInvoiceFieldsFromText("Amount Due: $50.00 USDC").amountStr).toBe("50.00");
     expect(extractInvoiceFieldsFromText("Total: 1,,,000.50 USDC").amountStr).toBeUndefined();
     expect(extractInvoiceFieldsFromText("999999999999999999999999999999 USDC").amountStr).toBeUndefined();
