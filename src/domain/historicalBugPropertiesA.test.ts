@@ -67,7 +67,7 @@ describe("Law 3 Historical Bugs Property Suite A (RT #8..#17 & H #10..#14, 500 r
   it("HB-9..14: enforces Spot NAV separation, PDF credit-memo/UTC bounds, cross-net AR rejection, & fractional USDC donor > 0n (500 runs)", () => {
     fc.assert(
       fc.property(fc.integer({ min: 1_000_000, max: 100_000_000 }), (refMicro) => {
-        const snap = { reflectorMicro: refMicro, redstoneMicro: 0, conservativeMicro: 101_500_000, mode: "RESILIENT_HAIRCUT" };
+        const snap = { reflectorMicro: refMicro, redstoneMicro: 0, conservativeMicro: 101_500_000, mode: "RESILIENT_HAIRCUT" as const };
         expect(spotOracleMicro(snap)).toBe(BigInt(refMicro));
       }),
       { numRuns: 500 },

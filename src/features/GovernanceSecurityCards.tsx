@@ -1,24 +1,19 @@
-"use client";
+"use client"
 
-import { useEffect, useMemo, useState } from "react";
-import { RefreshCw, ShieldCheck } from "lucide-react";
-import { runAttackPathSimulation } from "@/domain/attackPathEngine";
-import {
-  diffPolicyManifest,
-  exportPolicyManifest,
-  parsePolicyManifestJson,
-} from "@/domain/policyManifest";
-import { spotOracleMicro } from "@/domain/policyMath";
-import type { VaultState } from "@/domain/types";
-import { hexToBytes } from "@/services/sandboxClient";
-import type { GovActionInput } from "@/services/txBuilder";
-import { Panel, StatusLabel } from "./shared/StatusHelpers";
-import { Btn, RowPanel, StatGrid } from "./shared/UiPrimitives";
+import { useEffect, useMemo, useState } from "react"
+import { RefreshCw, ShieldCheck } from "lucide-react"
+import { runAttackPathSimulation } from "@/domain/attackPathEngine"
+import { diffPolicyManifest, exportPolicyManifest, parsePolicyManifestJson } from "@/domain/policyManifest"
+import { spotOracleMicro } from "@/domain/policyMath"
+import type { VaultState } from "@/domain/types"
+import { hexToBytes } from "@/services/sandboxClient"
+import type { GovActionInput } from "@/services/txBuilder"
+import { Panel, StatusLabel } from "./shared/StatusHelpers"
+import { Btn, CLS, errMsg, RowPanel, StatGrid } from "./shared/UiPrimitives"
 
 export function OracleWatchdogCard({ vault }: { vault: VaultState }) {
-  const modeLabel = vault.oracleCfg.strictDualOracle ? "Strict Dual" : "Resilient Haircut";
-  const band = `$${(vault.oracleCfg.minUsdcMicro / 1e8).toFixed(3)}-$${(vault.oracleCfg.maxUsdcMicro / 1e8).toFixed(3)}`;
-
+  const modeLabel = vault.oracleCfg.strictDualOracle ? "Strict Dual" : "Resilient Haircut"
+  const band = `$${(vault.oracleCfg.minUsdcMicro / 1e8).toFixed(3)}-$${(vault.oracleCfg.maxUsdcMicro / 1e8).toFixed(3)}`
   return (
     <Panel
       title="Dual-Oracle Circuit Breaker (Reflector + RedStone + Chainlink)"
@@ -26,134 +21,82 @@ export function OracleWatchdogCard({ vault }: { vault: VaultState }) {
     >
       <div className="grid gap-3 md:grid-cols-2 text-xs">
         {[vault.xlmOracle, vault.usdcOracle].map((f) => {
-          const tone =
-            f.mode === "UNAVAILABLE"
-              ? "danger"
-              : f.mode === "RESILIENT_HAIRCUT"
-                ? "warn"
-                : "ok";
-          const title =
-            f.mode === "RESILIENT_HAIRCUT"
-              ? "Spot NAV & Policy Ceiling"
-              : "Dual-Oracle Price";
-          const rsText =
-            f.redstoneMicro > 0
-              ? `RedStone $${(f.redstoneMicro / 1e8).toFixed(6)}`
-              : "RedStone: Offline/Stale (Using Reflector Spot)";
+          const tone = f.mode === "UNAVAILABLE" ? "danger" : f.mode === "RESILIENT_HAIRCUT" ? "warn" : "ok"
+          const title = f.mode === "RESILIENT_HAIRCUT" ? "Spot NAV & Policy Ceiling" : "Dual-Oracle Price"
+          const rsTxt = f.redstoneMicro > 0 ? `RedStone $${(f.redstoneMicro / 1e8).toFixed(6)}` : "RedStone: Offline/Stale (Using Reflector Spot)"
           return (
             <div key={f.asset} className="subtle-panel p-3.5 space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-semibold">
-                  {f.asset}/USD {title}
-                </span>
-                <StatusLabel tone={tone} text={f.mode} />
-              </div>
+              <div className={CLS.hdr}><span className="h-lbl">{f.asset}/USD {title}</span><StatusLabel tone={tone} text={f.mode} /></div>
               <div className="text-base font-bold num-tabular">
                 Spot ${(Number(spotOracleMicro(f)) / 1e8).toFixed(6)}
                 {f.mode === "RESILIENT_HAIRCUT" && (
-                  <span className="ml-2 text-xs font-medium ink-muted">
-                    (Spend Ceiling ${(f.conservativeMicro / 1e8).toFixed(6)})
-                  </span>
+                  <span className="ml-2 text-xs font-medium ink-muted">(Ceiling ${(f.conservativeMicro / 1e8).toFixed(6)})</span>
                 )}
               </div>
-              <div className="ink-sec num-tabular">
-                Reflector ${(f.reflectorMicro / 1e8).toFixed(6)} · {rsText} · Spread {f.spreadBps}{" "}
-                bps
-              </div>
+              <div className="ink-sec num-tabular">Reflector ${(f.reflectorMicro / 1e8).toFixed(6)} · {rsTxt} · Spread {f.spreadBps} bps</div>
             </div>
-          );
+          )
         })}
       </div>
-
       {vault.chainlinkRefs.length > 0 && (
         <div className="flex flex-wrap gap-2 text-xs">
           {vault.chainlinkRefs.map((c) => (
-            <span key={c.pair} className="pill num-tabular">
-              Chainlink {c.pair}: ${c.priceUsd.toFixed(6)} (Round #{c.roundId})
-            </span>
+            <span key={c.pair} className="pill num-tabular">Chainlink {c.pair}: ${c.priceUsd.toFixed(6)} (Round #{c.roundId})</span>
           ))}
         </div>
       )}
     </Panel>
-  );
+  )
 }
 
-export function AttackPathPanel({
-  vault,
-  canCfoWrite,
-  busy,
-  onHardenTimelock,
-}: {
-  vault: VaultState;
-  canCfoWrite: boolean;
-  busy: string | null;
-  onHardenTimelock: (timelockSecs: number) => void;
+export function AttackPathPanel({ vault, canCfoWrite, busy, onHardenTimelock }: {
+  vault: VaultState,
+  canCfoWrite: boolean,
+  busy: string | null,
+  onHardenTimelock: (timelockSecs: number) => void
 }) {
-  const [simTick, setSimTick] = useState(0);
+  const [simTick, setSimTick] = useState(0)
   const report = useMemo(() => {
     void simTick;
-    return runAttackPathSimulation(vault);
-  }, [vault, simTick]);
-
-  const gradeTone =
-    report.score >= 85 ? "ok" : report.score >= 65 ? "warn" : "danger";
-
+    return runAttackPathSimulation(vault)
+  }, [vault, simTick])
+  const gradeTone = report.score >= 85 ? "ok" : report.score >= 65 ? "warn" : "danger"
   return (
     <Panel
       title="Fireblocks-Grade Policy Attack-Path Simulator (8 Scenarios)"
-      subtitle="Deterministic adversarial stress evaluation over active keys, oracle thresholds, quorum margin & TTL state."
+      subtitle="Deterministic stress audit over active keys, oracle bounds, quorum & TTL state."
       right={
-        <div className="flex flex-wrap items-center gap-2">
+        <div className={CLS.wrapGap}>
           <StatusLabel tone={gradeTone} text={`Posture Grade ${report.grade} (${report.score}/100)`} />
-          <Btn icon={RefreshCw} onClick={() => setSimTick((t) => t + 1)}>
-            Re-Run 8 Attack Paths
-          </Btn>
+          <Btn icon={RefreshCw} onClick={() => setSimTick((t) => t + 1)}>Re-Run 8 Attack Paths</Btn>
         </div>
       }
     >
-      <StatGrid
-        cols="sm:grid-cols-[1.1fr_1fr_1fr]"
-        items={[
-          { label: "Protected Paths", value: `${report.protectedCount} / 8`, tone: "ok" },
-          { label: "Warnings", value: report.warningCount, tone: "warn" },
-          { label: "Exposed Risks", value: report.exposedCount, tone: "danger" },
-        ]}
-      />
+      <StatGrid cols="sm:grid-cols-[1.1fr_1fr_1fr]" items={[
+        { label: "Protected Paths", value: `${report.protectedCount} / 8`, tone: "ok" },
+        { label: "Warnings", value: report.warningCount, tone: "warn" },
+        { label: "Exposed Risks", value: report.exposedCount, tone: "danger" },
+      ]} />
       <div className="grid gap-2 md:grid-cols-2 text-xs">
-        {report.scenarios.map((s) => {
-          const stTone =
-            s.status === "PROTECTED" ? "ok" : s.status === "WARNING" ? "warn" : "danger";
-          return (
-            <div key={s.id} className="subtle-panel p-3 space-y-1.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-semibold text-sm">{s.title}</span>
-                <StatusLabel tone={stTone} text={s.status} />
-              </div>
-              <div className="num-tabular font-medium ink-sec">
-                Blast Radius: {s.blastRadiusLabel}
-              </div>
-              <p className="ink-sec">{s.finding}</p>
-              <p className="text-[11px] ink-muted">Action: {s.recommendation}</p>
+        {report.scenarios.map((s) => (
+          <div key={s.id} className={CLS.subSm}>
+            <div className={CLS.hdr}>
+              <span className="h-lbl">{s.title}</span>
+              <StatusLabel tone={s.status === "PROTECTED" ? "ok" : s.status === "WARNING" ? "warn" : "danger"} text={s.status} />
             </div>
-          );
-        })}
+            <div className="num-tabular font-medium ink-sec">Blast Radius: {s.blastRadiusLabel}</div>
+            <p className="ink-sec">{s.finding}</p>
+            <p className="sub-m">Action: {s.recommendation}</p>
+          </div>
+        ))}
       </div>
-
       {report.recommendedTimelockSecs && (
         <RowPanel
           className="text-xs"
-          left={
-            <span>
-              <strong>Production Hardening Suggestion:</strong> Raise CFO timelock from{" "}
-              {vault.config.timelockSecs}s to {report.recommendedTimelockSecs}s (5 min cancel
-              window).
-            </span>
-          }
+          left={<span><strong>Hardening:</strong> Raise timelock from {vault.config.timelockSecs}s to {report.recommendedTimelockSecs}s.</span>}
           right={
             <Btn
-              variant="primary"
-              icon={ShieldCheck}
-              disabled={!canCfoWrite || busy !== null}
+              variant="primary" icon={ShieldCheck} disabled={!canCfoWrite || busy !== null}
               onClick={() => onHardenTimelock(report.recommendedTimelockSecs!)}
             >
               1-Click Harden Timelock ({report.recommendedTimelockSecs}s)
@@ -162,111 +105,69 @@ export function AttackPathPanel({
         />
       )}
     </Panel>
-  );
+  )
 }
 
-export function PolicyCodePanel({
-  vault,
-  canCfoWrite,
-  busy,
-  onGovern,
-}: {
-  vault: VaultState;
-  canCfoWrite: boolean;
-  busy: string | null;
-  onGovern: (action: GovActionInput, label: string, key?: string) => void;
+export function PolicyCodePanel({ vault, canCfoWrite, busy, onGovern }: {
+  vault: VaultState,
+  canCfoWrite: boolean,
+  busy: string | null,
+  onGovern: (action: GovActionInput, label: string, key?: string) => void
 }) {
-  const baselineJson = useMemo(() => JSON.stringify(exportPolicyManifest(vault), null, 2), [vault]);
-  const [draft, setDraft] = useState(baselineJson);
-  const [dirty, setDirty] = useState(false);
-
-  useEffect(() => {
-    if (!dirty) {
-      setDraft(baselineJson);
-    }
-  }, [baselineJson, dirty]);
-
+  const baselineJson = useMemo(() => JSON.stringify(exportPolicyManifest(vault), null, 2), [vault])
+  const [draft, setDraft] = useState(baselineJson), [dirty, setDirty] = useState(false)
+  useEffect(() => { if (!dirty) setDraft(baselineJson) }, [baselineJson, dirty])
   const parsed = useMemo(() => {
-    try {
-      return {
-        ok: true as const,
-        diffs: diffPolicyManifest(vault, parsePolicyManifestJson(draft, vault.vaultId)),
-      };
-    } catch (e) {
-      return { ok: false as const, error: e instanceof Error ? e.message : String(e) };
-    }
-  }, [draft, vault]);
-
+    try { return { ok: true as const, diffs: diffPolicyManifest(vault, parsePolicyManifestJson(draft, vault.vaultId)) } }
+    catch (e) { return { ok: false as const, error: errMsg(e, String(e)) } }
+  }, [draft, vault])
   const toGov = (payload: unknown): GovActionInput => {
-    const p = payload as Record<string, unknown>;
-    if (p.type === "SetWebAuthnPolicy") {
-      return {
-        type: "SetWebAuthnPolicy",
-        rpIdHash:
-          typeof p.rpIdHashHex === "string" && p.rpIdHashHex ? hexToBytes(p.rpIdHashHex) : null,
-        requireUv: Boolean(p.requireUv),
-      };
+    const p = payload as Record<string, unknown>
+    if (p.type !== "SetWebAuthnPolicy") return payload as GovActionInput
+    return {
+      type: "SetWebAuthnPolicy",
+      rpIdHash: typeof p.rpIdHashHex === "string" && p.rpIdHashHex ? hexToBytes(p.rpIdHashHex) : null,
+      requireUv: Boolean(p.requireUv),
     }
-    return payload as GovActionInput;
-  };
-
+  }
   return (
     <Panel
       title="Policy-as-Code Manifest & Declarative Diff"
-      subtitle="GitOps-style JSON policy schema (vellum.policy.v1) compiled directly into ML-DSA-65 governance calls."
+      subtitle="GitOps JSON schema (vellum.policy.v1) compiled into ML-DSA-65 governance calls."
       right={
-        <div className="flex flex-wrap items-center gap-2">
+        <div className={CLS.wrapGap}>
           <StatusLabel
             tone={parsed.ok ? (parsed.diffs.length > 0 ? "warn" : "ok") : "danger"}
             text={parsed.ok ? `${parsed.diffs.length} Pending Diff(s)` : "Schema Error"}
           />
-          <Btn
-            onClick={() => {
-              setDirty(false);
-              setDraft(baselineJson);
-            }}
-          >
-            Reset to On-Chain
-          </Btn>
+          <Btn onClick={() => {
+            setDirty(false);
+            setDraft(baselineJson)
+          }}>Reset to On-Chain</Btn>
         </div>
       }
     >
       <textarea
-        value={draft}
+        value={draft} rows={9} aria-label="Policy manifest JSON" className="field-input code-addr w-full p-3 text-xs"
         onChange={(e) => {
           setDirty(true);
-          setDraft(e.target.value);
+          setDraft(e.target.value)
         }}
-        rows={9}
-        aria-label="Policy manifest JSON"
-        className="field-input code-addr w-full p-3 text-xs"
       />
       {!parsed.ok ? (
-        <div
-          className="rounded p-2.5 text-xs"
-          style={{ background: "rgba(220,38,38,0.1)", color: "var(--accent-danger)" }}
-        >
-          {parsed.error}
-        </div>
+        <div className="rounded p-2.5 text-xs ink-danger" style={{ background: "rgba(220,38,38,0.1)" }}>{parsed.error}</div>
       ) : parsed.diffs.length > 0 ? (
         <div className="space-y-2 text-xs">
           {parsed.diffs.map((d) => (
             <RowPanel
               key={d.id}
-              left={
-                <div>
-                  <strong>{d.scope}</strong> · {d.field}:{" "}
-                  <span className="ink-muted">{d.beforeVal}</span> -&gt;{" "}
-                  <strong>{d.afterVal}</strong>
-                </div>
-              }
+              left={<div><strong>{d.scope}</strong> · {d.field}: <span className="ink-muted">{d.beforeVal}</span> -&gt; <strong>{d.afterVal}</strong></div>}
               right={
                 <Btn
-                  variant="primary"
-                  disabled={!canCfoWrite || busy !== null}
+                  variant="primary" disabled={!canCfoWrite || busy !== null}
                   onClick={() => {
-                    setDirty(false);
-                    onGovern(toGov(d.payload), `${d.scope}: ${d.field}`, `pol-${d.id}`);
+                    setDirty(false)
+                    onGovern(toGov(d.payload), `${d.scope}: ${d.field}`, `pol-${d.id}`)
                   }}
                 >
                   Apply via ML-DSA-65
@@ -276,11 +177,8 @@ export function PolicyCodePanel({
           ))}
         </div>
       ) : (
-        <div className="text-xs ink-muted">
-          Manifest matches live on-chain vault state cleanly. Edit timelockSecs, caps, or
-          allowlists above to preview governance diffs.
-        </div>
+        <div className="text-xs ink-muted">Manifest matches live on-chain state. Edit timelockSecs, caps, or allowlists to preview diffs.</div>
       )}
     </Panel>
-  );
+  )
 }

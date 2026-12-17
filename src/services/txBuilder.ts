@@ -1,258 +1,197 @@
-import { Address, Contract, Keypair, nativeToScVal, xdr } from "@stellar/stellar-sdk";
+import { Contract, Keypair, xdr } from "@stellar/stellar-sdk"
+import { hexToBytes, sha256Bytes, signMlDsa65Digest, signPasskeyP256Preimage } from "@/adapters/crypto"
+import { signWithWebAuthnPasskey } from "@/adapters/webauthn"
 import {
-  hexToBytes,
-  sha256Bytes,
-  signMlDsa65Digest,
-  signPasskeyP256Preimage,
-} from "@/adapters/crypto";
-import { signWithWebAuthnPasskey } from "@/adapters/webauthn";
-import {
-  buildApprovalPreimage,
-  buildGovDigest,
-  disbursementItemsToScVal,
-  govActionToScVal,
-  type DisbursementItemInput,
-  type GovActionInput,
-} from "@/adapters/xdrCodec";
-import { prepareAndRelay, type TxResult } from "./txRelay";
-import {
-  type ApprovalAuthMode,
-  type BatchDepositRowInput,
-  type CosignerCred,
-  type PasskeyJwkCred,
-  type PqKeyCred,
-  type SandboxSignerSet,
-  type WebAuthnCred,
-} from "./txBuilderTypes";
+  buildApprovalPreimage, buildGovDigest, disbursementItemsToScVal, govActionToScVal, sc,
+  type DisbursementItemInput, type GovActionInput,
+} from "@/adapters/xdrCodec"
+import { prepareAndRelay, type TxResult } from "./txRelay"
 
-export type {
-  ApprovalAuthMode,
-  BatchDepositRowInput,
-  CosignerCred,
-  GovActionInput,
-  PasskeyJwkCred,
-  PqKeyCred,
-  SandboxSignerSet,
-  TxResult,
-  WebAuthnCred,
-};
+export type ApprovalAuthMode = "ml_dsa_65" | "secp256r1" | "webauthn" | "address"
+export type { GovActionInput, TxResult }
+export interface PqKeyCred {
+  publicKeyHex: string
+  secretKeyHex: string
+}
+export interface PasskeyJwkCred {
+  publicKeyHex: string
+  privateKeyJwk: JsonWebKey
+}
+export interface WebAuthnCred {
+  publicKeyHex: string
+  credentialIdB64Url: string
+}
+export interface CosignerCred {
+  publicKey: string
+  secret: string
+}
+export interface BatchDepositRowInput {
+  laneId: number
+  assetAddress: string
+  amountStroops: bigint
+}
+export interface SandboxVendorCred {
+  label: string
+  publicKey: string
+}
+export interface ApprovalSigners {
+  cfoPq: PqKeyCred
+  cfoPasskey: PasskeyJwkCred
+  cfoWebAuthn?: WebAuthnCred
+  cosigner?: CosignerCred
+  freighterAddr?: string | null
+}
+export interface SandboxSignerSet {
+  vaultId: string
+  cfoPq: PqKeyCred & { pkHashHex: string }
+  cfoPasskey: PasskeyJwkCred
+  cfoWebAuthn?: WebAuthnCred
+  cosigner?: CosignerCred
+  proposer: CosignerCred
+  delegate1: CosignerCred
+  delegate2: CosignerCred
+  auditor: { publicKey: string }
+  depositor: CosignerCred
+  vendors: SandboxVendorCred[]
+  usdcSeeded?: boolean
+}
 
-const signerList = (secret?: string, freighter?: string | null) =>
-  !freighter && secret ? [Keypair.fromSecret(secret)] : [];
+const signerList = (secret?: string, freighter?: string | null) => (!freighter && secret ? [Keypair.fromSecret(secret)] : [])
+const vecAuth = (name: string, ...parts: xdr.ScVal[]) => sc.vec([sc.sym(name), ...parts])
+const shaUtf8 = (s: string) => sha256Bytes(new TextEncoder().encode(s))
+const callVault = (id: string, fn: string, ...args: xdr.ScVal[]) => new Contract(id).call(fn, ...args)
+const depositorCtx = (s?: string, freighter?: string | null) => ({
+  from: freighter || Keypair.fromSecret(s!).publicKey(),
+  signers: s ? [Keypair.fromSecret(s)] : [],
+})
 
-const vecAuth = (name: string, ...parts: xdr.ScVal[]) =>
-  xdr.ScVal.scvVec([xdr.ScVal.scvSymbol(name), ...parts]);
-
-const u64 = (n: number | bigint) => nativeToScVal(BigInt(n), { type: "u64" });
-
-export async function buildApprovalAuthScVal(p: {
-  preimage: Uint8Array;
-  authMode: ApprovalAuthMode;
-  cfoPq: PqKeyCred;
-  cfoPasskey: PasskeyJwkCred;
-  cfoWebAuthn?: WebAuthnCred;
-  cosigner?: CosignerCred;
-  freighterAddr?: string | null;
-}) {
+export async function buildApprovalAuthScVal(
+  p: ApprovalSigners & {
+    preimage: Uint8Array
+    authMode: ApprovalAuthMode
+  },
+) {
   if (p.authMode === "ml_dsa_65") {
-    const digest = await sha256Bytes(p.preimage);
-    return {
-      scVal: vecAuth(
-        "MlDsa65",
-        xdr.ScVal.scvBytes(hexToBytes(p.cfoPq.publicKeyHex)),
-        xdr.ScVal.scvBytes(signMlDsa65Digest(digest, p.cfoPq.secretKeyHex)),
-      ),
-      signers: [] as Keypair[],
-    };
+    const sig = signMlDsa65Digest(await sha256Bytes(p.preimage), p.cfoPq.secretKeyHex)
+    return { scVal: vecAuth("MlDsa65", sc.bytesV(hexToBytes(p.cfoPq.publicKeyHex)), sc.bytesV(sig)), signers: [] as Keypair[] }
   }
   if (p.authMode === "webauthn") {
-    if (!p.cfoWebAuthn) {
-      throw new Error("Hardware WebAuthn passkey not enrolled on this sandbox");
-    }
-    const wa = await signWithWebAuthnPasskey(
-      p.cfoWebAuthn.credentialIdB64Url,
-      await sha256Bytes(p.preimage),
-    );
+    if (!p.cfoWebAuthn) throw new Error("Hardware WebAuthn passkey not enrolled on this sandbox")
+    const wa = await signWithWebAuthnPasskey(p.cfoWebAuthn.credentialIdB64Url, await sha256Bytes(p.preimage))
     return {
       scVal: vecAuth(
-        "WebAuthn",
-        xdr.ScVal.scvBytes(hexToBytes(p.cfoWebAuthn.publicKeyHex)),
-        xdr.ScVal.scvBytes(wa.authenticatorData),
-        xdr.ScVal.scvBytes(wa.clientDataJson),
-        xdr.ScVal.scvBytes(wa.signature64),
+        "WebAuthn", sc.bytesV(hexToBytes(p.cfoWebAuthn.publicKeyHex)),
+        sc.bytesV(wa.authenticatorData), sc.bytesV(wa.clientDataJson), sc.bytesV(wa.signature64),
       ),
       signers: [] as Keypair[],
-    };
+    }
   }
   if (p.authMode === "address") {
-    const addr = p.freighterAddr || p.cosigner?.publicKey;
-    if (!addr) {
-      throw new Error("No Hardware / Freighter cosigner key available");
-    }
-    return {
-      scVal: vecAuth("AddressSigner", new Address(addr).toScVal()),
-      signers: signerList(p.cosigner?.secret, p.freighterAddr),
-      freighterAddr: p.freighterAddr,
-    };
+    const addr = p.freighterAddr || p.cosigner?.publicKey
+    if (!addr) throw new Error("No Hardware / Freighter cosigner key available")
+    return { scVal: vecAuth("AddressSigner", sc.addrV(addr)), signers: signerList(p.cosigner?.secret, p.freighterAddr), freighterAddr: p.freighterAddr }
   }
-  const p256Sig = await signPasskeyP256Preimage(p.preimage, p.cfoPasskey.privateKeyJwk);
-  return {
-    scVal: vecAuth(
-      "Secp256r1",
-      xdr.ScVal.scvBytes(hexToBytes(p.cfoPasskey.publicKeyHex)),
-      xdr.ScVal.scvBytes(p256Sig),
-    ),
-    signers: [] as Keypair[],
-  };
+  const p256Sig = await signPasskeyP256Preimage(p.preimage, p.cfoPasskey.privateKeyJwk)
+  return { scVal: vecAuth("Secp256r1", sc.bytesV(hexToBytes(p.cfoPasskey.publicKeyHex)), sc.bytesV(p256Sig)), signers: [] as Keypair[] }
 }
 
 export function submitDepositToLane(p: {
-  vaultId: string;
-  muxedAddress: string;
-  assetAddress: string;
-  amountStroops: bigint;
-  depositorSecret?: string;
-  freighterAddr?: string | null;
+  vaultId: string
+  muxedAddress: string
+  assetAddress: string
+  amountStroops: bigint
+  depositorSecret?: string
+  freighterAddr?: string | null
 }) {
-  const from = p.freighterAddr || Keypair.fromSecret(p.depositorSecret!).publicKey();
+  const ctx = depositorCtx(p.depositorSecret, p.freighterAddr)
   return prepareAndRelay(
-    new Contract(p.vaultId).call(
-      "deposit_to_lane",
-      new Address(from).toScVal(),
-      new Address(p.muxedAddress).toScVal(),
-      new Address(p.assetAddress).toScVal(),
-      nativeToScVal(p.amountStroops, { type: "i128" }),
-    ),
-    p.depositorSecret ? [Keypair.fromSecret(p.depositorSecret)] : [],
+    callVault(p.vaultId, "deposit_to_lane", sc.addrV(ctx.from), sc.addrV(p.muxedAddress), sc.addrV(p.assetAddress), sc.i128v(p.amountStroops)),
+    ctx.signers,
     p.freighterAddr,
-  );
+  )
 }
 
 export function submitBatchDepositToLanes(p: {
-  vaultId: string;
-  deposits: BatchDepositRowInput[];
-  depositorSecret?: string;
-  freighterAddr?: string | null;
+  vaultId: string
+  deposits: BatchDepositRowInput[]
+  depositorSecret?: string
+  freighterAddr?: string | null
 }) {
-  const from = p.freighterAddr || Keypair.fromSecret(p.depositorSecret!).publicKey();
-  const vec = xdr.ScVal.scvVec(
-    p.deposits.map((d) =>
-      xdr.ScVal.scvVec([
-        u64(d.laneId),
-        new Address(d.assetAddress).toScVal(),
-        nativeToScVal(d.amountStroops, { type: "i128" }),
-      ]),
-    ),
-  );
-  return prepareAndRelay(
-    new Contract(p.vaultId).call("batch_deposit_to_lanes", new Address(from).toScVal(), vec),
-    p.depositorSecret ? [Keypair.fromSecret(p.depositorSecret)] : [],
-    p.freighterAddr,
-  );
+  const ctx = depositorCtx(p.depositorSecret, p.freighterAddr)
+  const rows = sc.vec(p.deposits.map((d) => sc.vec([sc.u64v(d.laneId), sc.addrV(d.assetAddress), sc.i128v(d.amountStroops)])))
+  return prepareAndRelay(callVault(p.vaultId, "batch_deposit_to_lanes", sc.addrV(ctx.from), rows), ctx.signers, p.freighterAddr)
 }
 
 export async function submitDelegateFastTransfer(p: {
-  vaultId: string;
-  laneId: number;
-  assetAddress: string;
-  to: string;
-  amountStroops: bigint;
-  canonicalMetaJson: string;
-  delegateSecret?: string;
-  freighterAddr?: string | null;
+  vaultId: string
+  laneId: number
+  assetAddress: string
+  to: string
+  amountStroops: bigint
+  canonicalMetaJson: string
+  delegateSecret?: string
+  freighterAddr?: string | null
 }) {
-  const hash = await sha256Bytes(new TextEncoder().encode(p.canonicalMetaJson));
   return prepareAndRelay(
-    new Contract(p.vaultId).call(
-      "delegate_fast_transfer",
-      u64(p.laneId),
-      new Address(p.assetAddress).toScVal(),
-      new Address(p.to).toScVal(),
-      nativeToScVal(p.amountStroops, { type: "i128" }),
-      xdr.ScVal.scvBytes(hash),
+    callVault(
+      p.vaultId, "delegate_fast_transfer", sc.u64v(p.laneId), sc.addrV(p.assetAddress),
+      sc.addrV(p.to), sc.i128v(p.amountStroops), sc.bytesV(await shaUtf8(p.canonicalMetaJson)),
     ),
     signerList(p.delegateSecret, p.freighterAddr),
     p.freighterAddr,
-  );
+  )
 }
 
 export async function submitCreateDisbursement(p: {
   vaultId: string;
-  items: DisbursementItemInput[];
+  items: DisbursementItemInput[]
   manifestJson: string;
-  proposerSecret?: string;
-  freighterAddr?: string | null;
+  proposerSecret?: string
+  freighterAddr?: string | null
 }) {
-  const hash = await sha256Bytes(new TextEncoder().encode(p.manifestJson));
   return prepareAndRelay(
-    new Contract(p.vaultId).call(
-      "create_disbursement",
-      disbursementItemsToScVal(p.items),
-      xdr.ScVal.scvBytes(hash),
-    ),
+    callVault(p.vaultId, "create_disbursement", disbursementItemsToScVal(p.items), sc.bytesV(await shaUtf8(p.manifestJson))),
     signerList(p.proposerSecret, p.freighterAddr),
     p.freighterAddr,
-  );
+  )
 }
 
-export async function submitApproveDisbursement(p: {
-  vaultId: string;
-  disbursementId: number;
-  currentLedger: number;
-  authMode: ApprovalAuthMode;
-  cfoPq: PqKeyCred;
-  cfoPasskey: PasskeyJwkCred;
-  cfoWebAuthn?: WebAuthnCred;
-  cosigner?: CosignerCred;
-  freighterAddr?: string | null;
-}) {
-  const exp = p.currentLedger + 120;
-  const preimage = await buildApprovalPreimage(p.vaultId, p.disbursementId, exp);
-  const built = await buildApprovalAuthScVal({ ...p, preimage });
+export async function submitApproveDisbursement(
+  p: ApprovalSigners & {
+    vaultId: string
+    disbursementId: number
+    currentLedger: number
+    authMode: ApprovalAuthMode
+  },
+) {
+  const exp = p.currentLedger + 120
+  const built = await buildApprovalAuthScVal({ ...p, preimage: await buildApprovalPreimage(p.vaultId, p.disbursementId, exp) })
   return prepareAndRelay(
-    new Contract(p.vaultId).call(
-      "approve_disbursement",
-      u64(p.disbursementId),
-      nativeToScVal(exp, { type: "u32" }),
-      built.scVal,
-    ),
+    callVault(p.vaultId, "approve_disbursement", sc.u64v(p.disbursementId), sc.u32v(exp), built.scVal),
     built.signers,
     built.freighterAddr,
-  );
+  )
 }
 
 export const submitExecuteDisbursement = (vaultId: string, id: number) =>
-  prepareAndRelay(new Contract(vaultId).call("execute_disbursement", u64(id)), []);
+  prepareAndRelay(callVault(vaultId, "execute_disbursement", sc.u64v(id)), [])
 
 export async function submitGovernAction(p: {
   vaultId: string;
-  nonce: number;
+  nonce: number
   currentLedger: number;
-  action: GovActionInput;
-  cfoPq: PqKeyCred;
+  action: GovActionInput
+  cfoPq: PqKeyCred
 }) {
-  const exp = p.currentLedger + 120;
-  const act = govActionToScVal(p.action);
-  const digest = await buildGovDigest(p.vaultId, p.nonce, exp, act);
+  const exp = p.currentLedger + 120
+  const act = govActionToScVal(p.action)
+  const digest = await buildGovDigest(p.vaultId, p.nonce, exp, act)
+  const sig = sc.bytesV(signMlDsa65Digest(digest, p.cfoPq.secretKeyHex))
   return prepareAndRelay(
-    new Contract(p.vaultId).call(
-      "govern",
-      u64(p.nonce),
-      nativeToScVal(exp, { type: "u32" }),
-      act,
-      xdr.ScVal.scvBytes(hexToBytes(p.cfoPq.publicKeyHex)),
-      xdr.ScVal.scvBytes(signMlDsa65Digest(digest, p.cfoPq.secretKeyHex)),
-    ),
+    callVault(p.vaultId, "govern", sc.u64v(p.nonce), sc.u32v(exp), act, sc.bytesV(hexToBytes(p.cfoPq.publicKeyHex)), sig),
     [],
-  );
+  )
 }
 
 export const submitBumpTtl = (vaultId: string, laneIds: number[], disbursementIds: number[]) =>
-  prepareAndRelay(
-    new Contract(vaultId).call(
-      "bump_ttl",
-      xdr.ScVal.scvVec(laneIds.map((id) => u64(id))),
-      xdr.ScVal.scvVec(disbursementIds.map((id) => u64(id))),
-    ),
-    [],
-  );
+  prepareAndRelay(callVault(vaultId, "bump_ttl", sc.vec(laneIds.map(sc.u64v)), sc.vec(disbursementIds.map(sc.u64v))), [])
