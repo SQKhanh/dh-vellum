@@ -1,16 +1,17 @@
 "use client"
 
 import Link from "next/link"
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { CheckCircle2, Coins, Download, ExternalLink, History, Printer, RefreshCw, Upload } from "lucide-react"
 import type { ApBillItem } from "@/domain/apPayroll"
 import { buildAuditPackCsv, buildErpAccountingCsv } from "@/domain/exports"
 import type { ArInvoicePayload } from "@/domain/invoicePortal"
 import { formatUsdCents, shortenAddr, type BatchDraftRow } from "@/domain/policyMath"
 import { buildQuickBooksJournalCsv, buildXeroAccountingCsv, reconcileTreasuryLedger, type HistoricalHorizonTx } from "@/domain/reconcileAndErp"
+import type { NetworkId } from "@/domain/storageAdapter"
 import type { AssetCode, VaultState } from "@/domain/types"
 import { defaultApStore } from "@/services/apStoreService"
-import { fetchStitchedAuditHistory, fetchVaultClaimableInbox, type ClaimableBalanceItem } from "@/services/receiptService"
+import { fetchStitchedAuditHistory, fetchVaultClaimableInbox, type ClaimableInboxItem } from "@/services/receiptService"
 import { exportSignedWorkspaceBundle, importSignedWorkspaceBundle } from "@/services/workspacePortability"
 import { ApRecurringCard, ArInvoicingCard } from "./ArAndApCards"
 import { BoardReportModal, type VaultEntityEntry } from "./BoardReportModal"
@@ -127,39 +128,89 @@ export function CloseAndReconcileCard({
   )
 }
 
+export function createClaimablesInboxController(
+  fetchInbox: (
+    vault: VaultState, network: NetworkId,
+  ) => Promise<{
+    scannedAddresses: string[]
+    items: ClaimableInboxItem[]
+  }>,
+  onLoaded: (addrs: string[], items: ClaimableInboxItem[]) => void,
+  onLoading: (busy: boolean) => void,
+) {
+  let activeId = 0
+  return {
+    run(vault: VaultState, network: NetworkId) {
+      const reqId = ++activeId
+      onLoading(true)
+      return fetchInbox(vault, network)
+        .then((res) => { if (reqId === activeId) onLoaded(res.scannedAddresses, res.items) })
+        .catch(() => {
+          if (reqId !== activeId) return
+          const emptyAddrs: string[] = []
+          const emptyItems: ClaimableInboxItem[] = []
+          onLoaded(emptyAddrs, emptyItems)
+        })
+        .finally(() => { if (reqId === activeId) onLoading(false) })
+    },
+    cancel() { activeId += 1 },
+  }
+}
+
 export function IncomingClaimablesInboxCard({ vault }: {
   vault: VaultState
 }) {
   const network = useVaultNetwork()
-  const [items, setItems] = useState<ClaimableBalanceItem[] | null>(null)
+  const [items, setItems] = useState<ClaimableInboxItem[] | null>(null)
   const [addrs, setAddrs] = useState<string[]>([])
   const [loading, setLoading] = useState(false)
+  const reqIdRef = useRef(0)
 
-  const refresh = useCallback(async () => {
+  const refresh = () => {
+    const reqId = ++reqIdRef.current
     setLoading(true)
-    try {
-      const res = await fetchVaultClaimableInbox(vault, network)
-      setAddrs(res.scannedAddresses)
-      setItems(res.items)
-    } catch {
-      setItems([])
-    } finally {
-      setLoading(false)
+    void fetchVaultClaimableInbox(vault, network)
+      .then((res) => {
+        if (reqId !== reqIdRef.current) return
+        setAddrs(res.scannedAddresses)
+        setItems(res.items)
+      })
+      .catch(() => {
+        if (reqId !== reqIdRef.current) return
+        setAddrs([])
+        setItems([])
+      })
+      .finally(() => {
+        if (reqId === reqIdRef.current) setLoading(false)
+      })
+  }
+
+  useEffect(() => {
+    const ctrl = createClaimablesInboxController(
+      fetchVaultClaimableInbox,
+      (nextAddrs, nextItems) => {
+        setAddrs(nextAddrs)
+        setItems(nextItems)
+      },
+      setLoading,
+    )
+    setItems(null)
+    void ctrl.run(vault, network)
+    return () => {
+      reqIdRef.current += 1
+      ctrl.cancel()
     }
   }, [vault, network])
 
-  useEffect(() => {
-    void refresh()
-  }, [refresh])
-
-  const claimPortalHref = `/claim?net=${network}&addr=${encodeURIComponent(vault.config.proposer)}`
+  const defaultClaimAddr = items?.[0]?.claimantAddr ?? addrs[0] ?? vault.config.proposer
+  const claimPortalHref = `/claim?net=${network}&addr=${encodeURIComponent(defaultClaimAddr)}`
   return (
     <Panel
       title="Incoming Claimable Balances Treasury Inbox (Horizon Live)"
       subtitle={`Monitors proposer & delegate addresses (${addrs.length} G-addr) via official Stellar Horizon without wildcard CSP.`}
       right={
         <div className={CLS.wrapGap}>
-          <Btn icon={RefreshCw} disabled={loading} onClick={() => void refresh()}>{loading ? "Scanning..." : "Scan Horizon"}</Btn>
+          <Btn icon={RefreshCw} disabled={loading} onClick={refresh}>{loading ? "Scanning..." : "Scan Horizon"}</Btn>
           <Link href={claimPortalHref} className={CLS.btnP}>
             <Coins className="i35" /><span>Collect in /claim Portal</span><ExternalLink className="i3" />
           </Link>
@@ -183,7 +234,7 @@ export function IncomingClaimablesInboxCard({ vault }: {
                 </span>
               }
               right={
-                <Link href={`/claim?net=${network}&addr=${encodeURIComponent(vault.config.proposer)}`} className={CLS.btnS}>
+                <Link href={`/claim?net=${network}&addr=${encodeURIComponent(c.claimantAddr)}`} className={CLS.btnS}>
                   <span>Claim Now</span><ExternalLink className="i3" />
                 </Link>
               }

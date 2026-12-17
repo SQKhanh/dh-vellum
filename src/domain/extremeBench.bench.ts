@@ -103,12 +103,12 @@ const adaptiveCfg = defaultAdaptivePolicyConfig();
 const budgetMap = { 101: 50_000, 102: 150_000, 103: 40_000 };
 
 const lotBacklogEvents: LedgerEventItem[] = [
-  ...Array.from({ length: 14000 }, (_, i) => ({
+  ...Array.from({ length: 10000 }, (_, i) => ({
     id: `in-${i}`, ledger: 6_100_000 + i, txHash: `${String(i).padStart(5, "0")}${"b".repeat(59)}`,
     kind: "Muxed Deposit", laneId: 101, secondaryLaneId: null, muxedAddress: baseVault.lanes[0].muxedAddress,
     assetCode: "XLM" as const, amountStroops: String(25_000_000 + (i % 5) * 5_000_000), usdCents: 20 + ((i * 37) % 193), detail: `Acq #${i}`,
   })),
-  ...Array.from({ length: 8000 }, (_, i) => ({
+  ...Array.from({ length: 5500 }, (_, i) => ({
     id: `out-${i}`, ledger: 6_200_000 + i, txHash: `${String(i).padStart(5, "0")}${"c".repeat(59)}`,
     kind: "Disbursement Settled", laneId: 101, secondaryLaneId: null, muxedAddress: null,
     assetCode: "XLM" as const, amountStroops: "25000000", usdCents: 50, detail: `Disp #${i}`,
@@ -182,13 +182,13 @@ describe("Vellum OS 8.0 — 8 Core Hot Paths (Extreme Pass #3)", () => {
     computeFasbSubledger(baseVault, "HIFO");
   });
 
-  bench("7b. computeFasbSubledger (14,000 open lots + 8,000 disposals O(N)/Heap)", () => {
+  bench("7b. computeFasbSubledger (10,000 open lots + 5,500 disposals O(N)/Heap)", () => {
     computeFasbSubledger(denseLotVault, "HIFO");
   });
 
-  bench("7c. naive O(N^2) Array.shift + per-disposal sort baseline (14,000 lots + 8,000 disp)", () => {
+  bench("7c. naive O(N^2) Array.shift + per-disposal sort baseline (10,000 lots + 5,500 disp)", () => {
     naiveFasbShiftHifoSort(denseLotVault);
-  });
+  }, { iterations: 3, warmupIterations: 1, warmupTime: 0, time: 0 });
 
   bench("8. buildThirteenWeekCashflowForecast (500 events + 50 AR + 50 AP)", () => {
     buildThirteenWeekCashflowForecast(baseVault, sampleAr, sampleBills, []);

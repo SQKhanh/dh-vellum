@@ -1,4 +1,4 @@
-# Operations Runbook — `Vellum OS 8.0.0`
+# Operations Runbook — `Vellum OS 8.0.1`
 
 > One-command local startup (`port 3003`), Stellar Testnet V5 bootstrap, x402 Prepaid Voucher Channel gateway, CLI Agent & Offline PQ Recovery tools, and verification suite.
 
@@ -38,7 +38,7 @@ npm install; npm run dev
 ```
 
 - Opens **`http://localhost:3003`** with live Showcase balances (Dual-Oracle Reflector + RedStone XLM/USDC feeds), `3-hop` batched ledger reads (`2.5s` SWR cache), and Guided Walkthrough.
-- Clicking **`Launch Isolated Sandbox Vault`** executes a **2-block** Testnet deployment via Classic Multi-Op + `VaultFactory::create_and_fund_vault` (`14.09s` DEV / `14.53s` PROD in `8.0.0`).
+- Clicking **`Launch Isolated Sandbox Vault`** executes a **2-block** Testnet deployment via Classic Multi-Op + `VaultFactory::create_and_fund_vault` (`15.98s` DEV / `16.10s` PROD in `8.0.1`).
 
 ---
 
@@ -62,7 +62,7 @@ npm run verify:recovery -- --bundle path/to/vellum-recovery-bundle.json --build-
 ```powershell
 npx tsc --noEmit                      # Strict TypeScript check (0 errors)
 npm run check:arch                    # ESLint <= 300 LOC, depcruise (0 cycles), Rust <= 300 LOC
-npm test                              # 43 Vitest suites, 327 tests (fast-check IMP-15..28 + HB-1..33 + Waves 1-12B)
+npm test                              # 43 Vitest suites, 332 tests (fast-check IMP-15..28 + HB-1..38 + Waves 1-12B + RT21)
 npx vitest bench src/domain/extremeBench.bench.ts --run
 npm run test:e2e                      # Official Dual-Mode (DEV + PROD) Playwright + Live Testnet E2E (28 Pillars)
 npm run build                         # Next.js 16.5.2 production build (9/9 static routes + Proxy, 0 errors)

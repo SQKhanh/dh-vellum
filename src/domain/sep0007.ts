@@ -62,7 +62,7 @@ const STRKEY_SPEC = {
   G: { rx: /^G[A-Z2-7]{55}$/, bytes: 35, ver: 6 << 3 },
   C: { rx: /^C[A-Z2-7]{55}$/, bytes: 35, ver: 2 << 3 },
   M: { rx: /^M[A-Z2-7]{68}$/, bytes: 43, ver: 12 << 3 },
-  W: { rx: /^W[A-Z2-7]{68,72}$/, bytes: 43, ver: 22 << 3 },
+  W: { rx: /^W[A-Z2-7]{68}$/, bytes: 43, ver: 22 << 3 },
 } as const
 
 function crc16Xmodem(bytes: Uint8Array): number {

@@ -10,7 +10,7 @@ import { formatTokens, formatUsdCents, spotOracleMicro, stroopsToUsdCentsCeil } 
 import { deriveRunwaySnapshot, type DeficitRebalanceSuggestion, type MacroStressInput } from "@/domain/runwayEngine"
 import type { VaultState } from "@/domain/types"
 import { AP_STORE_UPDATED_EVENT, defaultApStore } from "@/services/apStoreService"
-import { fetchVaultClaimableInbox, type ClaimableBalanceItem } from "@/services/receiptService"
+import { fetchVaultClaimableInbox, type ClaimableInboxItem } from "@/services/receiptService"
 import { loadLiveEurRate } from "@/services/stellarFxService"
 import type { AppTab } from "./CommandHeader"
 import { CashflowForecastCard } from "./CashflowForecastCard"
@@ -38,10 +38,11 @@ export function ActionInboxCard({ vault, activeRole, onJump }: {
 }) {
   const network = useVaultNetwork()
   const [, setTick] = useState(0)
-  const [claimables, setClaimables] = useState<ClaimableBalanceItem[]>([])
+  const [claimables, setClaimables] = useState<ClaimableInboxItem[]>([])
   useSyncEvents([AP_STORE_UPDATED_EVENT, BUDGETS_UPDATED_EVENT, ADAPTIVE_POLICY_UPDATED_EVENT], () => setTick((n) => n + 1), vault.vaultId)
   useEffect(() => {
     let active = true
+    setClaimables([])
     void fetchVaultClaimableInbox(vault, network)
       .then((res) => { if (active) setClaimables(res.items) })
       .catch(() => { if (active) setClaimables([]) })
@@ -52,7 +53,8 @@ export function ActionInboxCard({ vault, activeRole, onJump }: {
   const rules = evaluateAdaptivePolicies(
     vault, loadAdaptivePolicyConfig(vault.vaultId), budgets, deriveRunwaySnapshot(vault, undefined, store.listRecurringTemplates(vault)),
   )
-  const claimHref = `/claim?net=${network}&addr=${encodeURIComponent(vault.config.proposer)}`
+  const targetClaimAddr = claimables[0]?.claimantAddr ?? vault.config.proposer
+  const claimHref = `/claim?net=${network}&addr=${encodeURIComponent(targetClaimAddr)}`
   const items = deriveActionInboxItems(vault, activeRole, vault.ledger.closeTimeSec, apBills, budgets, rules, claimables, claimHref)
   const roleLbl = ROLE_LABELS[activeRole]
   return (

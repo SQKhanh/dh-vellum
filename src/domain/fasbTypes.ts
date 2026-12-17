@@ -98,9 +98,11 @@ export interface InternalLot {
 
 const lotGreater = (a: InternalLot, b: InternalLot) => {
   const diff = a.unitKey - b.unitKey
-  if (diff > 1e-6 || diff < -1e-6) return diff > 0
-  const lhs = BigInt(a.origCostCents) * b.origQty
-  const rhs = BigInt(b.origCostCents) * a.origQty
+  if (Number.isFinite(diff) && (diff > 1e-6 || diff < -1e-6)) return diff > 0
+  const aCents = BigInt(Number.isSafeInteger(a.origCostCents) ? a.origCostCents : 0)
+  const bCents = BigInt(Number.isSafeInteger(b.origCostCents) ? b.origCostCents : 0)
+  const lhs = aCents * b.origQty
+  const rhs = bCents * a.origQty
   return lhs !== rhs ? lhs > rhs : a.seq < b.seq
 }
 

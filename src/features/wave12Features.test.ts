@@ -7,7 +7,7 @@ import { deriveRunwaySnapshot } from "@/domain/runwayEngine";
 import { makeMockVaultState } from "@/domain/testFixtures";
 import { AnchorCorridorDeskCard } from "./AnchorCorridorDeskCard";
 import { ApproveClearSignCard } from "./ApproveCards";
-import { BillingClosePanel } from "./BillingClosePanel";
+import { BillingClosePanel, createClaimablesInboxController } from "./BillingClosePanel";
 import { BoardReportModal } from "./BoardReportModal";
 import { CashflowForecastCard } from "./CashflowForecastCard";
 import { FasbSubledgerCard } from "./FasbSubledgerCard";
@@ -109,5 +109,33 @@ describe("Wave 12A Features — FASB Sub-Ledger, 13-Week TMS Waterfall & Pre-Sig
     );
     expect(sep38Html).toContain("SEP-38 Firm Quote / RFQ Request Spec (POST /quote)");
     expect(sep38Html).toContain("Copy SEP-38 JSON");
+  });
+
+  it("HB-34 [MEDIUM-RT21-1]: discards slow Testnet claimables when fast Mainnet response resolves first", async () => {
+    const v = makeMockVaultState();
+    type InboxRes = {
+      scannedAddresses: string[]
+      items: Array<{ id: string; assetCode: string; amount: string; sponsor: string; lastModifiedLedger: number; claimantAddr: string }>
+    };
+    let resolveSlow!: (res: InboxRes) => void;
+    let calls = 0;
+    const fetcher = (): Promise<InboxRes> => {
+      calls += 1;
+      if (calls === 1) return new Promise<InboxRes>((res) => { resolveSlow = res; });
+      return Promise.resolve({ scannedAddresses: [v.config.proposer], items: [] });
+    };
+    let latestItems: unknown[] = ["sentinel"];
+    const ctrl = createClaimablesInboxController(fetcher, (_a, items) => { latestItems = items; }, vi.fn());
+
+    const pTestnet = ctrl.run(v, "testnet");
+    await ctrl.run(v, "mainnet");
+    expect(latestItems).toEqual([]);
+
+    resolveSlow({
+      scannedAddresses: [v.config.proposer],
+      items: [{ id: "stale", assetCode: "XLM", amount: "9999.0000", sponsor: v.config.proposer, lastModifiedLedger: 1, claimantAddr: v.config.proposer }],
+    });
+    await pTestnet;
+    expect(latestItems).toEqual([]);
   });
 });

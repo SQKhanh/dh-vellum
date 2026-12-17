@@ -20,17 +20,27 @@ import { loadVaultState } from "./vaultReader"
 
 export type { ClaimableBalanceItem, CryptographicReceiptView }
 
+export interface ClaimableInboxItem extends ClaimableBalanceItem {
+  claimantAddr: string
+}
+
 export async function fetchVaultClaimableInbox(
   vault: VaultState, network: NetworkId = "testnet", extraAddress?: string | null,
 ): Promise<{
   scannedAddresses: string[]
-  items: ClaimableBalanceItem[]
+  items: ClaimableInboxItem[]
 }> {
   const candidates = [vault.config.proposer, ...vault.lanes.map((l) => l.delegate), ...(extraAddress ? [extraAddress] : [])]
   const scannedAddresses = Array.from(new Set(candidates.filter((a) => SAFE_RX.acct.test(a)))).slice(0, 4)
   if (scannedAddresses.length === 0) return { scannedAddresses: [], items: [] }
-  const lists = await Promise.all(scannedAddresses.map((addr) => fetchHorizonClaimableBalances(addr, network).catch(() => [])))
-  const byId = new Map<string, ClaimableBalanceItem>()
+  const lists = await Promise.all(
+    scannedAddresses.map((addr) =>
+      fetchHorizonClaimableBalances(addr, network)
+        .then((rows) => rows.map((r) => ({ ...r, claimantAddr: addr })))
+        .catch(() => [] as ClaimableInboxItem[]),
+    ),
+  )
+  const byId = new Map<string, ClaimableInboxItem>()
   for (const row of lists.flat()) {
     if (!byId.has(row.id)) byId.set(row.id, row)
   }

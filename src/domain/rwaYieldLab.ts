@@ -2,7 +2,7 @@ import type { RecurringTemplate } from "./apPayroll"
 import type { ClearSignPlan } from "./clearSign"
 import { formatUsdCents, spotOracleMicro, stroopsToUsdCentsCeil } from "./policyMath"
 import { deriveRunwaySnapshot, precomputeBurnBaseline, type RunwaySnapshot } from "./runwayEngine"
-import { clampInt, clampNum, createBrowserStorageAdapter, safeJsonParse, type StorageAdapter } from "./storageAdapter"
+import { clampInt, clampNum, createBrowserStorageAdapter, SAFE_RX, safeJsonParse, type StorageAdapter } from "./storageAdapter"
 import type { VaultState } from "./types"
 
 export type RwaProductId = "BENJI" | "USDY"
@@ -78,8 +78,10 @@ export function computeRwaYieldPlan(
   const blendApyPct = Math.round(clampNum(input.blendApyPct, 6.2, 0, 12) * 100) / 100
   const scaleMode: RwaScaleMode = input.scaleMode === "250k" || input.scaleMode === "1m" ? input.scaleMode : "live"
   const uP = spotOracleMicro(vault.usdcOracle)
+  const safeUsdc = vault.totalAllocUsdcStroops && vault.totalAllocUsdcStroops.length <= 40 && SAFE_RX.unsignedInt.test(vault.totalAllocUsdcStroops)
+    ? BigInt(vault.totalAllocUsdcStroops) : 0n
   const usdcReserveUsdCents = scaleMode === "1m" ? 100_000_000 : scaleMode === "250k" ? 25_000_000
-    : uP > 0n ? stroopsToUsdCentsCeil(BigInt(vault.totalAllocUsdcStroops || "0"), uP) : 0
+    : uP > 0n ? stroopsToUsdCentsCeil(safeUsdc, uP) : 0
   const simDailyBurn = scaleMode === "1m" ? Math.max(runway.dailyBurnUsdCents, 250_000)
     : scaleMode === "250k" ? Math.max(runway.dailyBurnUsdCents, 80_000) : runway.dailyBurnUsdCents
   const operatingBufferUsdCents = Math.min(usdcReserveUsdCents, Math.max(0, Math.round(simDailyBurn * days)))

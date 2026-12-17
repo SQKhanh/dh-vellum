@@ -1,5 +1,6 @@
 import type { ApBillItem, RecurringTemplate } from "./apPayroll"
 import { csvRow } from "./exports"
+import { isValidUtcIsoDate } from "./invoiceParser"
 import type { ArInvoicePayload } from "./invoicePortal"
 import { formatUsdCents, spotPair, stroopsToUsdCentsCeil, tokensToStroops } from "./policyMath"
 import { precomputeBurnBaseline, type PrecomputedBurnBaseline } from "./runwayEngine"
@@ -71,7 +72,12 @@ export interface ForecastBuildPrefs {
 
 const WEEK_MS = 7 * 86_400_000
 const DAY_MS = 86_400_000
-const safeAmt = (raw: string | null | undefined): bigint => (raw && SAFE_RX.unsignedInt.test(raw) ? BigInt(raw) : 0n)
+const MAX_I128 = (1n << 127n) - 1n
+const safeAmt = (raw: string | null | undefined): bigint => {
+  if (!raw || raw.length > 40 || !SAFE_RX.unsignedInt.test(raw)) return 0n
+  const v = BigInt(raw)
+  return v <= MAX_I128 ? v : 0n
+}
 
 function utcDayMs(closeTimeSec: number, asOfIso?: string): number {
   const raw = asOfIso ? Date.parse(asOfIso) : closeTimeSec > 0 ? closeTimeSec * 1000 : Date.UTC(2026, 11, 17)
@@ -80,10 +86,11 @@ function utcDayMs(closeTimeSec: number, asOfIso?: string): number {
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())
 }
 
-function weekBucketForDate(dueIso: string, anchorMs: number): number {
-  if (!SAFE_RX.isoDate.test(dueIso)) return 0
-  const dueMs = Date.parse(`${dueIso}T00:00:00Z`)
-  if (!Number.isFinite(dueMs)) return 0
+function weekBucketForDate(dueIso: string, anchorMs: number): number | null {
+  const clean = dueIso.trim()
+  if (!SAFE_RX.isoDate.test(clean) || !isValidUtcIsoDate(clean)) return null
+  const dueMs = Date.parse(`${clean}T00:00:00Z`)
+  if (!Number.isFinite(dueMs)) return null
   const w = Math.floor((dueMs - anchorMs) / WEEK_MS)
   return w <= 0 ? 0 : w
 }
@@ -125,14 +132,14 @@ export function buildThirteenWeekCashflowForecast(
     const qty = tokensToStroops(inv.amountStr)
     if (qty <= 0n) continue
     const w = weekBucketForDate(inv.dueDateIso, anchorMs)
-    if (w < 13) arByWeek[w] += stroopsToUsdCentsCeil(qty, inv.assetCode === "USDC" ? base.baseUp : base.baseXp)
+    if (w !== null && w < 13) arByWeek[w] += stroopsToUsdCentsCeil(qty, inv.assetCode === "USDC" ? base.baseUp : base.baseXp)
   }
   for (const bill of apBills) {
     if (bill.status === "Settled") continue
     const qty = tokensToStroops(bill.amountStr)
     if (qty <= 0n) continue
     const w = weekBucketForDate(bill.dueDateIso, anchorMs)
-    if (w < 13) apByWeek[w] += stroopsToUsdCentsCeil(qty, bill.assetCode === "USDC" ? base.baseUp : base.baseXp)
+    if (w !== null && w < 13) apByWeek[w] += stroopsToUsdCentsCeil(qty, bill.assetCode === "USDC" ? base.baseUp : base.baseXp)
   }
   for (const tpl of recurringTemplates) {
     const stepDays = tpl.frequency === "Biweekly" ? 14 : 30

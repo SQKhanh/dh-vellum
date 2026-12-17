@@ -1,6 +1,6 @@
-# Vellum Formal Security & Implicit Invariants Specification (`IMP-1` .. `IMP-28` & `HB-1` .. `HB-33`)
+# Vellum Formal Security & Implicit Invariants Specification (`IMP-1` .. `IMP-28` & `HB-1` .. `HB-38`)
 
-> **Methodology:** Every implicit assumption in Soroban contracts (`contracts/vellum-vault/src/`) and TypeScript services/domain (`src/`) was audited via counterexample construction (failed against `V6.1`, `Vellum OS 6.0.1`, or `7.0.3` before fixes) and universally quantified property-based testing (`proptest >= 1,000` cases + `fast-check >= 500` runs + `33` historical bug properties `HB-1..33`).
+> **Methodology:** Every implicit assumption in Soroban contracts (`contracts/vellum-vault/src/`) and TypeScript services/domain (`src/`) was audited via counterexample construction (failed against `V6.1`, `Vellum OS 6.0.1`, `7.0.3`, or `8.0.0` before fixes) and universally quantified property-based testing (`proptest >= 1,000` cases + `fast-check >= 500` runs + `38` historical bug properties `HB-1..38`).
 
 ---
 
@@ -46,7 +46,7 @@
 
 ---
 
-## Historical Bugs Property Mapping (`HB-1` .. `HB-33` — Law 3)
+## Historical Bugs Property Mapping (`HB-1` .. `HB-38` — Law 3)
 
 | ID | Origin (`RT` / `Hearing`) | Property / Regression Verified | Test File & Anchor |
 |---|---|---|---|
@@ -83,3 +83,8 @@
 | **`HB-31`** | RT #19-MED-3 | `runWithBusyLock` enforces synchronous `busyRef` re-entry guard & `/claim` uses pure `fetchClaimState` inside `withWallet`/`handleConnect` | `features/wave11Features.test.ts` (`HB-31`) |
 | **`HB-32`** | RT #19-LOW-1 | `depositorCtx` omits sandbox `Keypair` when `freighterAddr` signs & throws explicitly if both creds absent | `services/wave11Services.test.ts` (`HB-32`) |
 | **`HB-33`** | RT #19-LOW-2 | `guardErrorResponse` returns static `fallbackMsg` on non-`HttpGuardError` regardless of `rawGuardMsg` | `services/rateLimiter.test.ts` (`HB-33`) |
+| **`HB-34`** | RT #21-MED-1 | `createClaimablesInboxController` enforces monotonic request ID cancellation across rail switches & `ClaimableInboxItem.claimantAddr` routes `/claim?addr=` accurately | `features/wave12Features.test.ts` + `services/wave12Services.test.ts` (`HB-34`) |
+| **`HB-35`** | RT #21-MED-2 | `weekBucketForDate` applies `isValidUtcIsoDate` & drops `"2026-99-99"` / `"2026-02-30"` (`0` false W1/W13 inflow/outflow across `500` runs) | `domain/wave12BEngines.test.ts` (`HB-35`) |
+| **`HB-36`** | RT #21-MED-3 | `SAFE_RX.muxed` & `sep0007` `STRKEY_SPEC.W` lock canonical `^W[A-Z2-7]{68}$` (`69` chars), rejecting `70+` char `W...A` suffixes (`500` runs) | `domain/wave12BEngines.test.ts` (`HB-36`) |
+| **`HB-37`** | RT #21-LOW-1 | `fasbSubledger.ts` & `cashflowForecast.ts` cap `safeAmt <= i128_max` & clamp finite USD cents, blocking `10^315` `Infinity -> BigInt` `RangeError` (`500` runs) | `domain/wave12BEngines.test.ts` (`HB-37`) |
+| **`HB-38`** | RT #21-LOW-2 | `computeRwaYieldPlan` validates `totalAllocUsdcStroops` against `SAFE_RX.unsignedInt` & `<= 40` chars, preventing `SyntaxError` on malformed inputs (`500` runs) | `domain/wave12BEngines.test.ts` (`HB-38`) |

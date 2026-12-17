@@ -2,12 +2,16 @@ import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { deriveActionInboxItems } from "./actionInbox";
 import { buildSep38RfqSpec, STELLAR_ANCHOR_CORRIDORS } from "./anchorCorridors";
+import { buildThirteenWeekCashflowForecast } from "./cashflowForecast";
 import { runTreasuryCommand } from "./commandEngine";
+import { computeFasbSubledger, type TaxLotMethod } from "./fasbSubledger";
+import { encodeInvoiceToken } from "./invoicePortal";
 import { deriveRunwaySnapshot } from "./runwayEngine";
 import { buildTreasurySweepClearSignPlan, computeRwaYieldPlan } from "./rwaYieldLab";
 import {
   buildSep0007PayUri, defaultSep0007Issuer, formatCap88FinalityMs, isValidStellarAddress, parseSep0007PayUri,
 } from "./sep0007";
+import { SAFE_RX } from "./storageAdapter";
 import { makeMockVaultState } from "./testFixtures";
 
 const REAL_DESTS = [
@@ -133,5 +137,95 @@ describe("Wave 12B — Pillar 27 (SEP-0007 / CAP-88 / Claimables) & Pillar 28 (3
     const runway = deriveRunwaySnapshot(v);
     expect(runTreasuryCommand("blend rwa", v, runway).some((r) => r.id === "q-rwa")).toBe(true);
     expect(runTreasuryCommand("sep0007", v, runway).some((r) => r.id === "q-sep0007")).toBe(true);
+  });
+
+  it("HB-35 [MEDIUM-RT21-2]: ignores invalid UTC dates (2026-99-99 / 2026-02-30) in 13-week AR/AP buckets across 500 runs", () => {
+    const v = makeMockVaultState();
+    const mkInv = (dueDateIso: string) => ({
+      v: 1 as const, id: "AR-BAD", companyName: "Vellum", customerName: "Acme", category: "Treasury" as const,
+      vaultId: v.vaultId, laneId: 101, muxedAddress: v.lanes[0].muxedAddress, assetCode: "USDC" as const,
+      amountStr: "250", dueDateIso, memo: "Inv", network: "testnet" as const, createdLedger: 6200000,
+      createdAtIso: "2026-12-01T00:00:00Z",
+      chk: encodeInvoiceToken({
+        id: "AR-BAD", companyName: "Vellum", customerName: "Acme", category: "Treasury", vaultId: v.vaultId,
+        laneId: 101, muxedAddress: v.lanes[0].muxedAddress, assetCode: "USDC", amountStr: "250",
+        dueDateIso: "2026-12-31", memo: "Inv", network: "testnet", createdLedger: 6200000, createdAtIso: "2026-12-01T00:00:00Z",
+      }).slice(-8),
+    });
+    const badDates = ["2026-99-99", "2026-02-30", "2026-02-29", "2026-04-31", "2026-13-01", "not-a-date", ""];
+    fc.assert(
+      fc.property(fc.constantFrom(...badDates), fc.constantFrom(...badDates), (arDue, apDue) => {
+        const fc13 = buildThirteenWeekCashflowForecast(v, [mkInv(arDue)], [{
+          id: "ap-bad", invoiceNumber: "B-1", vendorName: "Cloud", vendorAddress: v.config.auditor,
+          glCode: "6100", laneId: 101, assetCode: "USDC", amountStr: "400", dueDateIso: apDue,
+          memo: "Bill", status: "Staged", createdAtIso: "2026-12-01T00:00:00Z",
+        }], []);
+        expect(fc13.totalInflowsUsdCents).toBe(0);
+        expect(fc13.weeks.every((w) => w.arInflowsUsdCents === 0 && w.apOutflowsUsdCents === 0)).toBe(true);
+      }),
+      { numRuns: 500 },
+    );
+  });
+
+  it("HB-36 [MEDIUM-RT21-3]: locks W... canonical length to exact 69 chars and rejects 70-char W...A suffix", () => {
+    const canon = REAL_DESTS[2];
+    expect(canon.length).toBe(69);
+    expect(SAFE_RX.muxed.test(canon)).toBe(true);
+    expect(isValidStellarAddress(canon, ["W"])).toBe(true);
+    expect(SAFE_RX.muxed.test(`${canon}A`)).toBe(false);
+    expect(isValidStellarAddress(`${canon}A`, ["W"])).toBe(false);
+    expect(parseSep0007PayUri(`web+stellar:pay?destination=${canon}A`).ok).toBe(false);
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...["A", "B", "2", "7", "AA", "AAA"] as const),
+        (suffix) => {
+          const nonCanon = `${canon}${suffix}`;
+          expect(SAFE_RX.muxed.test(nonCanon)).toBe(false);
+          expect(isValidStellarAddress(nonCanon, ["W"])).toBe(false);
+          expect(() => buildSep0007PayUri({ destination: nonCanon })).toThrow();
+        },
+      ),
+      { numRuns: 500 },
+    );
+  });
+
+  it("HB-37 [LOW-RT21-1]: blocks 10^315 stroop Infinity RangeError in FASB sub-ledger & 13-week TMS across 500 runs", () => {
+    const huge = `1${"0".repeat(315)}`;
+    fc.assert(
+      fc.property(
+        fc.constantFrom(huge, `9${"9".repeat(60)}`, "bad-int", "-100", "1.5"),
+        fc.constantFrom<TaxLotMethod>("FIFO", "LIFO", "HIFO"),
+        (badStroops, method) => {
+          const v = makeMockVaultState({ totalAllocUsdcStroops: badStroops, totalAllocXlmStroops: badStroops });
+          v.recentEvents = [{
+            id: "e-huge", ledger: 100, txHash: "f".repeat(64), kind: "Muxed Deposit", laneId: 101,
+            muxedAddress: v.lanes[0].muxedAddress, assetCode: "XLM", amountStroops: badStroops, detail: "Huge",
+          }];
+          const rep = computeFasbSubledger(v, method);
+          expect(Number.isFinite(rep.totals.endingFairValueUsdCents)).toBe(true);
+          expect(rep.assets.every((a) => a.rollForwardResidualUsdCents === 0)).toBe(true);
+          const fc13 = buildThirteenWeekCashflowForecast(v, [], [], []);
+          expect(Number.isFinite(fc13.liquidity.totalSpotUsdCents)).toBe(true);
+        },
+      ),
+      { numRuns: 500 },
+    );
+  });
+
+  it("HB-38 [LOW-RT21-2]: parses malformed totalAllocUsdcStroops safely without SyntaxError across 500 runs", () => {
+    const huge = `1${"0".repeat(315)}`;
+    fc.assert(
+      fc.property(
+        fc.constantFrom(huge, "bad-int", "-50", "12.34", "0xdead", ""),
+        (badUsdc) => {
+          const v = makeMockVaultState({ totalAllocUsdcStroops: badUsdc });
+          const runway = deriveRunwaySnapshot(v);
+          const plan = computeRwaYieldPlan(v, runway, { operatingBufferDays: 30, targetAsset: "BENJI", referenceApyPct: 4.5 });
+          expect(plan.operatingBufferUsdCents + plan.tBillAllocUsdCents + plan.blendAllocUsdCents).toBe(plan.usdcReserveUsdCents);
+        },
+      ),
+      { numRuns: 500 },
+    );
   });
 });

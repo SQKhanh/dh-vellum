@@ -36,7 +36,7 @@ describe("Wave 12B Services — CAP-88 Ledger Telemetry & Horizon Claimable Inbo
     expect(view.horizonVerifyMs).toBeGreaterThan(0);
   });
 
-  it("fetchVaultClaimableInbox deduplicates Horizon claimables across proposer & delegates", async () => {
+  it("HB-34: fetchVaultClaimableInbox deduplicates Horizon claimables & tags exact claimantAddr (proposer vs delegate)", async () => {
     const v = makeMockVaultState();
     const spyClaim = vi.spyOn(horizonFx, "fetchHorizonClaimableBalances")
       .mockResolvedValueOnce([
@@ -49,6 +49,9 @@ describe("Wave 12B Services — CAP-88 Ledger Telemetry & Horizon Claimable Inbo
 
     const res = await fetchVaultClaimableInbox(v, "testnet");
     expect(spyClaim).toHaveBeenCalledTimes(2);
-    expect(res.items.map((x) => x.id)).toEqual(["cb-1", "cb-2"]);
+    expect(res.items.map((x) => [x.id, x.claimantAddr])).toEqual([
+      ["cb-1", v.config.proposer],
+      ["cb-2", v.lanes[0].delegate],
+    ]);
   });
 });

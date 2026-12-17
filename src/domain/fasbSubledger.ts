@@ -39,15 +39,30 @@ const isDepositEvent = (e: LedgerEventItem) =>
 const isDisposalEvent = (e: LedgerEventItem) =>
   e.kind === "Policy Transfer" || e.kind === "Disbursement Settled" || e.kind === "Proposal Settled" || e.kind === "Batch Settled"
 
-const safeAmt = (raw: string | null | undefined): bigint => (raw && SAFE_RX.unsignedInt.test(raw) ? BigInt(raw) : 0n)
+const MAX_I128_STROOPS = (1n << 127n) - 1n
+const MAX_SAFE_USD_CENTS = 1_000_000_000_000_00
+
+const safeAmt = (raw: string | null | undefined): bigint => {
+  if (!raw || raw.length > 40 || !SAFE_RX.unsignedInt.test(raw)) return 0n
+  const v = BigInt(raw)
+  return v <= MAX_I128_STROOPS ? v : 0n
+}
+
+const clampUsdCents = (c: number): number =>
+  Number.isFinite(c) && c >= 0 ? Math.min(MAX_SAFE_USD_CENTS, Math.round(c)) : c === Infinity ? MAX_SAFE_USD_CENTS : 0
+
+const safeUsdCents = (qty: bigint, priceMicro: bigint): number =>
+  qty > 0n && priceMicro > 0n ? clampUsdCents(stroopsToUsdCentsCeil(qty, priceMicro)) : 0
 
 const unitMicro = (origCostCents: number, origQty: bigint): bigint =>
-  origQty > 0n ? (BigInt(origCostCents) * 10_000_000_000_000n) / origQty : 0n
+  origQty > 0n && Number.isSafeInteger(origCostCents) && origCostCents >= 0
+    ? (BigInt(origCostCents) * 10_000_000_000_000n) / origQty : 0n
 
 function takePartCents(remCost: number, take: bigint, remQty: bigint): number {
-  if (take <= 0n || remQty <= 0n || remCost <= 0) return 0
-  if (take >= remQty) return remCost
-  return Number((BigInt(remCost) * take) / remQty)
+  const safeCost = clampUsdCents(remCost)
+  if (take <= 0n || remQty <= 0n || safeCost <= 0) return 0
+  if (take >= remQty) return safeCost
+  return Number((BigInt(safeCost) * take) / remQty)
 }
 
 function collectAssetMoves(vault: VaultState, xP: bigint, uP: bigint, historical: HistoricalHorizonTx[]): Record<AssetCode, InternalMove[]> {
@@ -62,7 +77,7 @@ function collectAssetMoves(vault: VaultState, xP: bigint, uP: bigint, historical
     if (qty <= 0n) continue
     const asset: AssetCode = ev.assetCode === "USDC" ? "USDC" : "XLM"
     const usd = typeof ev.usdCents === "number" && Number.isFinite(ev.usdCents) && ev.usdCents >= 0
-      ? Math.round(ev.usdCents) : stroopsToUsdCentsCeil(qty, asset === "USDC" ? uP : xP)
+      ? clampUsdCents(ev.usdCents) : safeUsdCents(qty, asset === "USDC" ? uP : xP)
     seen.add(ev.txHash)
     byAsset[asset].push({ id: ev.id, seq: seq++, ledger: ev.ledger, txHash: ev.txHash, asset, dir: isIn ? "IN" : "OUT", qty, usdCents: usd })
   }
@@ -75,7 +90,7 @@ function collectAssetMoves(vault: VaultState, xP: bigint, uP: bigint, historical
     const asset: AssetCode = h.assetCode === "USDC" ? "USDC" : "XLM"
     byAsset[asset].push({
       id: `hist-${h.hash.slice(0, 10)}`, seq: seq++, ledger: h.ledger, txHash: h.hash, asset,
-      dir: isIn ? "IN" : "OUT", qty, usdCents: stroopsToUsdCentsCeil(qty, asset === "USDC" ? uP : xP),
+      dir: isIn ? "IN" : "OUT", qty, usdCents: safeUsdCents(qty, asset === "USDC" ? uP : xP),
     })
   }
   for (const a of ["XLM", "USDC"] as const) byAsset[a].sort((x, y) => x.ledger - y.ledger || x.seq - y.seq)
@@ -157,14 +172,14 @@ function evaluateAssetSubledger(
   const openLots: OpenTaxLot[] = rawOpen.filter((l) => l.remQty > 0n).map((l) => {
     openQty += l.remQty
     endCostCents += l.remCostCents
-    const fv = stroopsToUsdCentsCeil(l.remQty, spotPriceMicro)
+    const fv = safeUsdCents(l.remQty, spotPriceMicro)
     return {
       lotId: l.lotId, assetCode: asset, acquiredLedger: l.ledger, txHash: l.txHash, originalQtyStroops: l.origQty,
       remainingQtyStroops: l.remQty, unitCostMicroUsd: unitMicro(l.origCostCents, l.origQty),
       remainingCostBasisUsdCents: l.remCostCents, currentFairValueUsdCents: fv, unrealizedPnlUsdCents: fv - l.remCostCents,
     }
   })
-  const endFvCents = openQty > 0n ? stroopsToUsdCentsCeil(openQty, spotPriceMicro) : 0
+  const endFvCents = safeUsdCents(openQty, spotPriceMicro)
   const realizedGL = dispProcCents - dispCostCents, unrealized = endFvCents - endCostCents
   const residual = (additionsCents - dispProcCents + realizedGL + unrealized) - endFvCents
 

@@ -17,7 +17,7 @@ export interface StorageAdapter {
   removeItem(key: string): void
 }
 export const SAFE_RX = {
-  contract: /^C[A-Z2-7]{55}$/, acct: /^G[A-Z2-7]{55}$/, muxed: /^W[A-Z2-7]{68,72}$/,
+  contract: /^C[A-Z2-7]{55}$/, acct: /^G[A-Z2-7]{55}$/, muxed: /^W[A-Z2-7]{68}$/,
   hex64: /^[0-9a-f]{64}$/i, isoDate: /^\d{4}-\d{2}-\d{2}$/, unsignedInt: /^\d+$/,
 } as const
 export const BLOCKED_KEYS = new Set(["__proto__", "constructor", "prototype"])
